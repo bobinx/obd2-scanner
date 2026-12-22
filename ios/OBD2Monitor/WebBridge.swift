@@ -104,7 +104,7 @@ final class WebBridge: NSObject, WKScriptMessageHandler {
                 [
                     "id": p.id, "name": p.name, "displacement_l": p.displacement_l,
                     "max_rpm": p.max_rpm, "redline_rpm": p.redline_rpm, "max_speed": p.max_speed,
-                    "has_turbo": p.has_turbo, "fast_keys": p.fast_keys, "preferred_keys": p.preferred_keys,
+                    "has_turbo": p.has_turbo, "specs": p.specs, "fast_keys": p.fast_keys, "preferred_keys": p.preferred_keys,
                 ]
             }
             let pidsArr = ELM327Session.pidCatalog.map { ["pid": $0.pid, "key": $0.key, "label": $0.label, "unit": $0.unit] }

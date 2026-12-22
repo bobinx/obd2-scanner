@@ -8,6 +8,7 @@ struct VehicleProfile {
     let redline_rpm: Int
     let max_speed: Int
     let has_turbo: Bool
+    let specs: [String: Any]
     let fast_keys: [String]
     let preferred_keys: [String]
 }
@@ -30,6 +31,12 @@ final class ELM327Session {
             redline_rpm: 5800,
             max_speed: 140,
             has_turbo: false,
+            specs: [
+                "cylinders": 3, "aspiration": "NA", "injection": "MPFI", "fuel": "petrol",
+                "idle_rpm_min": 750, "idle_rpm_max": 980, "idle_map_max_kpa": 42,
+                "max_boost_psi": 0, "coolant_normal_min": 82, "coolant_max": 102,
+                "iat_warn_c": 60, "fuel_trim_warn_pct": 10,
+            ],
             fast_keys: ["engine_load", "rpm", "speed", "throttle"],
             preferred_keys: [
                 "rpm", "speed", "coolant_temp", "battery_v",
@@ -46,6 +53,12 @@ final class ELM327Session {
             redline_rpm: 6200,
             max_speed: 220,
             has_turbo: true,
+            specs: [
+                "cylinders": 3, "aspiration": "Turbo", "injection": "GDI", "fuel": "petrol",
+                "idle_rpm_min": 750, "idle_rpm_max": 980, "idle_map_max_kpa": 50,
+                "max_boost_psi": 20.5, "rail_idle_min_kpa": 3500, "rail_max_kpa": 21000,
+                "coolant_normal_min": 85, "coolant_max": 105, "iat_warn_c": 72, "fuel_trim_warn_pct": 10,
+            ],
             fast_keys: ["accel_pedal", "engine_load", "map_kpa", "rpm", "speed", "throttle"],
             preferred_keys: [
                 "rpm", "speed", "coolant_temp", "battery_v",
@@ -64,6 +77,12 @@ final class ELM327Session {
             redline_rpm: 6500,
             max_speed: 220,
             has_turbo: true,
+            specs: [
+                "cylinders": 4, "aspiration": "Auto", "injection": "Auto", "fuel": "petrol",
+                "idle_rpm_min": 650, "idle_rpm_max": 1000, "idle_map_max_kpa": 50,
+                "max_boost_psi": 22.0, "coolant_normal_min": 82, "coolant_max": 105,
+                "iat_warn_c": 70, "fuel_trim_warn_pct": 10,
+            ],
             fast_keys: ["engine_load", "map_kpa", "rpm", "speed", "throttle"],
             preferred_keys: []
         ),
@@ -145,6 +164,7 @@ final class ELM327Session {
                 "redline_rpm": prof.redline_rpm,
                 "max_speed": prof.max_speed,
                 "has_turbo": prof.has_turbo,
+                "specs": prof.specs,
                 "fast_keys": prof.fast_keys,
                 "preferred_keys": prof.preferred_keys,
             ],

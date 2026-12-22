@@ -597,41 +597,97 @@
 
       const redFlags = useMemo(() => {
         const flags = [];
-        if (metrics.ltft != null && Math.abs(metrics.ltft) > 10) {
+        const sp = activeProfile.specs || {};
+        const trimLimit = sp.fuel_trim_warn_pct ?? 10;
+        const coolantMax = sp.coolant_max ?? 102;
+        const coolantMin = sp.coolant_normal_min ?? 75;
+        const iatWarn = sp.iat_warn_c ?? (activeProfile.has_turbo ? 72 : 60);
+
+        if (metrics.ltft != null && Math.abs(metrics.ltft) > trimLimit) {
           flags.push({
             severity: "warn",
-            title: `Long Fuel Trim: ${metrics.ltft}% (normal ±10%)`,
+            title: `Long Fuel Trim: ${metrics.ltft}% (normal ±${trimLimit}%)`,
             description: metrics.ltft > 0
-              ? "ECU is adding extra fuel long-term (lean compensation). Check for vacuum/PCV leaks, fuel delivery, or O2 bias."
+              ? "ECU is adding extra fuel long-term (lean compensation). Check for vacuum/PCV leaks, fuel delivery, E20 blend, or O2 bias."
               : "ECU is pulling fuel long-term (rich running). Check air filter, leaky injectors, or O2 sensor.",
           });
         }
-        if (metrics.stft != null && Math.abs(metrics.stft) > 10) {
+        if (metrics.stft != null && Math.abs(metrics.stft) > trimLimit) {
           flags.push({
             severity: "warn",
-            title: `Short Fuel Trim: ${metrics.stft}% (normal ±10%)`,
+            title: `Short Fuel Trim: ${metrics.stft}% (normal ±${trimLimit}%)`,
             description: "ECU is making large real-time fuel corrections right now.",
           });
         }
-        if (metrics.coolant_temp != null && metrics.coolant_temp > 102) {
+        if (metrics.coolant_temp != null && metrics.coolant_temp > coolantMax) {
           flags.push({
             severity: "error",
-            title: `High Coolant Temp: ${metrics.coolant_temp} °C (normal 85–98 °C)`,
+            title: `High Coolant Temp: ${metrics.coolant_temp} °C (max ${coolantMax} °C)`,
             description: "Engine is running hot. Check radiator fan operation, coolant level, and thermostat.",
           });
-        } else if (metrics.run_time_s != null && metrics.run_time_s > 180 && metrics.coolant_temp != null && metrics.coolant_temp < 70) {
+        } else if (metrics.run_time_s != null && metrics.run_time_s > 180 && metrics.coolant_temp != null && metrics.coolant_temp < coolantMin - 10) {
           flags.push({
             severity: "warn",
             title: `Low Coolant Temp: ${metrics.coolant_temp} °C after 3+ min`,
-            description: "Engine is slow to warm up. Thermostat may be stuck open, increasing fuel use and emissions.",
+            description: "Engine is slow to warm up. Thermostat may be stuck open, hurting fuel economy and PUC.",
           });
         }
-        if (metrics.intake_temp != null && metrics.intake_temp > 65) {
+        if (metrics.intake_temp != null && metrics.intake_temp > iatWarn) {
           flags.push({
             severity: "warn",
-            title: `High Intake Air Temp: ${metrics.intake_temp} °C (>65 °C)`,
-            description: "Engine-bay heat soak or restricted intake airflow; check if temp drops once moving.",
+            title: `High Intake Air Temp: ${metrics.intake_temp} °C (>${iatWarn} °C for ${sp.aspiration || "engine"})`,
+            description: activeProfile.has_turbo
+              ? "Post-intercooler air is hot (heat soak or intercooler inefficiency); check if it drops while cruising."
+              : "Engine-bay heat soak or restricted intake airflow; check if temp drops once moving.",
           });
+        }
+        if (!activeProfile.has_turbo && metrics.map_kpa != null) {
+          const idleMapMax = sp.idle_map_max_kpa ?? 42;
+          if ((metrics.speed ?? 0) <= 2 && (metrics.rpm ?? 0) > 400 && (metrics.rpm ?? 0) < 1100 && metrics.map_kpa > idleMapMax) {
+            flags.push({
+              severity: "warn",
+              title: `High NA Idle MAP: ${metrics.map_kpa} kPa (normal ≤${idleMapMax} kPa)`,
+              description: "Weak idle vacuum on a naturally aspirated engine suggests a vacuum leak, misfire, or valve-timing issue.",
+            });
+          }
+          if (metrics.baro_kpa != null && metrics.map_kpa > metrics.baro_kpa + 8) {
+            flags.push({
+              severity: "error",
+              title: `MAP exceeds Baro on NA engine (${metrics.map_kpa} vs ${metrics.baro_kpa} kPa)`,
+              description: "Naturally aspirated engine cannot build boost; suspect a faulty MAP or Baro sensor.",
+            });
+          }
+        }
+        if (activeProfile.has_turbo && metrics.boost_psi != null && sp.max_boost_psi && metrics.boost_psi > sp.max_boost_psi) {
+          flags.push({
+            severity: "error",
+            title: `Turbo Overboost: ${metrics.boost_psi} psi (limit ${sp.max_boost_psi} psi)`,
+            description: "Boost exceeds stock limit; check wastegate actuator or boost control solenoid.",
+          });
+        }
+        if (sp.injection === "GDI" && metrics.rail_pressure_kpa != null && (metrics.rpm ?? 0) > 400) {
+          if (sp.rail_idle_min_kpa && metrics.rail_pressure_kpa < sp.rail_idle_min_kpa) {
+            flags.push({
+              severity: "error",
+              title: `Low GDI Fuel Rail Pressure: ${metrics.rail_pressure_kpa} kPa (<${sp.rail_idle_min_kpa} kPa)`,
+              description: "High-pressure fuel rail is below idle minimum; check HPFP, in-tank pump, or fuel filter.",
+            });
+          } else if (sp.rail_max_kpa && metrics.rail_pressure_kpa > sp.rail_max_kpa) {
+            flags.push({
+              severity: "error",
+              title: `High GDI Fuel Rail Pressure: ${metrics.rail_pressure_kpa} kPa (>${sp.rail_max_kpa} kPa)`,
+              description: "Rail pressure exceeds normal GDI ceiling; check rail pressure sensor or spill valve.",
+            });
+          }
+        }
+        if ((metrics.speed ?? 0) <= 1 && (metrics.coolant_temp ?? 0) >= 75 && metrics.rpm != null && sp.idle_rpm_min && sp.idle_rpm_max) {
+          if (metrics.rpm < sp.idle_rpm_min - 80 || metrics.rpm > sp.idle_rpm_max + 200) {
+            flags.push({
+              severity: "warn",
+              title: `Abnormal Warm Idle RPM: ${Math.round(metrics.rpm)} rpm (expected ${sp.idle_rpm_min}–${sp.idle_rpm_max})`,
+              description: "Warm idle speed is outside the preset range; check for vacuum leaks, throttle body dirt, or AC load.",
+            });
+          }
         }
         if (metrics.battery_v != null && (metrics.battery_v < 12.2 || metrics.battery_v > 14.8)) {
           flags.push({
@@ -671,7 +727,7 @@
           });
         }
         return flags;
-      }, [metrics, dtcData]);
+      }, [metrics, dtcData, activeProfile]);
 
       const shareSnapshot = async () => {
         const rawPids = visiblePids.filter((p) => p.pid !== "CALC" && metrics[p.key] != null);
@@ -889,6 +945,11 @@
             >
               Reset stats
             </button>
+            {activeProfile.specs && (
+              <div className="w-full text-[11px] font-mono text-slate-400 pt-1 border-t border-slate-800/70">
+                Specs: {activeProfile.specs.cylinders}-cyl · {activeProfile.displacement_l}L · {activeProfile.specs.aspiration} {activeProfile.specs.injection} · Idle {activeProfile.specs.idle_rpm_min}–{activeProfile.specs.idle_rpm_max} rpm · Coolant ≤{activeProfile.specs.coolant_max}°C · IAT warn &gt;{activeProfile.specs.iat_warn_c}°C{activeProfile.has_turbo && activeProfile.specs.max_boost_psi ? ` · Max boost ${activeProfile.specs.max_boost_psi} psi` : ` · Idle MAP ≤${activeProfile.specs.idle_map_max_kpa} kPa`}
+              </div>
+            )}
           </div>
 
           {/* LIVE VIEW (always visible on md+, or when mobileTab === 'live') */}
