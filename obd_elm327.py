@@ -7,7 +7,7 @@ import re
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 import serial
 from bleak import BleakClient, BleakScanner
@@ -205,32 +205,186 @@ def _find_aligned_hex_prefix(hex_str: str, prefix: str) -> int:
         pos = idx + 1
 
 
-def parse_multi_ecu_hex_bytes(raw: str, expected_prefix: str) -> List[List[int]]:
-    """Extract data byte lists for each ECU/frame-group from an ELM327 hex response.
+def _strip_hex(s: str) -> str:
+    return re.sub(r"[^0-9A-F]", "", s.upper())
 
-    Handles ISO-TP CAN multi-frame responses (e.g. ``014`` length header and
-    ``0: 49 02 ...``, ``1: ...``, ``2: ...``) as well as multi-ECU single/multi-frame
-    responses without truncating >2 DTCs or Mode 09 VIN payloads.
+
+def _bytes_from_hex(hex_str: str) -> List[int]:
+    return [int(hex_str[i : i + 2], 16) for i in range(0, len(hex_str) - (len(hex_str) % 2), 2)]
+
+
+def _parse_can_isotp_line(line_up: str) -> Optional[Tuple[str, str]]:
+    """Return (ecu_id, pci_and_data_hex) for an ATH1 CAN frame, or None."""
+    # Match spaced or unspaced 29-bit (18DAF1xx) or 11-bit (7E8..7EF) CAN response IDs
+    m = re.match(r"^(18DAF1[0-9A-F]{2}|7E[8-9A-F])\s*(.*)$", line_up)
+    if not m:
+        return None
+    ecu_id = m.group(1)
+    rest = _strip_hex(m.group(2))
+    if len(rest) < 4:
+        return None
+    return ecu_id, rest
+
+
+def _parse_legacy_header_line(line_up: str) -> Optional[Tuple[str, str, bool]]:
+    """Parse an ATH1 ISO 9141-2 / KWP2000 frame (3-byte header + data + 1-byte checksum).
+
+    Returns (ecu_id, data_hex, checksum_ok), or None if line is not a legacy header frame.
+    """
+    tokens = line_up.split()
+    if len(tokens) >= 5 and all(re.fullmatch(r"[0-9A-F]{2}", t) for t in tokens):
+        raw_bytes = [int(t, 16) for t in tokens]
+    else:
+        hex_part = _strip_hex(line_up)
+        if len(hex_part) < 10 or len(hex_part) % 2 != 0:
+            return None
+        raw_bytes = _bytes_from_hex(hex_part)
+        if len(raw_bytes) < 5:
+            return None
+
+    # Standard OBD-II ISO 9141-2 response header is 0x48 0x6B <ECU>
+    # KWP2000 response header typically starts with 0x80..0x8F (length in low 6 bits) + target (0xF1) + <ECU>
+    b0, b1, b2 = raw_bytes[0], raw_bytes[1], raw_bytes[2]
+    is_iso9141 = (b0 == 0x48 and b1 == 0x6B)
+    is_kwp = (0x80 <= b0 <= 0xBF and b1 == 0xF1)
+    if not (is_iso9141 or is_kwp):
+        return None
+
+    checksum_ok = (sum(raw_bytes[:-1]) & 0xFF) == raw_bytes[-1]
+    data_bytes = raw_bytes[3:-1]
+    if is_kwp:
+        fmt_len = b0 & 0x3F
+        if fmt_len > 0 and fmt_len <= len(data_bytes):
+            data_bytes = data_bytes[:fmt_len]
+    return f"{b2:02X}", "".join(f"{b:02X}" for b in data_bytes), checksum_ok
+
+
+def select_primary_ecu(by_ecu: Dict[str, Any]) -> Tuple[Optional[str], Any]:
+    """Deterministically pick primary engine ECU without relying on bus response order."""
+    if not by_ecu:
+        return None, None
+    for preferred in ("7E8", "18DAF110", "10"):
+        if preferred in by_ecu:
+            return preferred, by_ecu[preferred]
+    first_key = sorted(by_ecu.keys())[0]
+    return first_key, by_ecu[first_key]
+
+
+def parse_ecu_responses(
+    raw: str, expected_prefix: str, protocol: str = ""
+) -> List[Dict[str, Any]]:
+    """Parse ELM327 responses into ECU-attributed payloads with exact ISO-TP reassembly.
+
+    Each entry is ``{"ecu_id": Optional[str], "payload": List[int], "raw_hex": str}``.
+    Supports:
+    - ATH1 11-bit (7E8..7EF) and 29-bit (18DAF1xx) CAN with ISO-TP PCI (0L, 1LLL, 2N)
+      both spaced (ATS1) and unspaced (ATS0), truncating strictly to declared length.
+    - ATH1 ISO 9141-2 (48 6B <ECU>) and KWP2000 (8x F1 <ECU>) with checksum validation.
+    - ATH0 fallback (single-frame and 0:/1:/2: multi-frame), fixing the continuation split bug.
     """
     error_tokens = ("NO DATA", "ERROR", "UNABLE", "STOPPED", "SEARCHING", "BUSY", "?")
     prefix_up = expected_prefix.upper()
+    lines = [ln.strip().upper() for ln in re.split(r"[\r\n]+", raw) if ln.strip()]
+    lines = [ln for ln in lines if not any(tok in ln for tok in error_tokens)]
+    if not lines:
+        return []
+
+    proto_up = (protocol or "").upper()
+    is_legacy_proto = bool(proto_up) and ("9141" in proto_up or "14230" in proto_up or "KWP" in proto_up)
+
+    # 1) Try ATH1 CAN ISO-TP (spaced ATS1 or unspaced ATS0)
+    if not is_legacy_proto:
+        can_frames: List[Tuple[str, str]] = []
+        for ln in lines:
+            parsed_can = _parse_can_isotp_line(ln)
+            if parsed_can is not None:
+                can_frames.append(parsed_can)
+        if can_frames:
+            isotp_state: Dict[str, Dict[str, Any]] = {}
+            assembled: List[Tuple[str, str]] = []
+            for ecu_id, rest in can_frames:
+                pci_hi = int(rest[0], 16)
+                if pci_hi == 0:
+                    # Single frame: 0L <L bytes>
+                    sf_len = int(rest[1], 16)
+                    data_hex = rest[2 : 2 + sf_len * 2]
+                    if len(data_hex) >= sf_len * 2 and sf_len > 0:
+                        assembled.append((ecu_id, data_hex))
+                elif pci_hi == 1 and len(rest) >= 6:
+                    # First frame: 1LLL <bytes>
+                    total_len = int(rest[1:4], 16)
+                    data_hex = rest[4:]
+                    if total_len > 0:
+                        isotp_state[ecu_id] = {"len": total_len, "hex": data_hex}
+                        if len(data_hex) >= total_len * 2:
+                            assembled.append((ecu_id, data_hex[: total_len * 2]))
+                            del isotp_state[ecu_id]
+                elif pci_hi == 2 and ecu_id in isotp_state:
+                    # Consecutive frame: 2N <bytes>
+                    st = isotp_state[ecu_id]
+                    st["hex"] += rest[2:]
+                    if len(st["hex"]) >= st["len"] * 2:
+                        assembled.append((ecu_id, st["hex"][: st["len"] * 2]))
+                        del isotp_state[ecu_id]
+            # Flush any incomplete multi-frame buffers? No — incomplete frames are truncated/corrupt; skip!
+            results: List[Dict[str, Any]] = []
+            for ecu_id, data_hex in assembled:
+                idx = _find_aligned_hex_prefix(data_hex, prefix_up)
+                if idx != 0:
+                    continue
+                payload_hex = data_hex[len(prefix_up) :]
+                if len(payload_hex) < 2:
+                    continue
+                results.append(
+                    {
+                        "ecu_id": ecu_id,
+                        "payload": _bytes_from_hex(payload_hex),
+                        "raw_hex": data_hex,
+                    }
+                )
+            return results
+
+    # 2) Try ATH1 ISO 9141-2 / KWP2000 (3-byte header + trailing checksum)
+    legacy_results: List[Dict[str, Any]] = []
+    saw_legacy_header = False
+    for ln in lines:
+        parsed_leg = _parse_legacy_header_line(ln)
+        if parsed_leg is None:
+            continue
+        saw_legacy_header = True
+        ecu_id, data_hex, checksum_ok = parsed_leg
+        if not checksum_ok:
+            continue
+        idx = _find_aligned_hex_prefix(data_hex, prefix_up)
+        if idx != 0:
+            continue
+        payload_hex = data_hex[len(prefix_up) :]
+        if len(payload_hex) < 2:
+            continue
+        legacy_results.append(
+            {
+                "ecu_id": ecu_id,
+                "payload": _bytes_from_hex(payload_hex),
+                "raw_hex": data_hex,
+            }
+        )
+    if saw_legacy_header:
+        return legacy_results
+
+    # 3) ATH0 fallback (single-frame and 0:/1:/2: multi-frame)
+    # Only frame_idx == 0 starts a new multi-frame buffer (never split on payload bytes matching prefix).
     buffers: List[str] = []
     current: Optional[str] = None
-
-    for line in re.split(r"[\r\n]+", raw):
-        up = line.strip().upper()
-        if not up or any(tok in up for tok in error_tokens):
-            continue
-
-        # Strip optional 11-bit (e.g. 7E8) or 29-bit (e.g. 18DAF110) CAN arbitration IDs
-        # when headers (ATH1) are enabled so response bytes stay byte-aligned.
-        up = re.sub(r"^(?:18DA[0-9A-F]{4}|7[0-9A-F]{2})\s+", "", up)
-
-        frame_match = re.match(r"^([0-9A-F]+):\s*(.*)$", up)
+    in_indexed_multiframe = False
+    for ln in lines:
+        # Handle optional spaced 11-bit/29-bit header without PCI byte in synthetic inputs
+        ln_clean = re.sub(r"^(?:18DA[0-9A-F]{4}|7[0-9A-F]{2})\s+", "", ln)
+        frame_match = re.match(r"^([0-9A-F]+):\s*(.*)$", ln_clean)
         if frame_match:
             frame_idx = int(frame_match.group(1), 16)
-            hex_part = re.sub(r"[^0-9A-F]", "", frame_match.group(2))
-            if frame_idx == 0 or hex_part.startswith(prefix_up):
+            hex_part = _strip_hex(frame_match.group(2))
+            in_indexed_multiframe = True
+            if frame_idx == 0:
                 if current is not None:
                     buffers.append(current)
                 current = hex_part
@@ -238,9 +392,15 @@ def parse_multi_ecu_hex_bytes(raw: str, expected_prefix: str) -> List[List[int]]
                 current += hex_part
             continue
 
-        hex_part = re.sub(r"[^0-9A-F]", "", up)
+        hex_part = _strip_hex(ln_clean)
         if len(hex_part) <= 3:
             continue
+        if in_indexed_multiframe:
+            # A bare non-indexed line ends previous indexed buffer
+            if current is not None:
+                buffers.append(current)
+                current = None
+            in_indexed_multiframe = False
         idx = _find_aligned_hex_prefix(hex_part, prefix_up)
         if idx != -1:
             if current is not None:
@@ -250,24 +410,218 @@ def parse_multi_ecu_hex_bytes(raw: str, expected_prefix: str) -> List[List[int]]
     if current is not None:
         buffers.append(current)
 
-    results: List[List[int]] = []
+    out: List[Dict[str, Any]] = []
     for buf in buffers:
         idx = _find_aligned_hex_prefix(buf, prefix_up)
         if idx == -1:
             continue
-        payload = buf[idx + len(prefix_up) :]
-        if len(payload) < 2:
+        data_hex = buf[idx:]
+        payload_hex = data_hex[len(prefix_up) :]
+        if len(payload_hex) < 2:
             continue
-        results.append(
-            [int(payload[i : i + 2], 16) for i in range(0, len(payload) - (len(payload) % 2), 2)]
+        out.append(
+            {
+                "ecu_id": None,
+                "payload": _bytes_from_hex(payload_hex),
+                "raw_hex": data_hex,
+            }
         )
-    return results
+    return out
 
 
-def parse_hex_bytes(raw: str, expected_prefix: str) -> Optional[List[int]]:
-    """Extract data bytes from an ELM327 hex response, ignoring non-hex/error lines."""
-    responses = parse_multi_ecu_hex_bytes(raw, expected_prefix)
-    return responses[0] if responses else None
+def parse_multi_ecu_hex_bytes(
+    raw: str, expected_prefix: str, protocol: str = ""
+) -> List[List[int]]:
+    """Extract data byte lists for each ECU/frame-group from an ELM327 hex response."""
+    return [r["payload"] for r in parse_ecu_responses(raw, expected_prefix, protocol=protocol)]
+
+
+def parse_hex_bytes(
+    raw: str, expected_prefix: str, protocol: str = ""
+) -> Optional[List[int]]:
+    """Extract data bytes from the primary/sole ECU response, ignoring non-hex/error lines."""
+    responses = parse_ecu_responses(raw, expected_prefix, protocol=protocol)
+    if not responses:
+        return None
+    if any(r["ecu_id"] is not None for r in responses):
+        by_ecu = {r["ecu_id"]: r["payload"] for r in responses if r["ecu_id"] is not None}
+        _, chosen = select_primary_ecu(by_ecu)
+        return chosen
+    return responses[0]["payload"]
+
+
+# Verified subset of ISO 15031-5 / SAE J1979 Annex E (Table E.1) UASIDs:
+# mapping -> (signed, scale, offset, unit).
+# 0x00 and 0xFF are reserved; unverified UASIDs intentionally stay raw-only (no guesswork).
+MODE06_UASID_TABLE: Dict[int, Tuple[bool, float, float, str]] = {
+    0x01: (False, 1.0, 0.0, "count"),
+    0x02: (False, 0.1, 0.0, "count"),
+    0x0A: (False, 0.122, 0.0, "mV"),
+    0x0B: (False, 0.001, 0.0, "V"),
+    0x81: (True, 1.0, 0.0, "count"),
+    0x83: (True, 0.01, 0.0, "count"),
+}
+
+
+def _to_s16(val_u16: int) -> int:
+    return val_u16 - 0x10000 if val_u16 >= 0x8000 else val_u16
+
+
+def _is_pad_only(data: List[int]) -> bool:
+    return all(b in (0x00, 0xFF) for b in data)
+
+
+def parse_mode06_can_payload(
+    mid: int, payload: List[int], ecu_id: Optional[str] = None
+) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+    """Parse an ISO 15765-4 CAN Service $06 response payload (bytes after ``46 <MID>``).
+
+    SAE J1979 defines every record as 9 bytes:
+      ``[OBDMID, TID, UASID, valH, valL, minH, minL, maxH, maxL]``
+    Prepending ``mid`` aligns record 1 with records 2..N uniformly with zero guessing.
+    Returns ``(tests, parse_errors)``.
+    """
+    stream = [mid] + list(payload)
+    tests: List[Dict[str, Any]] = []
+    errors: List[Dict[str, Any]] = []
+    i = 0
+    while i < len(stream):
+        rem = stream[i:]
+        if _is_pad_only(rem):
+            break
+        if len(rem) < 9:
+            errors.append(
+                {
+                    "ecu_id": ecu_id,
+                    "mid": f"0x{mid:02X}",
+                    "reason": f"Truncated trailing record ({len(rem)} bytes, expected 9)",
+                    "raw_hex": " ".join(f"{b:02X}" for b in rem),
+                }
+            )
+            break
+
+        block = stream[i : i + 9]
+        rec_mid = block[0]
+        if rec_mid != mid:
+            errors.append(
+                {
+                    "ecu_id": ecu_id,
+                    "mid": f"0x{mid:02X}",
+                    "reason": f"Unexpected OBDMID 0x{rec_mid:02X} at offset {i} (expected 0x{mid:02X})",
+                    "raw_hex": " ".join(f"{b:02X}" for b in rem),
+                }
+            )
+            break
+
+        tid = block[1]
+        uasid = block[2]
+        val_u16 = (block[3] << 8) | block[4]
+        min_u16 = (block[5] << 8) | block[6]
+        max_u16 = (block[7] << 8) | block[8]
+        raw_hex = " ".join(f"{b:02X}" for b in block)
+        i += 9
+
+        # Skip reserved filler TIDs
+        if tid in (0x00, 0xFF):
+            continue
+
+        is_reserved_uasid = uasid in (0x00, 0xFF)
+        is_signed_bit = 0x80 <= uasid <= 0xFE
+        spec = None if is_reserved_uasid else MODE06_UASID_TABLE.get(uasid)
+
+        raw_val = _to_s16(val_u16) if is_signed_bit else val_u16
+        raw_min = _to_s16(min_u16) if is_signed_bit else min_u16
+        raw_max = _to_s16(max_u16) if is_signed_bit else max_u16
+
+        if spec is None:
+            unit = None
+            val_out: Any = raw_val
+            min_out: Any = raw_min
+            max_out: Any = raw_max
+            passed: Optional[bool] = None
+            status = "unknown_uasid"
+        else:
+            signed, scale, offset, unit = spec
+            v_int = _to_s16(val_u16) if signed else val_u16
+            mn_int = _to_s16(min_u16) if signed else min_u16
+            mx_int = _to_s16(max_u16) if signed else max_u16
+            val_out = round(v_int * scale + offset, 6)
+            min_out = round(mn_int * scale + offset, 6)
+            max_out = round(mx_int * scale + offset, 6)
+            if val_u16 == 0 and min_u16 == 0 and max_u16 == 0:
+                passed = None
+                status = "incomplete"
+            elif min_u16 == 0 and max_u16 == 0:
+                passed = None
+                status = "no_limits"
+            elif mn_int > mx_int:
+                passed = None
+                status = "invalid_limits"
+            else:
+                passed = mn_int <= v_int <= mx_int
+                status = "pass" if passed else "fail"
+
+        tests.append(
+            {
+                "ecu_id": ecu_id,
+                "mid": f"0x{mid:02X}",
+                "tid": f"0x{tid:02X}",
+                "uasid": f"0x{uasid:02X}",
+                "value": val_out,
+                "min": min_out,
+                "max": max_out,
+                "unit": unit,
+                "raw_value": raw_val,
+                "raw_min": raw_min,
+                "raw_max": raw_max,
+                "raw_hex": raw_hex,
+                "passed": passed,
+                "status": status,
+            }
+        )
+    return tests, errors
+
+
+def parse_mode06_legacy_payload(
+    tid: int, payload: List[int], ecu_id: Optional[str] = None
+) -> List[Dict[str, Any]]:
+    """Parse non-CAN (ISO 9141-2 / KWP2000) Mode 06 records as raw values without guesswork.
+
+    Legacy format after ``46 <TID>`` uses 5-byte records:
+      ``[CID_and_limit_type, valH, valL, limH, limL]``
+    Scaling is OEM-specific, so ``unit`` and ``passed`` remain ``None``.
+    """
+    tests: List[Dict[str, Any]] = []
+    for i in range(0, len(payload) - 4, 5):
+        block = payload[i : i + 5]
+        if _is_pad_only(block):
+            continue
+        cid_byte = block[0]
+        is_max = bool(cid_byte & 0x80)
+        cid = cid_byte & 0x7F
+        raw_val = (block[1] << 8) | block[2]
+        raw_lim = (block[3] << 8) | block[4]
+        tests.append(
+            {
+                "ecu_id": ecu_id,
+                "mid": None,
+                "tid": f"0x{tid:02X}",
+                "cid": f"0x{cid:02X}",
+                "is_max_limit": is_max,
+                "uasid": None,
+                "value": raw_val,
+                "min": None if is_max else raw_lim,
+                "max": raw_lim if is_max else None,
+                "unit": None,
+                "raw_value": raw_val,
+                "raw_min": None if is_max else raw_lim,
+                "raw_max": raw_lim if is_max else None,
+                "raw_hex": " ".join(f"{b:02X}" for b in ([tid] + block)),
+                "passed": None,
+                "status": "legacy_raw",
+            }
+        )
+    return tests
 
 
 def decode_dtc(b1: int, b2: int) -> Optional[str]:
@@ -618,7 +972,15 @@ class SimulatedTransport(BaseTransport):
         if c == "0600":
             return "4600C0000000"
         if c == "0601":
-            return "4601010A010000C801F4"
+            # Two valid 9-byte CAN Mode 06 records (OBDMID 0x01 repeated before record 2)
+            # plus one incomplete (0x0000) record to exercise multi-frame/9-byte parsing.
+            return (
+                "01C\r\n"
+                "0: 46 01 01 0A 01 00 00 C8\r\n"
+                "1: 01 F4 01 02 0A 01 50 00\r\n"
+                "2: 64 02 58 01 03 0B 00 00\r\n"
+                "3: 00 00 00 00"
+            )
         if c == "0602":
             return "4602010B019000640258"
         if c == "0902":
@@ -1004,6 +1366,12 @@ class OBD2Session:
         self.trip_fuel_l: float = 0.0
         self._can_batch_supported: bool = False
         self._multi_ecu: bool = False
+        self._cached_dist_since_clear: Optional[int] = None
+        self._cached_dist_ecu: Optional[str] = None
+        self._cached_dist_by_ecu: Dict[str, int] = {}
+        self._cached_warmups: Optional[int] = None
+        self._cached_warmups_ecu: Optional[str] = None
+        self._cached_warmups_by_ecu: Dict[str, int] = {}
         self.vin: str = ""
         self.fault_evaluator = FaultEvaluator()
 
@@ -1034,6 +1402,12 @@ class OBD2Session:
         self._last_ltft = 0.0
         self._last_trim_pct = 0.0
         self._last_fuel_status = None
+        self._cached_dist_since_clear = None
+        self._cached_dist_ecu = None
+        self._cached_dist_by_ecu = {}
+        self._cached_warmups = None
+        self._cached_warmups_ecu = None
+        self._cached_warmups_by_ecu = {}
         self.vin = ""
         self.fault_evaluator.reset()
         self.reset_trip()
@@ -1114,6 +1488,12 @@ class OBD2Session:
         self._last_ltft = 0.0
         self._last_trim_pct = 0.0
         self._last_fuel_status = None
+        self._cached_dist_since_clear = None
+        self._cached_dist_ecu = None
+        self._cached_dist_by_ecu = {}
+        self._cached_warmups = None
+        self._cached_warmups_ecu = None
+        self._cached_warmups_by_ecu = {}
         self.supported_pids.clear()
         self.fault_evaluator.reset()
 
@@ -1175,14 +1555,33 @@ class OBD2Session:
                 self._can_batch_supported = False
 
         for p in target_pids:
-            cmd = f"{p.pid}1" if (use_one_suffix and (1 + 1 + p.n_bytes) <= 7) else p.pid
+            # Never append "1" to multi-ECU diagnostic status PIDs (0101, 0130, 0131),
+            # and skip unattributed ATH0 0130/0131 polling when multiple ECUs respond.
+            if self._multi_ecu and p.pid in ("0130", "0131"):
+                continue
+            allow_one = use_one_suffix and p.pid not in ("0101", "0130", "0131") and (1 + 1 + p.n_bytes) <= 7
+            cmd = f"{p.pid}1" if allow_one else p.pid
             raw = await self.transport.send_command(cmd, timeout=0.8)
             if "NO DATA" in raw.upper() or "ERROR" in raw.upper():
                 continue
             expected = "41" + p.pid[2:]
-            data = parse_hex_bytes(raw, expected)
+            data = parse_hex_bytes(raw, expected, protocol=self.protocol)
             if data:
                 self._apply_pid_result(p, data, metrics)
+
+        if self._multi_ecu:
+            if self._cached_dist_since_clear is not None:
+                metrics["dist_since_clear_km"] = self._cached_dist_since_clear
+                if self._cached_dist_ecu:
+                    metrics["dist_since_clear_ecu"] = self._cached_dist_ecu
+                if len(self._cached_dist_by_ecu) > 1:
+                    metrics["dist_since_clear_by_ecu"] = dict(self._cached_dist_by_ecu)
+            if self._cached_warmups is not None:
+                metrics["warmups_since_clear"] = self._cached_warmups
+                if self._cached_warmups_ecu:
+                    metrics["warmups_since_clear_ecu"] = self._cached_warmups_ecu
+                if len(self._cached_warmups_by_ecu) > 1:
+                    metrics["warmups_since_clear_by_ecu"] = dict(self._cached_warmups_by_ecu)
 
         if "baro_kpa" in metrics:
             self._last_baro_kpa = float(metrics["baro_kpa"])
@@ -1316,11 +1715,22 @@ class OBD2Session:
             raise ConnectionError("Not connected to OBD2 adapter")
         return await self.transport.send_command(cmd, timeout=3.0)
 
+    async def _set_headers_mode(self, enabled: bool) -> bool:
+        if not self.transport or self.mode == "sim":
+            return False
+        h_cmd = "ATH1" if enabled else "ATH0"
+        s_cmd = "ATS1" if enabled else "ATS0"
+        r1 = await self.transport.send_command(h_cmd, timeout=1.0)
+        r2 = await self.transport.send_command(s_cmd, timeout=1.0)
+        ok1 = "ERROR" not in r1.upper() and "?" not in r1
+        ok2 = "ERROR" not in r2.upper() and "?" not in r2
+        return ok1 and ok2
+
     async def read_mil_status(self) -> Optional[Dict[str, Any]]:
         if not self.transport:
             raise ConnectionError("Not connected to OBD2 adapter")
         raw_0101 = await self.transport.send_command("0101", timeout=2.0)
-        b0101 = parse_hex_bytes(raw_0101, "4101")
+        b0101 = parse_hex_bytes(raw_0101, "4101", protocol=self.protocol)
         if b0101 and len(b0101) >= 4:
             return {
                 "mil_on": bool(b0101[0] & 0x80),
@@ -1335,71 +1745,112 @@ class OBD2Session:
         mil_on = False
         dtc_count = 0
         monitors: List[Dict[str, Any]] = []
-        raw_0101 = await self.transport.send_command("0101", timeout=2.0)
-        b0101 = parse_hex_bytes(raw_0101, "4101")
-        if b0101 and len(b0101) >= 4:
-            mil_on = bool(b0101[0] & 0x80)
-            dtc_count = b0101[0] & 0x7F
-            cont_names = ["Misfire", "Fuel System", "Components"]
-            for i, name in enumerate(cont_names):
-                if b0101[1] & (1 << i):
-                    monitors.append({"name": name, "ready": not bool(b0101[1] & (1 << (i + 4)))})
-            is_diesel = bool(b0101[1] & 0x08)
-            if is_diesel:
-                monitor_names = [
-                    (0, "NMHC Cat"),
-                    (1, "NOx/SCR"),
-                    (3, "Boost Pres"),
-                    (5, "Exhaust Gas"),
-                    (6, "PM Filter"),
-                    (7, "EGR/VVT"),
-                ]
-            else:
-                monitor_names = [
-                    (0, "Catalyst"),
-                    (1, "Heated Catalyst"),
-                    (2, "Evap System"),
-                    (3, "Secondary Air"),
-                    (5, "O2 Sensor"),
-                    (6, "O2 Heater"),
-                    (7, "EGR/VVT"),
-                ]
-            for bit, name in monitor_names:
-                if b0101[2] & (1 << bit):
-                    monitors.append({"name": name, "ready": not bool(b0101[3] & (1 << bit))})
+        headers_on = await self._set_headers_mode(True)
+        try:
+            raw_0101 = await self.transport.send_command("0101", timeout=2.0)
+            b0101 = parse_hex_bytes(raw_0101, "4101", protocol=self.protocol)
+            if b0101 and len(b0101) >= 4:
+                mil_on = bool(b0101[0] & 0x80)
+                dtc_count = b0101[0] & 0x7F
+                cont_names = ["Misfire", "Fuel System", "Components"]
+                for i, name in enumerate(cont_names):
+                    if b0101[1] & (1 << i):
+                        monitors.append({"name": name, "ready": not bool(b0101[1] & (1 << (i + 4)))})
+                is_diesel = bool(b0101[1] & 0x08)
+                if is_diesel:
+                    monitor_names = [
+                        (0, "NMHC Cat"),
+                        (1, "NOx/SCR"),
+                        (3, "Boost Pres"),
+                        (5, "Exhaust Gas"),
+                        (6, "PM Filter"),
+                        (7, "EGR/VVT"),
+                    ]
+                else:
+                    monitor_names = [
+                        (0, "Catalyst"),
+                        (1, "Heated Catalyst"),
+                        (2, "Evap System"),
+                        (3, "Secondary Air"),
+                        (5, "O2 Sensor"),
+                        (6, "O2 Heater"),
+                        (7, "EGR/VVT"),
+                    ]
+                for bit, name in monitor_names:
+                    if b0101[2] & (1 << bit):
+                        monitors.append({"name": name, "ready": not bool(b0101[3] & (1 << bit))})
 
-        is_can: Optional[bool] = ("CAN" in self.protocol.upper()) if self.protocol else None
-        raw_03 = await self.transport.send_command("03", timeout=3.0)
-        dtcs = extract_dtcs_from_response(raw_03, "43", is_can=is_can)
+            is_can: Optional[bool] = ("CAN" in self.protocol.upper()) if self.protocol else None
+            raw_03 = await self.transport.send_command("03", timeout=3.0)
+            dtcs = extract_dtcs_from_response(raw_03, "43", is_can=is_can)
 
-        raw_07 = await self.transport.send_command("07", timeout=2.5)
-        pending_dtcs = extract_dtcs_from_response(raw_07, "47", is_can=is_can)
+            raw_07 = await self.transport.send_command("07", timeout=2.5)
+            pending_dtcs = extract_dtcs_from_response(raw_07, "47", is_can=is_can)
 
-        raw_0a = await self.transport.send_command("0A", timeout=2.0)
-        permanent_dtcs = extract_dtcs_from_response(raw_0a, "4A", is_can=is_can)
+            raw_0a = await self.transport.send_command("0A", timeout=2.0)
+            permanent_dtcs = extract_dtcs_from_response(raw_0a, "4A", is_can=is_can)
 
-        dist_since_clear = None
-        warmups_since_clear = None
-        if not self.supported_pids or "0131" in self.supported_pids:
-            r31 = await self.transport.send_command("0131", timeout=1.5)
-            b31 = parse_hex_bytes(r31, "4131")
-            if b31 and len(b31) >= 2:
-                dist_since_clear = (b31[0] * 256) + b31[1]
-        if not self.supported_pids or "0130" in self.supported_pids:
-            r30 = await self.transport.send_command("0130", timeout=1.5)
-            b30 = parse_hex_bytes(r30, "4130")
-            if b30:
-                warmups_since_clear = b30[0]
+            dist_since_clear: Optional[int] = None
+            dist_ecu: Optional[str] = None
+            dist_by_ecu: Dict[str, int] = {}
+            warmups_since_clear: Optional[int] = None
+            warmups_ecu: Optional[str] = None
+            warmups_by_ecu: Dict[str, int] = {}
+
+            if not self.supported_pids or "0131" in self.supported_pids:
+                r31 = await self.transport.send_command("0131", timeout=1.5)
+                resps_31 = parse_ecu_responses(r31, "4131", protocol=self.protocol)
+                if any(r["ecu_id"] is not None for r in resps_31):
+                    for r in resps_31:
+                        if r["ecu_id"] is not None and len(r["payload"]) >= 2:
+                            dist_by_ecu[r["ecu_id"]] = (r["payload"][0] * 256) + r["payload"][1]
+                    dist_ecu, dist_since_clear = select_primary_ecu(dist_by_ecu)
+                    if len(dist_by_ecu) > 1:
+                        self._multi_ecu = True
+                elif resps_31 and len(resps_31[0]["payload"]) >= 2:
+                    dist_since_clear = (resps_31[0]["payload"][0] * 256) + resps_31[0]["payload"][1]
+
+            if not self.supported_pids or "0130" in self.supported_pids:
+                r30 = await self.transport.send_command("0130", timeout=1.5)
+                resps_30 = parse_ecu_responses(r30, "4130", protocol=self.protocol)
+                if any(r["ecu_id"] is not None for r in resps_30):
+                    for r in resps_30:
+                        if r["ecu_id"] is not None and len(r["payload"]) >= 1:
+                            warmups_by_ecu[r["ecu_id"]] = r["payload"][0]
+                    warmups_ecu, warmups_since_clear = select_primary_ecu(warmups_by_ecu)
+                    if len(warmups_by_ecu) > 1:
+                        self._multi_ecu = True
+                elif resps_30 and len(resps_30[0]["payload"]) >= 1:
+                    warmups_since_clear = resps_30[0]["payload"][0]
+
+            freeze_frame = await self._read_freeze_frame()
+        finally:
+            if headers_on:
+                await self._set_headers_mode(False)
+
+        if dist_since_clear is not None:
+            self._cached_dist_since_clear = dist_since_clear
+            self._cached_dist_ecu = dist_ecu
+            self._cached_dist_by_ecu = dict(dist_by_ecu)
+        if warmups_since_clear is not None:
+            self._cached_warmups = warmups_since_clear
+            self._cached_warmups_ecu = warmups_ecu
+            self._cached_warmups_by_ecu = dict(warmups_by_ecu)
 
         return {
+            "captured_at": time.time(),
             "mil_on": mil_on,
             "dtc_count": dtc_count,
             "dtcs": dtcs,
             "pending_dtcs": pending_dtcs,
             "permanent_dtcs": permanent_dtcs,
             "dist_since_clear_km": dist_since_clear,
+            "dist_since_clear_ecu": dist_ecu,
+            "dist_since_clear_by_ecu": dist_by_ecu,
             "warmups_since_clear": warmups_since_clear,
-            "freeze_frame": await self._read_freeze_frame(),
+            "warmups_since_clear_ecu": warmups_ecu,
+            "warmups_since_clear_by_ecu": warmups_by_ecu,
+            "freeze_frame": freeze_frame,
             "monitors": monitors,
             "raw": raw_03,
         }
@@ -1458,72 +1909,97 @@ class OBD2Session:
         if not self.transport:
             raise ConnectionError("Not connected to OBD2 adapter")
 
+        is_can = "CAN" in (self.protocol or "").upper()
         supported_mids: List[int] = []
-        for base in (0x00, 0x20, 0x40, 0x60, 0x80, 0xA0, 0xC0, 0xE0):
-            cmd = f"06{base:02X}"
-            raw = await self.transport.send_command(cmd, timeout=1.8)
-            prefix = f"46{base:02X}"
-            responses = parse_multi_ecu_hex_bytes(raw, prefix)
-            any_more = False
-            matched = False
-            for data in responses:
-                if len(data) < 4:
-                    continue
-                matched = True
-                mask = (data[0] << 24) | (data[1] << 16) | (data[2] << 8) | data[3]
-                for i in range(32):
-                    if mask & (1 << (31 - i)):
-                        mid = base + i + 1
-                        if mid % 0x20 != 0 and mid not in supported_mids:
-                            supported_mids.append(mid)
-                if mask & 1:
-                    any_more = True
-            if not matched or not any_more:
-                break
-
-        query_mids = supported_mids[:16] if supported_mids else [0x01, 0x02, 0x21, 0xA1]
         tests: List[Dict[str, Any]] = []
-        for mid in query_mids:
-            cmd = f"06{mid:02X}"
-            raw = await self.transport.send_command(cmd, timeout=1.8)
-            prefix = f"46{mid:02X}"
-            for payload in parse_multi_ecu_hex_bytes(raw, prefix):
-                for i in range(0, len(payload) - 7, 8):
-                    tid = payload[i]
-                    uasid = payload[i + 1]
-                    val = (payload[i + 2] << 8) | payload[i + 3]
-                    min_v = (payload[i + 4] << 8) | payload[i + 5]
-                    max_v = (payload[i + 6] << 8) | payload[i + 7]
-                    if uasid >= 0x80:
-                        if val >= 0x8000:
-                            val -= 0x10000
-                        if min_v >= 0x8000:
-                            min_v -= 0x10000
-                        if max_v >= 0x8000:
-                            max_v -= 0x10000
-                    passed = min_v <= val <= max_v if min_v <= max_v else True
-                    tests.append(
-                        {
-                            "mid": f"0x{mid:02X}",
-                            "tid": f"0x{tid:02X}",
-                            "uasid": f"0x{uasid:02X}",
-                            "value": val,
-                            "min": min_v,
-                            "max": max_v,
-                            "passed": passed,
-                        }
-                    )
+        parse_errors: List[Dict[str, Any]] = []
+        nrc: Optional[str] = None
+        status = "ok"
+
+        headers_on = await self._set_headers_mode(True)
+        try:
+            for base in (0x00, 0x20, 0x40, 0x60, 0x80, 0xA0, 0xC0, 0xE0):
+                cmd = f"06{base:02X}"
+                raw = await self.transport.send_command(cmd, timeout=2.0)
+                neg = parse_hex_bytes(raw, "7F06", protocol=self.protocol)
+                if neg:
+                    nrc = f"0x{neg[0]:02X}"
+                    status = "unsupported"
+                    break
+                prefix = f"46{base:02X}"
+                responses = parse_ecu_responses(raw, prefix, protocol=self.protocol)
+                any_more = False
+                matched = False
+                for resp in responses:
+                    data = resp["payload"]
+                    if len(data) < 4:
+                        continue
+                    matched = True
+                    mask = (data[0] << 24) | (data[1] << 16) | (data[2] << 8) | data[3]
+                    for i in range(32):
+                        if mask & (1 << (31 - i)):
+                            mid = base + i + 1
+                            if mid % 0x20 != 0 and mid not in supported_mids:
+                                supported_mids.append(mid)
+                    if mask & 1:
+                        any_more = True
+                if not matched or not any_more:
+                    break
+
+            if not supported_mids:
+                return {
+                    "protocol_mode": "can" if is_can else "legacy_non_can",
+                    "status": status if nrc else "unsupported",
+                    "nrc": nrc,
+                    "supported_mids": [],
+                    "queried_mids": [],
+                    "truncated": False,
+                    "tests": [],
+                    "parse_errors": [],
+                }
+
+            for mid in supported_mids:
+                cmd = f"06{mid:02X}"
+                raw = await self.transport.send_command(cmd, timeout=2.2)
+                prefix = f"46{mid:02X}"
+                for resp in parse_ecu_responses(raw, prefix, protocol=self.protocol):
+                    if is_can:
+                        rec_tests, rec_errs = parse_mode06_can_payload(
+                            mid, resp["payload"], ecu_id=resp["ecu_id"]
+                        )
+                        tests.extend(rec_tests)
+                        parse_errors.extend(rec_errs)
+                    else:
+                        tests.extend(
+                            parse_mode06_legacy_payload(
+                                mid, resp["payload"], ecu_id=resp["ecu_id"]
+                            )
+                        )
+        finally:
+            if headers_on:
+                await self._set_headers_mode(False)
 
         return {
+            "protocol_mode": "can" if is_can else "legacy_non_can",
+            "status": "ok",
+            "nrc": None,
             "supported_mids": [f"0x{m:02X}" for m in supported_mids],
+            "queried_mids": [f"0x{m:02X}" for m in supported_mids],
+            "truncated": False,
             "tests": tests,
+            "parse_errors": parse_errors,
         }
 
     async def read_vin(self) -> Dict[str, Any]:
         if not self.transport:
             raise ConnectionError("Not connected to OBD2 adapter")
-        raw = await self.transport.send_command("0902", timeout=2.5)
-        data = parse_hex_bytes(raw, "4902")
+        headers_on = await self._set_headers_mode(True)
+        try:
+            raw = await self.transport.send_command("0902", timeout=2.5)
+        finally:
+            if headers_on:
+                await self._set_headers_mode(False)
+        data = parse_hex_bytes(raw, "4902", protocol=self.protocol)
         vin = ""
         if data:
             payload = data[1:] if (len(data) >= 18 and data[0] < 0x20) else data

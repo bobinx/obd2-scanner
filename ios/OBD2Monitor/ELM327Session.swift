@@ -448,6 +448,13 @@ final class ELM327Session {
     private var lastFuelTime: Date?
     private(set) var tripKm = 0.0
     private(set) var tripFuelL = 0.0
+    private var isMultiEcu = false
+    private var cachedDistSinceClear: Int?
+    private var cachedDistEcu: String?
+    private var cachedDistByEcu: [String: Int] = [:]
+    private var cachedWarmups: Int?
+    private var cachedWarmupsEcu: String?
+    private var cachedWarmupsByEcu: [String: Int] = [:]
     private let faultEvaluator = FaultEvaluator()
 
     func resetTrip() {
@@ -540,6 +547,13 @@ final class ELM327Session {
         protoName = ""
         vin = ""
         lastFuelStatus = nil
+        isMultiEcu = false
+        cachedDistSinceClear = nil
+        cachedDistEcu = nil
+        cachedDistByEcu = [:]
+        cachedWarmups = nil
+        cachedWarmupsEcu = nil
+        cachedWarmupsByEcu = [:]
         supportedPids.removeAll()
         faultEvaluator.reset()
     }
@@ -552,12 +566,23 @@ final class ELM327Session {
         return try await ble.sendCommand(cmd, timeout: timeout)
     }
 
+    private func setHeadersMode(_ enabled: Bool) async -> Bool {
+        guard isConnected, mode != "sim" else { return false }
+        let r1 = (try? await sendCommand(enabled ? "ATH1" : "ATH0", timeout: 1.0)) ?? "ERROR"
+        let r2 = (try? await sendCommand(enabled ? "ATS1" : "ATS0", timeout: 1.0)) ?? "ERROR"
+        let ok1 = !r1.uppercased().contains("ERROR") && !r1.contains("?")
+        let ok2 = !r2.uppercased().contains("ERROR") && !r2.contains("?")
+        return ok1 && ok2
+    }
+
     private func discoverSupportedPids() async throws -> Set<String> {
         var found: Set<String> = []
+        var ecuCount = 1
         for base in ["0100", "0120", "0140", "0160"] {
             let resp = try await sendCommand(base, timeout: base == "0100" ? 6.0 : 2.0)
             let prefix = "41" + base.dropFirst(2)
             let ecuResponses = parseMultiEcuHexBytes(resp, prefix: prefix)
+            ecuCount = max(ecuCount, ecuResponses.count)
             var matchedAny = false
             var anyMore = false
             for data in ecuResponses {
@@ -574,6 +599,7 @@ final class ELM327Session {
             }
             if !matchedAny || !anyMore { break }
         }
+        isMultiEcu = ecuCount > 1
         return found
     }
 
@@ -590,6 +616,8 @@ final class ELM327Session {
             if item.pid == "CALC" || item.pid == "ATRV" { continue }
             if fastOnly && !fastSet.contains(item.key) { continue }
             if !supportedPids.isEmpty && !supportedPids.contains(item.pid) { continue }
+            // Skip unattributed ATH0 0130/0131 polling when multiple ECUs respond.
+            if isMultiEcu && (item.pid == "0130" || item.pid == "0131") { continue }
             let raw = try await sendCommand(item.pid, timeout: 0.9)
             let up = raw.uppercased()
             if up.contains("NO DATA") || up.contains("ERROR") { continue }
@@ -601,6 +629,19 @@ final class ELM327Session {
                 if (item.key == "o2_b1s1" || item.key == "o2_b1s2") && data.count >= 2 && data[1] != 0xFF {
                     metrics["\(item.key)_stft"] = round((Double(data[1] - 128) * 100.0 / 128.0) * 10) / 10
                 }
+            }
+        }
+
+        if isMultiEcu {
+            if let d = cachedDistSinceClear {
+                metrics["dist_since_clear_km"] = d
+                if let e = cachedDistEcu { metrics["dist_since_clear_ecu"] = e }
+                if cachedDistByEcu.count > 1 { metrics["dist_since_clear_by_ecu"] = cachedDistByEcu }
+            }
+            if let w = cachedWarmups {
+                metrics["warmups_since_clear"] = w
+                if let e = cachedWarmupsEcu { metrics["warmups_since_clear_ecu"] = e }
+                if cachedWarmupsByEcu.count > 1 { metrics["warmups_since_clear_by_ecu"] = cachedWarmupsByEcu }
             }
         }
 
@@ -709,56 +750,110 @@ final class ELM327Session {
         var milOn = false
         var dtcCount = 0
         var monitors: [[String: Any]] = []
-
-        let r0101 = try await sendCommand("0101", timeout: 2.0)
-        if let b = parseHexBytes(r0101, prefix: "4101"), b.count >= 4 {
-            milOn = (b[0] & 0x80) != 0
-            dtcCount = b[0] & 0x7F
-            let contNames = ["Misfire", "Fuel System", "Components"]
-            for (i, name) in contNames.enumerated() where (b[1] & (1 << i)) != 0 {
-                monitors.append(["name": name, "ready": (b[1] & (1 << (i + 4))) == 0])
-            }
-            let isDiesel = (b[1] & 0x08) != 0
-            let nonCont: [(Int, String)] = isDiesel
-                ? [(0, "NMHC Cat"), (1, "NOx/SCR"), (3, "Boost Pres"), (5, "Exhaust Gas"), (6, "PM Filter"), (7, "EGR/VVT")]
-                : [(0, "Catalyst"), (1, "Heated Catalyst"), (2, "Evap System"), (3, "Secondary Air"), (5, "O2 Sensor"), (6, "O2 Heater"), (7, "EGR/VVT")]
-            for (bit, name) in nonCont where (b[2] & (1 << bit)) != 0 {
-                monitors.append(["name": name, "ready": (b[3] & (1 << bit)) == 0])
-            }
-        }
-
-        let isCan: Bool? = protoName.isEmpty ? nil : protoName.uppercased().contains("CAN")
-        let r03 = try await sendCommand("03", timeout: 3.0)
-        let dtcs = extractDTCs(from: r03, prefix: "43", isCan: isCan)
-        let r07 = (try? await sendCommand("07", timeout: 2.5)) ?? ""
-        let pending = extractDTCs(from: r07, prefix: "47", isCan: isCan)
-        let r0A = (try? await sendCommand("0A", timeout: 2.0)) ?? ""
-        let permanent = extractDTCs(from: r0A, prefix: "4A", isCan: isCan)
-
+        var dtcs: [String] = []
+        var pending: [String] = []
+        var permanent: [String] = []
+        var r03 = ""
         var distSinceClear: Int?
+        var distEcu: String?
+        var distByEcu: [String: Int] = [:]
         var warmupsSinceClear: Int?
-        if supportedPids.isEmpty || supportedPids.contains("0131") {
-            let r31 = try await sendCommand("0131", timeout: 1.5)
-            if let b31 = parseHexBytes(r31, prefix: "4131"), b31.count >= 2 {
-                distSinceClear = (b31[0] * 256) + b31[1]
+        var warmupsEcu: String?
+        var warmupsByEcu: [String: Int] = [:]
+        var freezeFrame: [String: Any] = [:]
+
+        let headersOn = await setHeadersMode(true)
+        do {
+            let r0101 = try await sendCommand("0101", timeout: 2.0)
+            if let b = parseHexBytes(r0101, prefix: "4101"), b.count >= 4 {
+                milOn = (b[0] & 0x80) != 0
+                dtcCount = b[0] & 0x7F
+                let contNames = ["Misfire", "Fuel System", "Components"]
+                for (i, name) in contNames.enumerated() where (b[1] & (1 << i)) != 0 {
+                    monitors.append(["name": name, "ready": (b[1] & (1 << (i + 4))) == 0])
+                }
+                let isDiesel = (b[1] & 0x08) != 0
+                let nonCont: [(Int, String)] = isDiesel
+                    ? [(0, "NMHC Cat"), (1, "NOx/SCR"), (3, "Boost Pres"), (5, "Exhaust Gas"), (6, "PM Filter"), (7, "EGR/VVT")]
+                    : [(0, "Catalyst"), (1, "Heated Catalyst"), (2, "Evap System"), (3, "Secondary Air"), (5, "O2 Sensor"), (6, "O2 Heater"), (7, "EGR/VVT")]
+                for (bit, name) in nonCont where (b[2] & (1 << bit)) != 0 {
+                    monitors.append(["name": name, "ready": (b[3] & (1 << bit)) == 0])
+                }
             }
+
+            let isCan: Bool? = protoName.isEmpty ? nil : protoName.uppercased().contains("CAN")
+            r03 = try await sendCommand("03", timeout: 3.0)
+            dtcs = extractDTCs(from: r03, prefix: "43", isCan: isCan)
+            let r07 = (try? await sendCommand("07", timeout: 2.5)) ?? ""
+            pending = extractDTCs(from: r07, prefix: "47", isCan: isCan)
+            let r0A = (try? await sendCommand("0A", timeout: 2.0)) ?? ""
+            permanent = extractDTCs(from: r0A, prefix: "4A", isCan: isCan)
+
+            if supportedPids.isEmpty || supportedPids.contains("0131") {
+                let r31 = try await sendCommand("0131", timeout: 1.5)
+                let resps31 = Self.parseEcuResponses(r31, prefix: "4131", protocol: protoName)
+                if resps31.contains(where: { $0.ecuId != nil }) {
+                    for r in resps31 where r.ecuId != nil && r.payload.count >= 2 {
+                        distByEcu[r.ecuId!] = (r.payload[0] * 256) + r.payload[1]
+                    }
+                    if let (eid, val) = Self.selectPrimaryEcu(distByEcu) {
+                        distEcu = eid
+                        distSinceClear = val
+                    }
+                    if distByEcu.count > 1 { isMultiEcu = true }
+                } else if let first = resps31.first, first.payload.count >= 2 {
+                    distSinceClear = (first.payload[0] * 256) + first.payload[1]
+                }
+            }
+            if supportedPids.isEmpty || supportedPids.contains("0130") {
+                let r30 = try await sendCommand("0130", timeout: 1.5)
+                let resps30 = Self.parseEcuResponses(r30, prefix: "4130", protocol: protoName)
+                if resps30.contains(where: { $0.ecuId != nil }) {
+                    for r in resps30 where r.ecuId != nil && !r.payload.isEmpty {
+                        warmupsByEcu[r.ecuId!] = r.payload[0]
+                    }
+                    if let (eid, val) = Self.selectPrimaryEcu(warmupsByEcu) {
+                        warmupsEcu = eid
+                        warmupsSinceClear = val
+                    }
+                    if warmupsByEcu.count > 1 { isMultiEcu = true }
+                } else if let first = resps30.first, !first.payload.isEmpty {
+                    warmupsSinceClear = first.payload[0]
+                }
+            }
+
+            freezeFrame = await readFreezeFrame()
+        } catch {
+            if headersOn { _ = await setHeadersMode(false) }
+            throw error
         }
-        if supportedPids.isEmpty || supportedPids.contains("0130") {
-            let r30 = try await sendCommand("0130", timeout: 1.5)
-            if let b30 = parseHexBytes(r30, prefix: "4130"), !b30.isEmpty {
-                warmupsSinceClear = b30[0]
-            }
+        if headersOn { _ = await setHeadersMode(false) }
+
+        if let d = distSinceClear {
+            cachedDistSinceClear = d
+            cachedDistEcu = distEcu
+            cachedDistByEcu = distByEcu
+        }
+        if let w = warmupsSinceClear {
+            cachedWarmups = w
+            cachedWarmupsEcu = warmupsEcu
+            cachedWarmupsByEcu = warmupsByEcu
         }
 
         let result: [String: Any] = [
+            "captured_at": Date().timeIntervalSince1970,
             "mil_on": milOn,
             "dtc_count": dtcCount,
             "dtcs": dtcs,
             "pending_dtcs": pending,
             "permanent_dtcs": permanent,
             "dist_since_clear_km": distSinceClear ?? NSNull(),
+            "dist_since_clear_ecu": distEcu ?? NSNull(),
+            "dist_since_clear_by_ecu": distByEcu,
             "warmups_since_clear": warmupsSinceClear ?? NSNull(),
-            "freeze_frame": await readFreezeFrame(),
+            "warmups_since_clear_ecu": warmupsEcu ?? NSNull(),
+            "warmups_since_clear_by_ecu": warmupsByEcu,
+            "freeze_frame": freezeFrame,
             "monitors": monitors,
             "raw": r03,
         ]
@@ -817,70 +912,242 @@ final class ELM327Session {
         return ff
     }
 
+    // Verified subset of ISO 15031-5 / SAE J1979 Annex E (Table E.1) UASIDs:
+    // (signed, scale, offset, unit). 0x00 and 0xFF are reserved; unverified entries stay raw-only.
+    private static let mode06UasidTable: [Int: (signed: Bool, scale: Double, offset: Double, unit: String)] = [
+        0x01: (false, 1.0, 0.0, "count"),
+        0x02: (false, 0.1, 0.0, "count"),
+        0x0A: (false, 0.122, 0.0, "mV"),
+        0x0B: (false, 0.001, 0.0, "V"),
+        0x81: (true, 1.0, 0.0, "count"),
+        0x83: (true, 0.01, 0.0, "count"),
+    ]
+
+    private static func toS16(_ u16: Int) -> Int {
+        u16 >= 0x8000 ? u16 - 0x10000 : u16
+    }
+
+    private static func isPadOnly(_ data: [Int]) -> Bool {
+        data.allSatisfy { $0 == 0x00 || $0 == 0xFF }
+    }
+
+    static func parseMode06CanPayload(mid: Int, payload: [Int], ecuId: String?) -> ([[String: Any]], [[String: Any]]) {
+        var stream = [mid]
+        stream.append(contentsOf: payload)
+        var tests: [[String: Any]] = []
+        var errors: [[String: Any]] = []
+        var i = 0
+        while i < stream.count {
+            let rem = Array(stream[i...])
+            if isPadOnly(rem) { break }
+            if rem.count < 9 {
+                errors.append([
+                    "ecu_id": ecuId ?? NSNull(),
+                    "mid": String(format: "0x%02X", mid),
+                    "reason": "Truncated trailing record (\(rem.count) bytes, expected 9)",
+                    "raw_hex": rem.map { String(format: "%02X", $0) }.joined(separator: " "),
+                ])
+                break
+            }
+            let block = Array(stream[i..<(i + 9)])
+            let recMid = block[0]
+            if recMid != mid {
+                errors.append([
+                    "ecu_id": ecuId ?? NSNull(),
+                    "mid": String(format: "0x%02X", mid),
+                    "reason": String(format: "Unexpected OBDMID 0x%02X at offset %d (expected 0x%02X)", recMid, i, mid),
+                    "raw_hex": rem.map { String(format: "%02X", $0) }.joined(separator: " "),
+                ])
+                break
+            }
+            let tid = block[1]
+            let uasid = block[2]
+            let valU16 = (block[3] << 8) | block[4]
+            let minU16 = (block[5] << 8) | block[6]
+            let maxU16 = (block[7] << 8) | block[8]
+            let rawHex = block.map { String(format: "%02X", $0) }.joined(separator: " ")
+            i += 9
+
+            if tid == 0x00 || tid == 0xFF { continue }
+
+            let isReservedUasid = (uasid == 0x00 || uasid == 0xFF)
+            let isSignedBit = (uasid >= 0x80 && uasid <= 0xFE)
+            let spec = isReservedUasid ? nil : mode06UasidTable[uasid]
+            let rawVal = isSignedBit ? toS16(valU16) : valU16
+            let rawMin = isSignedBit ? toS16(minU16) : minU16
+            let rawMax = isSignedBit ? toS16(maxU16) : maxU16
+
+            let valOut: Any
+            let minOut: Any
+            let maxOut: Any
+            let unitOut: Any
+            let passedOut: Any
+            let status: String
+
+            if let s = spec {
+                let vInt = s.signed ? toS16(valU16) : valU16
+                let mnInt = s.signed ? toS16(minU16) : minU16
+                let mxInt = s.signed ? toS16(maxU16) : maxU16
+                valOut = ((Double(vInt) * s.scale + s.offset) * 1_000_000).rounded() / 1_000_000
+                minOut = ((Double(mnInt) * s.scale + s.offset) * 1_000_000).rounded() / 1_000_000
+                maxOut = ((Double(mxInt) * s.scale + s.offset) * 1_000_000).rounded() / 1_000_000
+                unitOut = s.unit
+                if valU16 == 0 && minU16 == 0 && maxU16 == 0 {
+                    passedOut = NSNull()
+                    status = "incomplete"
+                } else if minU16 == 0 && maxU16 == 0 {
+                    passedOut = NSNull()
+                    status = "no_limits"
+                } else if mnInt > mxInt {
+                    passedOut = NSNull()
+                    status = "invalid_limits"
+                } else {
+                    let ok = vInt >= mnInt && vInt <= mxInt
+                    passedOut = ok
+                    status = ok ? "pass" : "fail"
+                }
+            } else {
+                valOut = rawVal
+                minOut = rawMin
+                maxOut = rawMax
+                unitOut = NSNull()
+                passedOut = NSNull()
+                status = "unknown_uasid"
+            }
+
+            tests.append([
+                "ecu_id": ecuId ?? NSNull(),
+                "mid": String(format: "0x%02X", mid),
+                "tid": String(format: "0x%02X", tid),
+                "uasid": String(format: "0x%02X", uasid),
+                "value": valOut,
+                "min": minOut,
+                "max": maxOut,
+                "unit": unitOut,
+                "raw_value": rawVal,
+                "raw_min": rawMin,
+                "raw_max": rawMax,
+                "raw_hex": rawHex,
+                "passed": passedOut,
+                "status": status,
+            ])
+        }
+        return (tests, errors)
+    }
+
+    static func parseMode06LegacyPayload(tid: Int, payload: [Int], ecuId: String?) -> [[String: Any]] {
+        var tests: [[String: Any]] = []
+        var i = 0
+        while i + 4 < payload.count {
+            let block = Array(payload[i..<(i + 5)])
+            i += 5
+            if isPadOnly(block) { continue }
+            let cidByte = block[0]
+            let isMax = (cidByte & 0x80) != 0
+            let cid = cidByte & 0x7F
+            let rawVal = (block[1] << 8) | block[2]
+            let rawLim = (block[3] << 8) | block[4]
+            tests.append([
+                "ecu_id": ecuId ?? NSNull(),
+                "mid": NSNull(),
+                "tid": String(format: "0x%02X", tid),
+                "cid": String(format: "0x%02X", cid),
+                "is_max_limit": isMax,
+                "uasid": NSNull(),
+                "value": rawVal,
+                "min": isMax ? NSNull() : rawLim,
+                "max": isMax ? rawLim : NSNull(),
+                "unit": NSNull(),
+                "raw_value": rawVal,
+                "raw_min": isMax ? NSNull() : rawLim,
+                "raw_max": isMax ? rawLim : NSNull(),
+                "raw_hex": ([tid] + block).map { String(format: "%02X", $0) }.joined(separator: " "),
+                "passed": NSNull(),
+                "status": "legacy_raw",
+            ])
+        }
+        return tests
+    }
+
     func readMode06() async throws -> [String: Any] {
         guard isConnected else {
             throw NSError(domain: "ELM327", code: 11, userInfo: [NSLocalizedDescriptionKey: "Not connected"])
         }
+        let isCan = protoName.uppercased().contains("CAN")
         var supportedMids: [Int] = []
-        for base in [0x00, 0x20, 0x40, 0x60, 0x80, 0xA0, 0xC0, 0xE0] {
-            let cmd = String(format: "06%02X", base)
-            let prefix = String(format: "46%02X", base)
-            guard let resp = try? await sendCommand(cmd, timeout: 1.8) else { break }
-            let responses = parseMultiEcuHexBytes(resp, prefix: prefix)
-            var matched = false
-            var anyMore = false
-            for data in responses {
-                guard data.count >= 4 else { continue }
-                matched = true
-                let mask = (UInt32(data[0]) << 24) | (UInt32(data[1]) << 16) | (UInt32(data[2]) << 8) | UInt32(data[3])
-                for i in 0..<32 where (mask & (1 << (31 - i))) != 0 {
-                    let mid = base + i + 1
-                    if mid % 0x20 != 0 && !supportedMids.contains(mid) {
-                        supportedMids.append(mid)
-                    }
-                }
-                if (mask & 1) != 0 { anyMore = true }
-            }
-            if !matched || !anyMore { break }
-        }
-
-        let queryMids = supportedMids.isEmpty ? [0x01, 0x02, 0x21, 0xA1] : Array(supportedMids.prefix(16))
         var tests: [[String: Any]] = []
-        for mid in queryMids {
-            let cmd = String(format: "06%02X", mid)
-            let prefix = String(format: "46%02X", mid)
-            guard let resp = try? await sendCommand(cmd, timeout: 1.8) else { continue }
-            for payload in parseMultiEcuHexBytes(resp, prefix: prefix) {
-                var i = 0
-                while i + 7 < payload.count {
-                    let tid = payload[i]
-                    let uasid = payload[i + 1]
-                    var val = (payload[i + 2] << 8) | payload[i + 3]
-                    var minV = (payload[i + 4] << 8) | payload[i + 5]
-                    var maxV = (payload[i + 6] << 8) | payload[i + 7]
-                    if uasid >= 0x80 {
-                        if val >= 0x8000 { val -= 0x10000 }
-                        if minV >= 0x8000 { minV -= 0x10000 }
-                        if maxV >= 0x8000 { maxV -= 0x10000 }
+        var parseErrors: [[String: Any]] = []
+        var nrc: String?
+
+        let headersOn = await setHeadersMode(true)
+        do {
+            for base in [0x00, 0x20, 0x40, 0x60, 0x80, 0xA0, 0xC0, 0xE0] {
+                let cmd = String(format: "06%02X", base)
+                let prefix = String(format: "46%02X", base)
+                guard let resp = try? await sendCommand(cmd, timeout: 2.0) else { break }
+                if let neg = parseHexBytes(resp, prefix: "7F06"), let code = neg.first {
+                    nrc = String(format: "0x%02X", code)
+                    break
+                }
+                let responses = Self.parseEcuResponses(resp, prefix: prefix, protocol: protoName)
+                var matched = false
+                var anyMore = false
+                for r in responses {
+                    let data = r.payload
+                    guard data.count >= 4 else { continue }
+                    matched = true
+                    let mask = (UInt32(data[0]) << 24) | (UInt32(data[1]) << 16) | (UInt32(data[2]) << 8) | UInt32(data[3])
+                    for i in 0..<32 where (mask & (1 << (31 - i))) != 0 {
+                        let mid = base + i + 1
+                        if mid % 0x20 != 0 && !supportedMids.contains(mid) {
+                            supportedMids.append(mid)
+                        }
                     }
-                    let passed = minV <= maxV ? (val >= minV && val <= maxV) : true
-                    tests.append([
-                        "mid": String(format: "0x%02X", mid),
-                        "tid": String(format: "0x%02X", tid),
-                        "uasid": String(format: "0x%02X", uasid),
-                        "value": val,
-                        "min": minV,
-                        "max": maxV,
-                        "passed": passed,
-                    ])
-                    i += 8
+                    if (mask & 1) != 0 { anyMore = true }
+                }
+                if !matched || !anyMore { break }
+            }
+
+            if supportedMids.isEmpty {
+                if headersOn { _ = await setHeadersMode(false) }
+                return [
+                    "protocol_mode": isCan ? "can" : "legacy_non_can",
+                    "status": "unsupported",
+                    "nrc": nrc ?? NSNull(),
+                    "supported_mids": [],
+                    "queried_mids": [],
+                    "truncated": false,
+                    "tests": [],
+                    "parse_errors": [],
+                ]
+            }
+
+            for mid in supportedMids {
+                let cmd = String(format: "06%02X", mid)
+                let prefix = String(format: "46%02X", mid)
+                guard let resp = try? await sendCommand(cmd, timeout: 2.2) else { continue }
+                for r in Self.parseEcuResponses(resp, prefix: prefix, protocol: protoName) {
+                    if isCan {
+                        let (recTests, recErrs) = Self.parseMode06CanPayload(mid: mid, payload: r.payload, ecuId: r.ecuId)
+                        tests.append(contentsOf: recTests)
+                        parseErrors.append(contentsOf: recErrs)
+                    } else {
+                        tests.append(contentsOf: Self.parseMode06LegacyPayload(tid: mid, payload: r.payload, ecuId: r.ecuId))
+                    }
                 }
             }
         }
+        if headersOn { _ = await setHeadersMode(false) }
 
         return [
+            "protocol_mode": isCan ? "can" : "legacy_non_can",
+            "status": "ok",
+            "nrc": NSNull(),
             "supported_mids": supportedMids.map { String(format: "0x%02X", $0) },
+            "queried_mids": supportedMids.map { String(format: "0x%02X", $0) },
+            "truncated": false,
             "tests": tests,
+            "parse_errors": parseErrors,
         ]
     }
 
@@ -888,7 +1155,15 @@ final class ELM327Session {
         guard isConnected else {
             throw NSError(domain: "ELM327", code: 11, userInfo: [NSLocalizedDescriptionKey: "Not connected"])
         }
-        let raw = try await sendCommand("0902", timeout: 2.5)
+        let headersOn = await setHeadersMode(true)
+        let raw: String
+        do {
+            raw = try await sendCommand("0902", timeout: 2.5)
+        } catch {
+            if headersOn { _ = await setHeadersMode(false) }
+            throw error
+        }
+        if headersOn { _ = await setHeadersMode(false) }
         var parsedVin = ""
         if let bytes = parseHexBytes(raw, prefix: "4902") {
             let dataBytes = (bytes.count >= 18 && bytes[0] < 0x20) ? Array(bytes.dropFirst()) : bytes
@@ -954,8 +1229,14 @@ final class ELM327Session {
         return out
     }
 
+    struct EcuResponse {
+        let ecuId: String?
+        let payload: [Int]
+        let rawHex: String
+    }
+
     private func parseMultiEcuHexBytes(_ raw: String, prefix: String) -> [[Int]] {
-        return Self.parseMultiEcuHexBytesStatic(raw, prefix: prefix)
+        return Self.parseMultiEcuHexBytesStatic(raw, prefix: prefix, protocol: protoName)
     }
 
     private static func findAlignedHexPrefix(_ hex: String, prefix: String) -> String.Index? {
@@ -968,29 +1249,146 @@ final class ELM327Session {
         return nil
     }
 
-    private static func parseMultiEcuHexBytesStatic(_ raw: String, prefix: String) -> [[Int]] {
+    private static func bytesFromHex(_ hex: String) -> [Int] {
+        var out: [Int] = []
+        var idx = hex.startIndex
+        while hex.distance(from: idx, to: hex.endIndex) >= 2 {
+            let next = hex.index(idx, offsetBy: 2)
+            if let v = Int(hex[idx..<next], radix: 16) { out.append(v) }
+            idx = next
+        }
+        return out
+    }
+
+    static func selectPrimaryEcu<T>(_ byEcu: [String: T]) -> (String, T)? {
+        guard !byEcu.isEmpty else { return nil }
+        for preferred in ["7E8", "18DAF110", "10"] {
+            if let v = byEcu[preferred] { return (preferred, v) }
+        }
+        if let first = byEcu.keys.sorted().first, let v = byEcu[first] { return (first, v) }
+        return nil
+    }
+
+    private static func parseCanIsotpLine(_ lineUp: String) -> (String, String)? {
+        let pattern = #"^(18DAF1[0-9A-F]{2}|7E[8-9A-F])\s*(.*)$"#
+        guard let regex = try? NSRegularExpression(pattern: pattern),
+              let match = regex.firstMatch(in: lineUp, range: NSRange(lineUp.startIndex..., in: lineUp)),
+              let ecuRange = Range(match.range(at: 1), in: lineUp),
+              let restRange = Range(match.range(at: 2), in: lineUp) else { return nil }
+        let ecuId = String(lineUp[ecuRange])
+        let rest = lineUp[restRange].filter { "0123456789ABCDEF".contains($0) }
+        guard rest.count >= 4 else { return nil }
+        return (ecuId, rest)
+    }
+
+    private static func parseLegacyHeaderLine(_ lineUp: String) -> (String, String, Bool)? {
+        let tokens = lineUp.split(separator: " ").map(String.init)
+        let rawBytes: [Int]
+        if tokens.count >= 5 && tokens.allSatisfy({ $0.count == 2 && Int($0, radix: 16) != nil }) {
+            rawBytes = tokens.compactMap { Int($0, radix: 16) }
+        } else {
+            let hexPart = lineUp.filter { "0123456789ABCDEF".contains($0) }
+            guard hexPart.count >= 10 && hexPart.count % 2 == 0 else { return nil }
+            rawBytes = bytesFromHex(hexPart)
+            guard rawBytes.count >= 5 else { return nil }
+        }
+        let b0 = rawBytes[0], b1 = rawBytes[1], b2 = rawBytes[2]
+        let isIso9141 = (b0 == 0x48 && b1 == 0x6B)
+        let isKwp = (b0 >= 0x80 && b0 <= 0xBF && b1 == 0xF1)
+        guard isIso9141 || isKwp else { return nil }
+        let sum = rawBytes.dropLast().reduce(0, +) & 0xFF
+        let checksumOk = (sum == rawBytes.last!)
+        var dataBytes = Array(rawBytes[3..<(rawBytes.count - 1)])
+        if isKwp {
+            let fmtLen = b0 & 0x3F
+            if fmtLen > 0 && fmtLen <= dataBytes.count {
+                dataBytes = Array(dataBytes.prefix(fmtLen))
+            }
+        }
+        return (String(format: "%02X", b2), dataBytes.map { String(format: "%02X", $0) }.joined(), checksumOk)
+    }
+
+    static func parseEcuResponses(_ raw: String, prefix: String, protocol proto: String = "") -> [EcuResponse] {
         let errorTokens = ["NO DATA", "ERROR", "UNABLE", "STOPPED", "SEARCHING", "BUSY", "?"]
         let prefixUp = prefix.uppercased()
+        let lines = raw.components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() }
+            .filter { !$0.isEmpty && !errorTokens.contains(where: $0.contains) }
+        guard !lines.isEmpty else { return [] }
+
+        let protoUp = proto.uppercased()
+        let isLegacyProto = !protoUp.isEmpty && (protoUp.contains("9141") || protoUp.contains("14230") || protoUp.contains("KWP"))
+
+        // 1) ATH1 CAN ISO-TP (spaced ATS1 or unspaced ATS0)
+        if !isLegacyProto {
+            let canFrames = lines.compactMap(parseCanIsotpLine)
+            if !canFrames.isEmpty {
+                var state: [String: (len: Int, hex: String)] = [:]
+                var assembled: [(String, String)] = []
+                for (ecuId, rest) in canFrames {
+                    guard let pciHi = Int(String(rest.prefix(1)), radix: 16) else { continue }
+                    if pciHi == 0 {
+                        guard let sfLen = Int(String(rest.dropFirst().prefix(1)), radix: 16), sfLen > 0 else { continue }
+                        let dataHex = String(rest.dropFirst(2).prefix(sfLen * 2))
+                        if dataHex.count >= sfLen * 2 { assembled.append((ecuId, dataHex)) }
+                    } else if pciHi == 1 && rest.count >= 6 {
+                        guard let totalLen = Int(String(rest.dropFirst().prefix(3)), radix: 16), totalLen > 0 else { continue }
+                        let dataHex = String(rest.dropFirst(4))
+                        state[ecuId] = (totalLen, dataHex)
+                        if dataHex.count >= totalLen * 2 {
+                            assembled.append((ecuId, String(dataHex.prefix(totalLen * 2))))
+                            state.removeValue(forKey: ecuId)
+                        }
+                    } else if pciHi == 2, var st = state[ecuId] {
+                        st.hex += rest.dropFirst(2)
+                        if st.hex.count >= st.len * 2 {
+                            assembled.append((ecuId, String(st.hex.prefix(st.len * 2))))
+                            state.removeValue(forKey: ecuId)
+                        } else {
+                            state[ecuId] = st
+                        }
+                    }
+                }
+                return assembled.compactMap { (ecuId, dataHex) -> EcuResponse? in
+                    guard let idx = findAlignedHexPrefix(dataHex, prefix: prefixUp), idx == dataHex.startIndex else { return nil }
+                    let payloadHex = String(dataHex.dropFirst(prefixUp.count))
+                    guard payloadHex.count >= 2 else { return nil }
+                    return EcuResponse(ecuId: ecuId, payload: bytesFromHex(payloadHex), rawHex: dataHex)
+                }
+            }
+        }
+
+        // 2) ATH1 ISO 9141-2 / KWP2000 (3-byte header + trailing checksum)
+        var sawLegacy = false
+        var legacyOut: [EcuResponse] = []
+        for ln in lines {
+            guard let (ecuId, dataHex, checksumOk) = parseLegacyHeaderLine(ln) else { continue }
+            sawLegacy = true
+            guard checksumOk,
+                  let idx = findAlignedHexPrefix(dataHex, prefix: prefixUp),
+                  idx == dataHex.startIndex else { continue }
+            let payloadHex = String(dataHex.dropFirst(prefixUp.count))
+            guard payloadHex.count >= 2 else { continue }
+            legacyOut.append(EcuResponse(ecuId: ecuId, payload: bytesFromHex(payloadHex), rawHex: dataHex))
+        }
+        if sawLegacy { return legacyOut }
+
+        // 3) ATH0 fallback (single-frame and 0:/1:/2: multi-frame)
         var buffers: [String] = []
         var current: String?
-
-        let lines = raw.components(separatedBy: CharacterSet.newlines)
+        var inIndexed = false
         for line in lines {
-            var up = line.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
-            if up.isEmpty || errorTokens.contains(where: { up.contains($0) }) { continue }
-
-            // Strip optional 11-bit (e.g. 7E8) or 29-bit (e.g. 18DAF110) CAN arbitration IDs
-            // when headers (ATH1) are enabled so response bytes stay byte-aligned.
+            var up = line
             if let hdrRange = up.range(of: #"^(?:18DA[0-9A-F]{4}|7[0-9A-F]{2})\s+"#, options: .regularExpression) {
                 up.removeSubrange(hdrRange)
             }
-
             if let colonRange = up.range(of: #"^([0-9A-F]+):\s*"#, options: .regularExpression) {
                 let idxToken = up[up.startIndex..<colonRange.upperBound]
                     .filter { "0123456789ABCDEF".contains($0) }
                 let frameIdx = Int(idxToken, radix: 16) ?? -1
                 let hexPart = up[colonRange.upperBound...].filter { "0123456789ABCDEF".contains($0) }
-                if frameIdx == 0 || hexPart.hasPrefix(prefixUp) {
+                inIndexed = true
+                if frameIdx == 0 {
                     if let cur = current { buffers.append(cur) }
                     current = String(hexPart)
                 } else if current != nil {
@@ -998,9 +1396,12 @@ final class ELM327Session {
                 }
                 continue
             }
-
             let hexPart = up.filter { "0123456789ABCDEF".contains($0) }
             if hexPart.count <= 3 { continue }
+            if inIndexed {
+                if let cur = current { buffers.append(cur); current = nil }
+                inIndexed = false
+            }
             if let idx = findAlignedHexPrefix(hexPart, prefix: prefixUp) {
                 if let cur = current { buffers.append(cur) }
                 current = String(hexPart[idx...])
@@ -1008,24 +1409,28 @@ final class ELM327Session {
         }
         if let cur = current { buffers.append(cur) }
 
-        return buffers.compactMap { buf -> [Int]? in
+        return buffers.compactMap { buf -> EcuResponse? in
             guard let idx = findAlignedHexPrefix(buf, prefix: prefixUp) else { return nil }
-            let payloadStart = buf.index(idx, offsetBy: prefixUp.count)
-            let payload = String(buf[payloadStart...])
-            guard payload.count >= 2 else { return nil }
-            var bytes: [Int] = []
-            var pIdx = payload.startIndex
-            while payload.distance(from: pIdx, to: payload.endIndex) >= 2 {
-                let next = payload.index(pIdx, offsetBy: 2)
-                if let v = Int(payload[pIdx..<next], radix: 16) { bytes.append(v) }
-                pIdx = next
-            }
-            return bytes.isEmpty ? nil : bytes
+            let dataHex = String(buf[idx...])
+            let payloadHex = String(dataHex.dropFirst(prefixUp.count))
+            guard payloadHex.count >= 2 else { return nil }
+            return EcuResponse(ecuId: nil, payload: bytesFromHex(payloadHex), rawHex: dataHex)
         }
     }
 
+    private static func parseMultiEcuHexBytesStatic(_ raw: String, prefix: String, protocol proto: String = "") -> [[Int]] {
+        return parseEcuResponses(raw, prefix: prefix, protocol: proto).map(\.payload)
+    }
+
     private func parseHexBytes(_ raw: String, prefix: String) -> [Int]? {
-        return parseMultiEcuHexBytes(raw, prefix: prefix).first
+        let resps = Self.parseEcuResponses(raw, prefix: prefix, protocol: protoName)
+        guard !resps.isEmpty else { return nil }
+        if resps.contains(where: { $0.ecuId != nil }) {
+            var byEcu: [String: [Int]] = [:]
+            for r in resps where r.ecuId != nil { byEcu[r.ecuId!] = r.payload }
+            return Self.selectPrimaryEcu(byEcu)?.1
+        }
+        return resps[0].payload
     }
 
     private func decodePIDValue(_ key: String, bytes b: [Int]) -> Any? {
@@ -1085,7 +1490,9 @@ final class ELM327Session {
         if c == "07" { return "4700" }
         if c == "0A" { return "4A00" }
         if c == "0600" { return "4600C0000000" }
-        if c == "0601" { return "4601010A010000C801F4" }
+        if c == "0601" {
+            return "01C\r\n0: 46 01 01 0A 01 00 00 C8\r\n1: 01 F4 01 02 0A 01 50 00\r\n2: 64 02 58 01 03 0B 00 00\r\n3: 00 00 00 00"
+        }
         if c == "0602" { return "4602010B019000640258" }
         if c == "0902" {
             let vin = isTurbo ? "MALBM51BLMM123456" : "MA3EUA61S00123456"

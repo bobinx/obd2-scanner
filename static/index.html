@@ -1380,7 +1380,7 @@
       }, [backendAlerts, debouncedAlerts, dtcData, activeProfile]);
 
       const shareSnapshot = async () => {
-        const rawPids = visiblePids.filter((p) => p.pid !== "CALC" && metrics[p.key] != null);
+        const rawPids = visiblePids.filter((p) => p.pid !== "CALC" && p.key !== "dist_since_clear_km" && p.key !== "warmups_since_clear" && metrics[p.key] != null);
         const computedKeys = [
           { key: "boost_psi", label: "Turbo Boost", unit: "psi" },
           { key: "fuel_lph", label: "Fuel Burn Rate", unit: "L/h" },
@@ -1393,7 +1393,22 @@
           .filter((c) => metrics[c.key] != null)
           .map((c) => `- ${c.label}: ${formatPidValue(c.key, metrics[c.key])} ${c.unit}`);
         const mode06Tests = Array.isArray(mode06Data) ? mode06Data : (mode06Data?.tests || []);
-        const mode06Failed = mode06Tests.filter((t) => t.passed === false || t.pass === false || t.ok === false);
+        const mode06Errors = mode06Data?.parse_errors || [];
+        const mode06Passed = mode06Tests.filter((t) => t.passed === true);
+        const mode06Failed = mode06Tests.filter((t) => t.passed === false);
+        const mode06NA = mode06Tests.filter((t) => t.passed !== true && t.passed !== false);
+
+        // Single source of truth for 0131 / 0130 with explicit ECU attribution
+        const distVal = dtcData?.dist_since_clear_km ?? metrics.dist_since_clear_km;
+        const distEcu = dtcData?.dist_since_clear_ecu ?? metrics.dist_since_clear_ecu;
+        const distByEcu = dtcData?.dist_since_clear_by_ecu || metrics.dist_since_clear_by_ecu || {};
+        const warmVal = dtcData?.warmups_since_clear ?? metrics.warmups_since_clear;
+        const warmEcu = dtcData?.warmups_since_clear_ecu ?? metrics.warmups_since_clear_ecu;
+        const warmByEcu = dtcData?.warmups_since_clear_by_ecu || metrics.warmups_since_clear_by_ecu || {};
+        const fmtByEcu = (mapObj, unit) => Object.keys(mapObj).length > 1
+          ? ` [${Object.entries(mapObj).sort().map(([e, v]) => `${e}=${v}${unit}`).join(", ")}]`
+          : "";
+
         const lines = [
           `# OBD2 Raw Telemetry Snapshot`,
           `- Vehicle: ${activeProfile.name} (${activeProfile.displacement_l || "?"} L)`,
@@ -1421,13 +1436,22 @@
           ``,
           `## Faults & Readiness (Raw ECU)`,
         ];
+        if (dtcData?.captured_at) {
+          lines.push(`- Snapshot captured: ${new Date(dtcData.captured_at * 1000).toISOString()}`);
+        }
+        if (distVal != null) {
+          const ecuNote = distEcu ? ` (ECU ${distEcu})` : "";
+          lines.push(`- Distance since codes cleared (0131): ${distVal} km${ecuNote}${fmtByEcu(distByEcu, " km")}`);
+        }
+        if (warmVal != null) {
+          const ecuNote = warmEcu ? ` (ECU ${warmEcu})` : "";
+          lines.push(`- Warm-ups since codes cleared (0130): ${warmVal}${ecuNote}${fmtByEcu(warmByEcu, "")}`);
+        }
         if (dtcData) {
           lines.push(`- MIL (0101): ${dtcData.mil_on ? "ON" : "OFF"}`);
           lines.push(`- Stored DTCs (03): ${dtcData.dtcs?.length ? dtcData.dtcs.join(", ") : "None"}`);
           lines.push(`- Pending DTCs (07): ${dtcData.pending_dtcs?.length ? dtcData.pending_dtcs.join(", ") : "None"}`);
           lines.push(`- Permanent DTCs (0A): ${dtcData.permanent_dtcs?.length ? dtcData.permanent_dtcs.join(", ") : "None"}`);
-          if (dtcData.dist_since_clear_km != null) lines.push(`- Distance since codes cleared (0131): ${dtcData.dist_since_clear_km} km`);
-          if (dtcData.warmups_since_clear != null) lines.push(`- Warm-ups since codes cleared (0130): ${dtcData.warmups_since_clear}`);
           if (dtcData.monitors?.length) {
             lines.push(`- Readiness monitors (0101): ${dtcData.monitors.map((m) => `${m.name}=${m.ready ? "Ready" : "Incomplete"}`).join(", ")}`);
           }
@@ -1439,9 +1463,21 @@
           lines.push(`- Fault codes not queried yet in this session.`);
         }
         if (mode06Data) {
-          lines.push(`- Mode 06 On-Board Tests: ${mode06Tests.length} total (${mode06Tests.length - mode06Failed.length} passed, ${mode06Failed.length} failed)`);
-          for (const t of mode06Failed) {
-            lines.push(`  - FAIL TID ${t.tid || t.test_id || "?"} ${t.component || t.name || ""}: val=${t.value ?? t.val ?? "?"} (min ${t.min ?? "?"}, max ${t.max ?? "?"})`);
+          const protoMode = mode06Data.protocol_mode || "unknown";
+          lines.push(`- Mode 06 On-Board Tests (${protoMode}): ${mode06Tests.length} total (${mode06Passed.length} pass, ${mode06Failed.length} fail, ${mode06NA.length} incomplete/unknown)`);
+          if (mode06Data.status === "unsupported") {
+            lines.push(`  - Unsupported${mode06Data.nrc ? ` (NRC ${mode06Data.nrc})` : ""}`);
+          }
+          for (const t of [...mode06Failed, ...mode06NA]) {
+            const label = t.status ? String(t.status).toUpperCase() : (t.passed === false ? "FAIL" : "N/A");
+            const ecu = t.ecu_id ? `ECU ${t.ecu_id} ` : "";
+            const midTid = t.mid ? `${t.mid}/${t.tid || "?"}` : `TID ${t.tid || "?"}`;
+            const unitStr = t.unit ? ` ${t.unit}` : (t.uasid ? ` (raw, UASID ${t.uasid})` : " (raw)");
+            const rawStr = t.raw_hex ? ` [${t.raw_hex}]` : "";
+            lines.push(`  - ${label} ${ecu}${midTid}: val=${t.value ?? "?"}${unitStr} (min ${t.min ?? "?"}, max ${t.max ?? "?"})${rawStr}`);
+          }
+          for (const e of mode06Errors) {
+            lines.push(`  - PARSE_ERROR ${e.ecu_id ? `ECU ${e.ecu_id} ` : ""}${e.mid || "?"}: ${e.reason} [${e.raw_hex || ""}]`);
           }
         }
         const report = lines.join("\n");
@@ -2218,8 +2254,16 @@
                     </span>
                   </div>
                   {(dtcData.dist_since_clear_km != null || dtcData.warmups_since_clear != null) && (
-                    <div className="px-3 py-2 rounded bg-slatebg border border-borderc text-slate-300">
-                      Last cleared: <strong>{dtcData.dist_since_clear_km ?? "?"} km</strong> ago ({dtcData.warmups_since_clear ?? "?"} warm-ups)
+                    <div className="px-3 py-2 rounded bg-slatebg border border-borderc text-slate-300 space-y-0.5">
+                      <div>
+                        Last cleared: <strong>{dtcData.dist_since_clear_km ?? "?"} km</strong> ago ({dtcData.warmups_since_clear ?? "?"} warm-ups)
+                        {dtcData.dist_since_clear_ecu && <span className="text-slate-400 font-mono text-[11px] ml-1.5">[{dtcData.dist_since_clear_ecu}]</span>}
+                      </div>
+                      {dtcData.dist_since_clear_by_ecu && Object.keys(dtcData.dist_since_clear_by_ecu).length > 1 && (
+                        <div className="text-[11px] font-mono text-amber-300">
+                          Per-ECU 0131: {Object.entries(dtcData.dist_since_clear_by_ecu).sort().map(([e, v]) => `${e}=${v} km`).join(" · ")}
+                        </div>
+                      )}
                     </div>
                   )}
                   {[
@@ -2317,48 +2361,79 @@
 
               {mode06Data && (() => {
                 const tests = Array.isArray(mode06Data) ? mode06Data : (mode06Data.tests || []);
-                return tests.length > 0 ? (
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-xs font-mono">
-                      <thead className="text-slate-400 border-b border-borderc">
-                        <tr>
-                          <th className="text-left py-1.5 pr-2">MID / TID</th>
-                          <th className="text-left py-1.5 pr-2">Component</th>
-                          <th className="text-right py-1.5 pr-2">Value</th>
-                          <th className="text-right py-1.5 pr-2">Min / Max</th>
-                          <th className="text-right py-1.5">Status</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-800/70">
-                        {tests.map((t, idx) => {
-                          const passed = t.passed ?? t.pass ?? t.ok;
-                          const testId = t.mid ? `${t.mid} / ${t.tid || "--"}` : (t.tid || t.test_id || "--");
-                          const component = t.component || t.name || (t.uasid ? `UASID ${t.uasid}` : "--");
-                          return (
-                            <tr key={idx} className="hover:bg-slate-800/40">
-                              <td className="py-1.5 pr-2 text-slate-300">{testId}</td>
-                              <td className="py-1.5 pr-2 font-sans text-slate-200">{component}</td>
-                              <td className="py-1.5 pr-2 text-right text-sky-300">{t.value ?? t.val ?? "--"}</td>
-                              <td className="py-1.5 pr-2 text-right text-slate-400">{t.min ?? "--"} / {t.max ?? "--"}</td>
-                              <td className="py-1.5 text-right">
-                                <span className={`px-2 py-0.5 rounded text-[10px] font-semibold border ${
-                                  passed === false
-                                    ? "bg-rose-950 border-rose-700 text-rose-300"
-                                    : passed === true
-                                      ? "bg-emerald-950 border-emerald-700 text-emerald-300"
-                                      : "bg-slate-800 border-slate-600 text-slate-300"
-                                }`}>
-                                  {passed === false ? "FAIL" : passed === true ? "PASS" : "N/A"}
-                                </span>
-                              </td>
+                const parseErrors = mode06Data.parse_errors || [];
+                const showEcu = tests.some((t) => t.ecu_id);
+                const statusMeta = (t) => {
+                  const st = t.status || (t.passed === true ? "pass" : t.passed === false ? "fail" : "unknown");
+                  if (st === "pass") return { label: "PASS", cls: "bg-emerald-950 border-emerald-700 text-emerald-300" };
+                  if (st === "fail") return { label: "FAIL", cls: "bg-rose-950 border-rose-700 text-rose-300" };
+                  if (st === "incomplete") return { label: "INCOMPLETE", cls: "bg-slate-800 border-slate-600 text-slate-300" };
+                  if (st === "no_limits") return { label: "NO LIMITS", cls: "bg-slate-800 border-slate-600 text-slate-300" };
+                  if (st === "invalid_limits") return { label: "INVALID", cls: "bg-amber-950 border-amber-700 text-amber-300" };
+                  if (st === "legacy_raw") return { label: "RAW", cls: "bg-slate-800 border-slate-600 text-slate-300" };
+                  return { label: "UNKNOWN", cls: "bg-amber-950 border-amber-700 text-amber-300" };
+                };
+                return (
+                  <div className="space-y-2">
+                    {mode06Data.protocol_mode === "legacy_non_can" && (
+                      <div className="text-[11px] text-amber-300 bg-amber-950/40 border border-amber-800/60 rounded-lg px-2.5 py-1.5">
+                        Non-CAN protocol detected: Mode 06 scaling is OEM-specific, so raw values are shown without pass/fail guessing.
+                      </div>
+                    )}
+                    {parseErrors.length > 0 && (
+                      <div className="text-[11px] text-rose-200 bg-rose-950/40 border border-rose-800/60 rounded-lg px-2.5 py-1.5 font-mono space-y-0.5">
+                        <div className="font-sans font-semibold">Mode 06 frame warnings ({parseErrors.length}):</div>
+                        {parseErrors.map((e, i) => (
+                          <div key={i}>{e.ecu_id ? `[${e.ecu_id}] ` : ""}{e.mid}: {e.reason} ({e.raw_hex})</div>
+                        ))}
+                      </div>
+                    )}
+                    {tests.length > 0 ? (
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-xs font-mono">
+                          <thead className="text-slate-400 border-b border-borderc">
+                            <tr>
+                              {showEcu && <th className="text-left py-1.5 pr-2 whitespace-nowrap">ECU</th>}
+                              <th className="text-left py-1.5 pr-2 whitespace-nowrap">MID / TID</th>
+                              <th className="text-left py-1.5 pr-2">Unit / UASID</th>
+                              <th className="text-right py-1.5 pr-2 whitespace-nowrap">Value</th>
+                              <th className="text-right py-1.5 pr-2 whitespace-nowrap">Min / Max</th>
+                              <th className="text-right py-1.5 whitespace-nowrap">Status</th>
                             </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
+                          </thead>
+                          <tbody className="divide-y divide-slate-800/70">
+                            {tests.map((t, idx) => {
+                              const badge = statusMeta(t);
+                              const testId = t.mid ? `${t.mid} / ${t.tid || "--"}` : (t.tid || t.test_id || "--");
+                              const unitLabel = t.unit
+                                ? `${t.unit}${t.uasid ? ` (${t.uasid})` : ""}`
+                                : (t.uasid ? `UASID ${t.uasid} (raw)` : (t.cid ? `CID ${t.cid} (raw)` : "--"));
+                              return (
+                                <tr key={idx} title={t.raw_hex ? `Raw: ${t.raw_hex}` : undefined} className="hover:bg-slate-800/40">
+                                  {showEcu && <td className="py-1.5 pr-2 text-slate-400 whitespace-nowrap">{t.ecu_id || "--"}</td>}
+                                  <td className="py-1.5 pr-2 text-slate-300 whitespace-nowrap">{testId}</td>
+                                  <td className="py-1.5 pr-2 font-sans text-slate-200">{unitLabel}</td>
+                                  <td className="py-1.5 pr-2 text-right text-sky-300 whitespace-nowrap">{t.value ?? t.val ?? "--"}</td>
+                                  <td className="py-1.5 pr-2 text-right text-slate-400 whitespace-nowrap">{t.min ?? "--"} / {t.max ?? "--"}</td>
+                                  <td className="py-1.5 text-right whitespace-nowrap">
+                                    <span className={`px-2 py-0.5 rounded text-[10px] font-semibold border ${badge.cls}`}>
+                                      {badge.label}
+                                    </span>
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+                    ) : (
+                      <div className="text-xs text-slate-400">
+                        {mode06Data.status === "unsupported"
+                          ? `Mode 06 is not supported by this ECU${mode06Data.nrc ? ` (NRC ${mode06Data.nrc})` : ""}.`
+                          : "No Mode 06 test results returned by ECU."}
+                      </div>
+                    )}
                   </div>
-                ) : (
-                  <div className="text-xs text-slate-400">No Mode 06 test results returned by ECU.</div>
                 );
               })()}
             </div>
