@@ -474,56 +474,101 @@
     }
 
     const CHART_GROUPS = {
+      o2_cat: {
+        label: "O2 & Catalyst",
+        subtitle: "Healthy cat: B1S1 oscillates 0.1–0.9 V while B1S2 stays steady ~0.45–0.7 V.",
+        yMin: 0,
+        yMax: 1.05,
+        yLabel: "V",
+        y1Label: "%",
+        series: [
+          { key: "o2_b1s1", label: "O2 B1S1 (V)", color: "#22c55e", yAxisID: "y" },
+          { key: "o2_b1s2", label: "O2 B1S2 (V)", color: "#fb7185", yAxisID: "y", hideIfAbove: 1.26 },
+          { key: "stft", label: "STFT (%)", color: "#38bdf8", yAxisID: "y1" },
+          { key: "ltft", label: "LTFT (%)", color: "#a855f7", yAxisID: "y1" },
+        ],
+      },
+      fuel_trims: {
+        label: "Fuel Trims & Rail",
+        yLabel: "%",
+        y1Label: "kPa",
+        series: [
+          { key: "stft", label: "STFT (%)", color: "#38bdf8", yAxisID: "y" },
+          { key: "ltft", label: "LTFT (%)", color: "#a855f7", yAxisID: "y" },
+          { key: "rail_pressure_kpa", label: "Rail (kPa)", color: "#f59e0b", yAxisID: "y1" },
+        ],
+      },
       drive: {
         label: "Drive",
         series: [
           { key: "rpm", label: "RPM", color: "#38bdf8", yAxisID: "y" },
           { key: "speed", label: "Speed (km/h)", color: "#22c55e", yAxisID: "y1" },
-          { key: "engine_load", label: "Load (%)", color: "#f59e0b", yAxisID: "y1" },
+          { key: "timing_adv", label: "Timing (°)", color: "#f59e0b", yAxisID: "y1" },
         ],
       },
       air: {
         label: "Turbo & Air",
         series: [
-          { key: "boost_psi", label: "Boost (PSI)", color: "#fb7185", yAxisID: "y" },
-          { key: "map_kpa", label: "MAP (kPa)", color: "#38bdf8", yAxisID: "y1" },
+          { key: "boost_psi", label: "Boost (PSI)", color: "#fb7185", yAxisID: "y", onlyTurbo: true },
+          { key: "map_kpa", label: "MAP (kPa)", color: "#38bdf8", yAxisID: "y", onlyNA: true },
           { key: "throttle", label: "Throttle (%)", color: "#22c55e", yAxisID: "y1" },
+          { key: "accel_pedal", label: "Pedal (%)", color: "#f59e0b", yAxisID: "y1" },
+          { key: "engine_load", label: "Load (%)", color: "#a855f7", yAxisID: "y1" },
         ],
       },
       temps: {
         label: "Temperatures",
+        yLabel: "°C",
+        y1Label: "Cat °C",
         series: [
           { key: "coolant_temp", label: "Coolant (°C)", color: "#f59e0b", yAxisID: "y" },
-          { key: "intake_temp", label: "Intake (°C)", color: "#38bdf8", yAxisID: "y" },
           { key: "oil_temp", label: "Oil (°C)", color: "#fb7185", yAxisID: "y" },
+          { key: "intake_temp", label: "Intake (°C)", color: "#38bdf8", yAxisID: "y" },
+          { key: "ambient_temp", label: "Ambient (°C)", color: "#94a3b8", yAxisID: "y" },
           { key: "cat_temp_b1s1", label: "Catalyst (°C)", color: "#22c55e", yAxisID: "y1" },
-        ],
-      },
-      fuel: {
-        label: "Fuel & O2",
-        series: [
-          { key: "stft", label: "STFT (%)", color: "#38bdf8", yAxisID: "y" },
-          { key: "ltft", label: "LTFT (%)", color: "#a855f7", yAxisID: "y" },
-          { key: "o2_b1s1", label: "O2 B1S1 (V)", color: "#22c55e", yAxisID: "yO2" },
-          { key: "rail_pressure_kpa", label: "Rail (kPa)", color: "#f59e0b", yAxisID: "y1" },
         ],
       },
       economy: {
         label: "Fuel Economy",
         series: [
           { key: "inst_kml", label: "Efficiency (km/L)", color: "#22c55e", yAxisID: "y" },
-          { key: "fuel_lph", label: "Burn Rate (L/h)", color: "#fb7185", yAxisID: "y1" },
           { key: "speed", label: "Speed (km/h)", color: "#38bdf8", yAxisID: "y" },
+          { key: "fuel_lph", label: "Burn Rate (L/h)", color: "#fb7185", yAxisID: "y1" },
+        ],
+      },
+      voltage: {
+        label: "Voltage",
+        yLabel: "V",
+        series: [
+          { key: "battery_v", label: "Battery (V)", color: "#a855f7", yAxisID: "y" },
+          { key: "ctrl_mod_v", label: "ECU Module (V)", color: "#22d3ee", yAxisID: "y" },
         ],
       },
     };
 
-    function TelemetryChart({ history, chartGroup, paused, label }) {
+    const CUSTOM_PALETTE = ["#38bdf8", "#22c55e", "#fb7185", "#f59e0b", "#a855f7", "#22d3ee", "#e879f9", "#facc15"];
+
+    function filterActiveSeries(series, history, hasTurbo) {
+      return series.filter((s) => {
+        if (s.onlyTurbo && !hasTurbo) return false;
+        if (s.onlyNA && hasTurbo) return false;
+        const arr = history[s.key];
+        if (!arr || !arr.some((v) => typeof v === "number" && Number.isFinite(v))) return false;
+        if (s.hideIfAbove != null) {
+          const finite = arr.filter((v) => typeof v === "number" && Number.isFinite(v));
+          if (finite.length > 0 && finite.every((v) => v >= s.hideIfAbove)) return false;
+        }
+        return true;
+      });
+    }
+
+    function TelemetryChart({ history, chartGroup, paused, label, hasTurbo }) {
       const canvasRef = useRef(null);
       const chartRef = useRef(null);
 
       useEffect(() => {
         const ctx = canvasRef.current.getContext("2d");
+        const grp = CHART_GROUPS[chartGroup] || CHART_GROUPS.drive;
         chartRef.current = new Chart(ctx, {
           type: "line",
           data: { labels: [], datasets: [] },
@@ -545,33 +590,33 @@
               y: {
                 type: "linear",
                 position: "left",
+                min: grp.yMin,
+                max: grp.yMax,
+                title: grp.yLabel ? { display: true, text: grp.yLabel, color: "#94a3b8", font: { size: 10 } } : { display: false },
                 ticks: { color: "#94a3b8", font: { size: 10 } },
                 grid: { color: "#1e293b" },
               },
               y1: {
                 type: "linear",
                 position: "right",
+                display: false,
+                title: grp.y1Label ? { display: true, text: grp.y1Label, color: "#94a3b8", font: { size: 10 } } : { display: false },
                 ticks: { color: "#94a3b8", font: { size: 10 } },
                 grid: { drawOnChartArea: false },
-              },
-              yO2: {
-                type: "linear",
-                position: "left",
-                display: false,
-                min: 0,
-                max: 1.25,
               },
             },
           },
         });
         return () => chartRef.current?.destroy();
-      }, []);
+      }, [chartGroup]);
 
       useEffect(() => {
         if (paused || !chartRef.current) return;
         const grp = CHART_GROUPS[chartGroup] || CHART_GROUPS.drive;
         const labels = history.labels || [];
-        const activeSeries = grp.series.filter((s) => (history[s.key]?.length || 0) > 0);
+        const activeSeries = filterActiveSeries(grp.series, history, hasTurbo);
+        const hasY1 = activeSeries.some((s) => s.yAxisID === "y1");
+        chartRef.current.options.scales.y1.display = hasY1;
         chartRef.current.data.labels = labels;
         chartRef.current.data.datasets = activeSeries.map((s) => ({
           label: s.label,
@@ -585,11 +630,143 @@
           yAxisID: s.yAxisID,
         }));
         chartRef.current.update("none");
-      }, [history, chartGroup, paused]);
+      }, [history, chartGroup, paused, hasTurbo]);
 
       return (
         <div className="h-52 md:h-56 w-full">
           <canvas ref={canvasRef} role="img" aria-label={`${label || "Telemetry"} chart`} />
+        </div>
+      );
+    }
+
+    function CustomCompareChart({ history, selectedKeys, normalize, paused, pidCatalog }) {
+      const canvasRef = useRef(null);
+      const chartRef = useRef(null);
+      const rawMapRef = useRef({});
+
+      useEffect(() => {
+        const ctx = canvasRef.current.getContext("2d");
+        chartRef.current = new Chart(ctx, {
+          type: "line",
+          data: { labels: [], datasets: [] },
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            animation: false,
+            interaction: { mode: "index", intersect: false },
+            plugins: {
+              legend: {
+                labels: { color: "#94a3b8", boxWidth: 12, font: { size: 11 } },
+              },
+              tooltip: {
+                callbacks: {
+                  label: (ctxItem) => {
+                    const ds = ctxItem.dataset;
+                    const raw = rawMapRef.current[ds.key]?.[ctxItem.dataIndex];
+                    const unit = ds.unit ? ` ${ds.unit}` : "";
+                    if (raw == null || !Number.isFinite(raw)) return `${ds.label}: --`;
+                    return `${ds.label}: ${Number(raw).toFixed(2).replace(/\.00$/, "")}${unit}`;
+                  },
+                },
+              },
+            },
+            scales: {
+              x: {
+                ticks: { color: "#94a3b8", maxTicksLimit: 8, font: { size: 10 } },
+                grid: { color: "#1e293b" },
+              },
+              y: {
+                type: "linear",
+                position: "left",
+                ticks: { color: "#94a3b8", font: { size: 10 } },
+                grid: { color: "#1e293b" },
+              },
+              y1: {
+                type: "linear",
+                position: "right",
+                display: false,
+                ticks: { color: "#94a3b8", font: { size: 10 } },
+                grid: { drawOnChartArea: false },
+              },
+            },
+          },
+        });
+        return () => chartRef.current?.destroy();
+      }, []);
+
+      useEffect(() => {
+        if (paused || !chartRef.current) return;
+        const labels = history.labels || [];
+        const activeMeta = selectedKeys
+          .filter((k) => Array.isArray(history[k]) && history[k].some((v) => typeof v === "number" && Number.isFinite(v)))
+          .map((k, idx) => {
+            const p = pidCatalog.find((x) => x.key === k);
+            return {
+              key: k,
+              label: p ? `${p.label}${p.unit ? ` (${p.unit})` : ""}` : k,
+              unit: p?.unit || "",
+              color: CUSTOM_PALETTE[idx % CUSTOM_PALETTE.length],
+            };
+          });
+
+        const unitOrder = [];
+        for (const m of activeMeta) {
+          if (!unitOrder.includes(m.unit)) unitOrder.push(m.unit);
+        }
+        const useNorm = normalize;
+        const rawMap = {};
+        const datasets = activeMeta.map((m) => {
+          const arr = history[m.key] || [];
+          rawMap[m.key] = arr;
+          let data = arr;
+          let yAxisID = "y";
+          if (useNorm) {
+            const finite = arr.filter((v) => typeof v === "number" && Number.isFinite(v));
+            const mn = Math.min(...finite);
+            const mx = Math.max(...finite);
+            const span = mx - mn;
+            data = arr.map((v) => (typeof v === "number" && Number.isFinite(v) ? (span > 0 ? ((v - mn) / span) * 100 : 50) : null));
+          } else {
+            yAxisID = unitOrder.indexOf(m.unit) === 0 ? "y" : "y1";
+          }
+          return {
+            key: m.key,
+            unit: m.unit,
+            label: m.label,
+            data,
+            borderColor: m.color,
+            backgroundColor: m.color + "22",
+            borderWidth: 2,
+            pointRadius: 0,
+            spanGaps: true,
+            tension: 0.2,
+            yAxisID,
+          };
+        });
+        rawMapRef.current = rawMap;
+        const ySc = chartRef.current.options.scales.y;
+        const y1Sc = chartRef.current.options.scales.y1;
+        if (useNorm) {
+          ySc.min = 0;
+          ySc.max = 100;
+          ySc.title = { display: true, text: "%", color: "#94a3b8", font: { size: 10 } };
+          y1Sc.display = false;
+        } else {
+          ySc.min = undefined;
+          ySc.max = undefined;
+          ySc.title = unitOrder[0] ? { display: true, text: unitOrder[0], color: "#94a3b8", font: { size: 10 } } : { display: false };
+          const hasY1 = datasets.some((d) => d.yAxisID === "y1");
+          y1Sc.display = hasY1;
+          y1Sc.title = unitOrder[1] ? { display: true, text: unitOrder[1], color: "#94a3b8", font: { size: 10 } } : { display: false };
+        }
+        chartRef.current.data.labels = labels;
+        chartRef.current.data.datasets = datasets;
+        chartRef.current.update("none");
+      }, [history, selectedKeys, normalize, paused, pidCatalog]);
+
+      return (
+        <div className="h-56 md:h-60 w-full">
+          <canvas ref={canvasRef} role="img" aria-label="Custom compare chart" />
         </div>
       );
     }
@@ -606,8 +783,19 @@
       const [metrics, setMetrics] = useState({});
       const [stats, setStats] = useState({});
       const [history, setHistory] = useState({ labels: [] });
-      const [chartGroup, setChartGroup] = useState("drive");
       const [chartPaused, setChartPaused] = useState(false);
+      const [customOpen, setCustomOpen] = useState(false);
+      const [customKeys, setCustomKeys] = useState(() => {
+        try {
+          const saved = JSON.parse(localStorage.getItem("obd_custom_chart_keys") || "null");
+          return Array.isArray(saved) && saved.length > 0 ? saved : ["o2_b1s1", "o2_b1s2", "stft", "ltft"];
+        } catch {
+          return ["o2_b1s1", "o2_b1s2", "stft", "ltft"];
+        }
+      });
+      const [customNorm, setCustomNorm] = useState(() => {
+        try { return localStorage.getItem("obd_custom_chart_norm") === "1"; } catch { return false; }
+      });
       const [rightTab, setRightTab] = useState("pids");
       const [showUnsupported, setShowUnsupported] = useState(false);
       const [errorMsg, setErrorMsg] = useState("");
@@ -1645,9 +1833,9 @@
           {/* Connection & Vehicle Setup (always visible on md+, dedicated Setup tab on mobile) */}
           <section
             aria-label="Vehicle and adapter setup"
-            className={`${mobileTab === "setup" ? "block" : "hidden"} md:block bg-panel border border-borderc rounded-xl p-4 md:p-3.5 space-y-4 md:space-y-3`}
+            className={`${mobileTab === "setup" ? "block" : "hidden"} md:block bg-panel border border-borderc rounded-xl p-4 lg:p-3.5 space-y-4 lg:space-y-3`}
           >
-            <div className="grid grid-cols-1 md:grid-cols-[minmax(200px,240px)_1fr_auto] gap-4 md:gap-3 md:items-end">
+            <div className="grid grid-cols-1 lg:grid-cols-[minmax(200px,240px)_1fr_auto] gap-4 lg:gap-3 lg:items-end">
               {/* Vehicle Selection */}
               <div className="space-y-1.5">
                 <label htmlFor="vehicle-select" className="block text-[11px] font-semibold uppercase tracking-wide text-slate-400">
@@ -1658,7 +1846,7 @@
                   value={vehicle}
                   disabled={status.connected || connecting}
                   onChange={(e) => setVehicle(e.target.value)}
-                  className="bg-slatebg border border-slate-700 rounded-lg px-3 py-2 text-base sm:text-sm text-slate-100 w-full disabled:opacity-60 min-h-[42px] md:min-h-[38px]"
+                  className="bg-slatebg border border-slate-700 rounded-lg px-3 py-2 text-base sm:text-sm text-slate-100 w-full disabled:opacity-60 min-h-[42px] lg:min-h-[38px]"
                 >
                   {Object.keys(profiles).length > 0 ? (
                     Object.values(profiles).map((p) => (
@@ -1675,8 +1863,8 @@
               </div>
 
               {/* OBD2 Adapter Selection */}
-              <div className="space-y-1.5 pt-3 border-t border-slate-800/80 md:pt-0 md:border-t-0">
-                <div className="flex items-center justify-between md:justify-start gap-2">
+              <div className="space-y-1.5 pt-3 border-t border-slate-800/80 lg:pt-0 lg:border-t-0">
+                <div className="flex items-center justify-between lg:justify-start gap-2">
                   <label htmlFor="adapter-select" className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
                     OBD2 Adapter
                   </label>
@@ -1689,7 +1877,7 @@
                     id="adapter-select"
                     value={selectedDevice}
                     onChange={(e) => setSelectedDevice(e.target.value)}
-                    className="bg-slatebg border border-slate-700 rounded-lg px-3 py-2 text-base sm:text-sm text-slate-100 flex-1 min-w-0 min-h-[42px] md:min-h-[38px]"
+                    className="bg-slatebg border border-slate-700 rounded-lg px-3 py-2 text-base sm:text-sm text-slate-100 flex-1 min-w-0 min-h-[42px] lg:min-h-[38px]"
                   >
                     <option value="">{devices.length === 0 ? "No adapters found" : "Select adapter..."}</option>
                     {devices.map((d) => (
@@ -1701,7 +1889,7 @@
                   <button
                     onClick={scanDevices}
                     disabled={scanning}
-                    className="bg-slate-800 hover:bg-slate-700 border border-slate-600 rounded-lg px-3.5 py-2 text-sm font-medium text-slate-100 min-h-[42px] md:min-h-[38px] shrink-0 disabled:opacity-50"
+                    className="bg-slate-800 hover:bg-slate-700 border border-slate-600 rounded-lg px-3.5 py-2 text-sm font-medium text-slate-100 min-h-[42px] lg:min-h-[38px] shrink-0 whitespace-nowrap disabled:opacity-50"
                   >
                     {scanning ? "Scanning..." : "Scan"}
                   </button>
@@ -1709,33 +1897,33 @@
               </div>
 
               {/* Connection Actions & Utilities */}
-              <div className="space-y-2 md:space-y-1.5 pt-3 border-t border-slate-800/80 md:pt-0 md:border-t-0">
-                <div className="hidden md:block text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+              <div className="space-y-2 lg:space-y-1.5 pt-3 border-t border-slate-800/80 lg:pt-0 lg:border-t-0">
+                <div className="hidden lg:block text-[11px] font-semibold uppercase tracking-wide text-slate-400">
                   Actions
                 </div>
-                <div className="space-y-2 md:space-y-0 md:flex md:items-center md:gap-2">
-                  <div className="grid grid-cols-2 gap-2 md:flex md:gap-2">
+                <div className="space-y-2 lg:space-y-0 lg:flex lg:items-center lg:gap-2">
+                  <div className="grid grid-cols-2 gap-2 lg:flex lg:gap-2">
                     <button
                       onClick={connectSelected}
                       disabled={status.connected || connecting}
-                      className="bg-sky-700 hover:bg-sky-600 text-white font-semibold rounded-lg px-4 py-2 text-sm min-h-[42px] md:min-h-[38px] disabled:opacity-40"
+                      className="bg-sky-700 hover:bg-sky-600 text-white font-semibold rounded-lg px-4 py-2 text-sm min-h-[42px] lg:min-h-[38px] whitespace-nowrap disabled:opacity-40"
                     >
                       {connecting ? "Connecting..." : "Connect"}
                     </button>
                     <button
                       onClick={disconnect}
                       disabled={!status.connected}
-                      className="bg-slate-800 hover:bg-slate-700 border border-slate-600 rounded-lg px-3.5 py-2 text-sm text-slate-100 min-h-[42px] md:min-h-[38px] disabled:opacity-40"
+                      className="bg-slate-800 hover:bg-slate-700 border border-slate-600 rounded-lg px-3.5 py-2 text-sm text-slate-100 min-h-[42px] lg:min-h-[38px] whitespace-nowrap disabled:opacity-40"
                     >
                       Disconnect
                     </button>
                   </div>
-                  <div className={`grid ${!window.webkit?.messageHandlers?.obdBridge ? "grid-cols-2" : "grid-cols-1"} gap-2 md:flex md:gap-2`}>
+                  <div className={`grid ${!window.webkit?.messageHandlers?.obdBridge ? "grid-cols-2" : "grid-cols-1"} gap-2 lg:flex lg:gap-2`}>
                     {!window.webkit?.messageHandlers?.obdBridge && (
                       <button
                         onClick={connectSim}
                         disabled={connecting}
-                        className={`border rounded-lg px-3 py-2 text-sm min-h-[40px] md:min-h-[38px] disabled:opacity-40 ${
+                        className={`border rounded-lg px-3 py-2 text-sm min-h-[40px] lg:min-h-[38px] whitespace-nowrap disabled:opacity-40 ${
                           status.connected && status.mode === "sim"
                             ? "bg-emerald-950/70 border-emerald-600/70 text-emerald-200"
                             : "bg-slate-800/70 hover:bg-slate-700 border-slate-700 text-slate-200"
@@ -1746,7 +1934,7 @@
                     )}
                     <button
                       onClick={resetPeaks}
-                      className="bg-slate-800/70 hover:bg-slate-700 border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-200 min-h-[40px] md:min-h-[38px]"
+                      className="bg-slate-800/70 hover:bg-slate-700 border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-200 min-h-[40px] lg:min-h-[38px] whitespace-nowrap"
                     >
                       Reset stats
                     </button>
@@ -1757,11 +1945,11 @@
 
             {/* Engine Spec Chips */}
             {activeProfile.specs && (
-              <div className="pt-3 border-t border-slate-800/80 space-y-1.5 md:space-y-0 md:flex md:items-center md:gap-2">
-                <span className="block md:inline text-[10px] font-semibold uppercase tracking-wide text-slate-400 shrink-0">
+              <div className="pt-3 border-t border-slate-800/80 space-y-1.5 lg:space-y-0 lg:flex lg:items-center lg:gap-2">
+                <span className="block lg:inline text-[10px] font-semibold uppercase tracking-wide text-slate-400 shrink-0">
                   Engine Specs
                 </span>
-                <div className="grid grid-cols-2 gap-1.5 md:flex-1 md:flex md:flex-wrap md:gap-2">
+                <div className="grid grid-cols-2 md:grid-cols-3 gap-1.5 lg:flex-1 lg:flex lg:flex-wrap lg:gap-2">
                   {[
                     { k: "Engine", v: `${activeProfile.specs.cylinders}-cyl · ${activeProfile.displacement_l}L` },
                     { k: "Setup", v: `${activeProfile.specs.aspiration} ${activeProfile.specs.injection}` },
@@ -1774,7 +1962,7 @@
                   ].map((s) => (
                     <div
                       key={s.k}
-                      className="bg-slatebg/80 border border-slate-800 rounded-lg px-2.5 py-1.5 md:px-3 md:py-1 text-[11px] font-mono flex items-center justify-between md:flex-1 md:whitespace-nowrap gap-2"
+                      className="bg-slatebg/80 border border-slate-800 rounded-lg px-2.5 py-1.5 lg:px-3 lg:py-1 text-[11px] font-mono flex items-center justify-between lg:flex-1 lg:whitespace-nowrap gap-2"
                     >
                       <span className="text-slate-400">{s.k}</span>
                       <span className="text-slate-200 font-medium">{s.v}</span>
@@ -1787,8 +1975,8 @@
 
           {/* LIVE VIEW (always visible on md+, or when mobileTab === 'live') */}
           <div className={`${mobileTab === "live" ? "block" : "hidden"} md:block space-y-3 md:space-y-4`}>
-            {/* Primary 6-Card KPI Grid (2x3 on mobile, 6-col on md+) */}
-            <div className="grid grid-cols-2 md:grid-cols-6 gap-2.5 md:gap-3">
+            {/* Primary 6-Card KPI Grid (2x3 mobile, 3x2 tablet/landscape, 6-col desktop) */}
+            <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-2.5 md:gap-3">
               {[
                 { key: "rpm", label: "Engine RPM", unit: "rpm", fmt: (v) => Math.round(v), color: "text-sky-400" },
                 { key: "speed", label: "Speed", unit: "km/h", fmt: (v) => Math.round(v), color: "text-emerald-400" },
@@ -1961,34 +2149,137 @@
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
             {/* Left: Vertical List of Active Charts (only groups with read metrics) */}
             <div className={`${mobileTab === "charts" ? "block" : "hidden"} md:block lg:col-span-7 space-y-3`}>
-              <div className="bg-panel border border-borderc rounded-xl px-3.5 py-2.5 flex items-center justify-between">
+              <div className="bg-panel border border-borderc rounded-xl px-3.5 py-2.5 flex items-center justify-between gap-2">
                 <span className="text-xs font-semibold text-slate-200">Live charts</span>
-                <button
-                  aria-pressed={chartPaused}
-                  onClick={() => setChartPaused(!chartPaused)}
-                  className={`px-3 py-1.5 rounded-lg text-xs border min-h-[36px] ${
-                    chartPaused
-                      ? "bg-amber-950/60 border-amber-600 text-amber-200"
-                      : "border-slate-700 bg-slatebg text-slate-300"
-                  }`}
-                >
-                  {chartPaused ? "Resume" : "Pause"}
-                </button>
-              </div>
-              {Object.entries(CHART_GROUPS).filter(([, g]) => g.series.some((s) => (history[s.key]?.length || 0) > 0)).length === 0 ? (
-                <div className="bg-panel border border-borderc rounded-xl p-4 text-xs text-slate-400">
-                  No chart data yet. Connect and start polling to plot active metrics.
+                <div className="flex items-center gap-2">
+                  <button
+                    aria-expanded={customOpen}
+                    onClick={() => setCustomOpen((o) => !o)}
+                    className={`px-3 py-1.5 rounded-lg text-xs border min-h-[36px] ${
+                      customOpen
+                        ? "bg-sky-900/60 border-sky-500 text-sky-200"
+                        : "border-slate-700 bg-slatebg text-slate-300"
+                    }`}
+                  >
+                    Custom compare
+                  </button>
+                  <button
+                    aria-pressed={chartPaused}
+                    onClick={() => setChartPaused(!chartPaused)}
+                    className={`px-3 py-1.5 rounded-lg text-xs border min-h-[36px] ${
+                      chartPaused
+                        ? "bg-amber-950/60 border-amber-600 text-amber-200"
+                        : "border-slate-700 bg-slatebg text-slate-300"
+                    }`}
+                  >
+                    {chartPaused ? "Resume" : "Pause"}
+                  </button>
                 </div>
-              ) : (
-                Object.entries(CHART_GROUPS)
-                  .filter(([, g]) => g.series.some((s) => (history[s.key]?.length || 0) > 0))
-                  .map(([key, g]) => (
-                    <div key={key} className="bg-panel border border-borderc rounded-xl p-3.5 space-y-2">
-                      <div className="text-xs font-semibold text-slate-300">{g.label}</div>
-                      <TelemetryChart history={history} chartGroup={key} paused={chartPaused} label={g.label} />
+              </div>
+
+              {customOpen && (() => {
+                const availKeys = Object.keys(history).filter(
+                  (k) => k !== "labels" && Array.isArray(history[k]) && history[k].some((v) => typeof v === "number" && Number.isFinite(v))
+                );
+                const selectedActive = customKeys.filter((k) => availKeys.includes(k));
+                const distinctUnits = new Set(selectedActive.map((k) => pidCatalog.find((p) => p.key === k)?.unit || ""));
+                const toggleKey = (k) => {
+                  setCustomKeys((prev) => {
+                    const next = prev.includes(k) ? prev.filter((x) => x !== k) : [...prev, k];
+                    try { localStorage.setItem("obd_custom_chart_keys", JSON.stringify(next)); } catch {}
+                    return next;
+                  });
+                };
+                const toggleNorm = () => {
+                  setCustomNorm((prev) => {
+                    const next = !prev;
+                    try { localStorage.setItem("obd_custom_chart_norm", next ? "1" : "0"); } catch {}
+                    return next;
+                  });
+                };
+                return (
+                  <div className="bg-panel border border-sky-800/70 rounded-xl p-3.5 space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-sky-200">Custom compare</span>
+                      <div className="flex items-center gap-2">
+                        {distinctUnits.size > 2 && !customNorm && (
+                          <span className="text-[11px] text-amber-300">3+ units: normalize recommended</span>
+                        )}
+                        <button
+                          aria-pressed={customNorm}
+                          onClick={toggleNorm}
+                          className={`px-2.5 py-1 rounded-md text-[11px] font-medium border min-h-[30px] ${
+                            customNorm
+                              ? "bg-sky-900/60 border-sky-500 text-sky-200"
+                              : "bg-slatebg border-slate-700 text-slate-300"
+                          }`}
+                        >
+                          Normalize 0–100%
+                        </button>
+                      </div>
                     </div>
-                  ))
-              )}
+                    {availKeys.length === 0 ? (
+                      <div className="text-xs text-slate-400">Connect and poll to pick active metrics.</div>
+                    ) : (
+                      <>
+                        <div className="flex flex-wrap gap-1.5">
+                          {availKeys.map((k) => {
+                            const p = pidCatalog.find((x) => x.key === k);
+                            const active = customKeys.includes(k);
+                            return (
+                              <button
+                                key={k}
+                                aria-pressed={active}
+                                onClick={() => toggleKey(k)}
+                                className={`px-2.5 py-1 rounded-md text-[11px] font-mono border min-h-[30px] ${
+                                  active
+                                    ? "bg-sky-800/70 border-sky-500 text-white"
+                                    : "bg-slatebg border-slate-700 text-slate-400 hover:text-slate-200"
+                                }`}
+                              >
+                                {p ? p.label : k}
+                              </button>
+                            );
+                          })}
+                        </div>
+                        {selectedActive.length === 0 ? (
+                          <div className="text-xs text-slate-400">Select one or more metrics above to plot.</div>
+                        ) : (
+                          <CustomCompareChart
+                            history={history}
+                            selectedKeys={selectedActive}
+                            normalize={customNorm}
+                            paused={chartPaused}
+                            pidCatalog={pidCatalog}
+                          />
+                        )}
+                      </>
+                    )}
+                  </div>
+                );
+              })()}
+
+              {(() => {
+                const visibleGroups = Object.entries(CHART_GROUPS).filter(
+                  ([, g]) => filterActiveSeries(g.series, history, activeProfile.has_turbo).length > 0
+                );
+                if (visibleGroups.length === 0) {
+                  return (
+                    <div className="bg-panel border border-borderc rounded-xl p-4 text-xs text-slate-400">
+                      No chart data yet. Connect and start polling to plot active metrics.
+                    </div>
+                  );
+                }
+                return visibleGroups.map(([key, g]) => (
+                  <div key={key} className="bg-panel border border-borderc rounded-xl p-3.5 space-y-2">
+                    <div className="flex flex-wrap items-baseline justify-between gap-2">
+                      <span className="text-xs font-semibold text-slate-200">{g.label}</span>
+                      {g.subtitle && <span className="text-[11px] text-slate-400">{g.subtitle}</span>}
+                    </div>
+                    <TelemetryChart history={history} chartGroup={key} paused={chartPaused} label={g.label} hasTurbo={activeProfile.has_turbo} />
+                  </div>
+                ));
+              })()}
             </div>
 
             {/* Right: Debug Workbench Tabs */}
