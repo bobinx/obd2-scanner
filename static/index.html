@@ -244,6 +244,8 @@
       const [clearArmed, setClearArmed] = useState(false);
       const [clearAckChecked, setClearAckChecked] = useState(false);
       const [clearTyped, setClearTyped] = useState("");
+      const [setupOpen, setSetupOpen] = useState(true);
+      const [mobileTab, setMobileTab] = useState("live"); // live | charts | debug | faults
       const [driveScore, setDriveScore] = useState({
         score: 100,
         smoothness: 100,
@@ -285,7 +287,10 @@
           ws = new WebSocket(`${proto}://${location.host}/ws/live`);
           ws.onmessage = (ev) => {
             const msg = JSON.parse(ev.data);
-            if (msg.status) setStatus(msg.status);
+            if (msg.status) {
+              setStatus(msg.status);
+              if (msg.status.connected) setSetupOpen(false);
+            }
             if (msg.logging != null) setLogging(msg.logging);
             if (msg.type === "error") {
               setErrorMsg(msg.message);
@@ -420,6 +425,7 @@
           const data = await res.json();
           if (!res.ok) throw new Error(data.detail || "Connection failed");
           setStatus(data);
+          setSetupOpen(false);
         } catch (e) {
           setErrorMsg("Connection error: " + e.message);
         } finally {
@@ -652,55 +658,67 @@
       };
 
       return (
-        <div className="max-w-7xl mx-auto p-4 md:p-6 space-y-4">
-          {/* Header */}
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-borderc pb-4">
-            <div>
-              <h1 className="text-xl font-bold tracking-tight text-white">
+        <div className="max-w-7xl mx-auto p-3 md:p-6 space-y-3 md:space-y-4 pb-8">
+          {/* Compact Sticky Header */}
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-borderc pb-3">
+            <div className="min-w-0 flex-1">
+              <h1 className="text-base md:text-xl font-bold tracking-tight text-white truncate">
                 {activeProfile.name}
               </h1>
-              <p className="text-xs text-slate-400 mt-0.5">
+              <p className="text-[11px] md:text-xs text-slate-400 mt-0.5 truncate">
                 {status.connected
-                  ? `${status.address} · ${status.elm_version} · ${status.protocol} · ${status.supported_pid_count} PIDs`
-                  : "Disconnected. Pick a vehicle and connect your adapter."}
+                  ? `${status.elm_version} · ${status.protocol} · ${status.supported_pid_count} PIDs`
+                  : "Disconnected. Open Setup to connect."}
               </p>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-1.5 flex-shrink-0">
               {status.connected && (
-                <span className="px-2.5 py-1 rounded-full text-xs font-mono bg-sky-950/70 border border-sky-700/50 text-sky-300">
-                  {metrics.hz ?? "--"} Hz ({metrics.poll_ms ?? "--"} ms)
+                <span className="px-2 py-1 rounded-full text-[11px] font-mono bg-sky-950/70 border border-sky-700/50 text-sky-300">
+                  {metrics.hz ?? "--"} Hz
                 </span>
               )}
-              <span className={`inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-medium border ${
+              <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium border ${
                 status.connected
                   ? "bg-emerald-950/60 border-emerald-700/50 text-emerald-300"
                   : "bg-panel border-borderc text-slate-300"
               }`}>
                 <span className={`w-2 h-2 rounded-full ${status.connected ? "bg-emerald-400 animate-pulse" : "bg-rose-500"}`} />
-                {status.connected ? `Connected (${status.mode.toUpperCase()})` : "Disconnected"}
+                {status.connected ? status.mode.toUpperCase() : "Off"}
               </span>
+              <button
+                onClick={shareSnapshot}
+                className="bg-indigo-700 hover:bg-indigo-600 text-white font-medium rounded-lg px-2.5 py-1 text-xs"
+              >
+                Share
+              </button>
+              <button
+                onClick={() => setSetupOpen(!setupOpen)}
+                className="md:hidden bg-slate-800 border border-slate-600 text-slate-200 rounded-lg px-2.5 py-1 text-xs"
+              >
+                {setupOpen ? "Hide" : "Setup"}
+              </button>
             </div>
           </div>
 
           {errorMsg && (
-            <div className="bg-rose-950/60 border border-rose-700/60 text-rose-200 px-4 py-2.5 rounded-lg text-sm flex justify-between items-center">
+            <div className="bg-rose-950/60 border border-rose-700/60 text-rose-200 px-3 py-2 rounded-lg text-xs md:text-sm flex justify-between items-center">
               <span>{errorMsg}</span>
-              <button onClick={() => setErrorMsg("")} className="text-xs underline ml-4">Dismiss</button>
+              <button onClick={() => setErrorMsg("")} className="text-xs underline ml-3">Dismiss</button>
             </div>
           )}
 
           {shareToast && (
-            <div className="bg-emerald-950/70 border border-emerald-700/60 text-emerald-200 px-4 py-2 rounded-lg text-sm">
+            <div className="bg-emerald-950/70 border border-emerald-700/60 text-emerald-200 px-3 py-2 rounded-lg text-xs md:text-sm">
               {shareToast}
             </div>
           )}
 
-          {/* Toolbar */}
-          <div className="bg-panel border border-borderc rounded-xl p-3 flex flex-wrap gap-2.5 items-center">
+          {/* Setup Drawer (always visible on md+, collapsible on mobile) */}
+          <div className={`${setupOpen ? "flex" : "hidden"} md:flex bg-panel border border-borderc rounded-xl p-3 flex-wrap gap-2 items-center`}>
             <select
               value={vehicle}
               onChange={(e) => setVehicle(e.target.value)}
-              className="bg-slatebg border border-slate-700 rounded-lg px-3 py-2 text-base sm:text-sm text-slate-100"
+              className="bg-slatebg border border-slate-700 rounded-lg px-3 py-2 text-base sm:text-sm text-slate-100 w-full sm:w-auto"
             >
               <option value="i20_turbo_dct">Hyundai i20 Turbo DCT (1.0L T-GDi)</option>
               <option value="alto800">Maruti Suzuki Alto 800 (0.8L F8D)</option>
@@ -712,13 +730,13 @@
               disabled={scanning}
               className="bg-slate-800 hover:bg-slate-700 border border-slate-600 rounded-lg px-3 py-2 text-sm min-h-[38px] disabled:opacity-50"
             >
-              {scanning ? "Scanning..." : "Scan Bluetooth"}
+              {scanning ? "Scanning..." : "Scan"}
             </button>
 
             <select
               value={selectedDevice}
               onChange={(e) => setSelectedDevice(e.target.value)}
-              className="bg-slatebg border border-slate-700 rounded-lg px-3 py-2 text-base sm:text-sm text-slate-100 min-w-[220px] flex-1 sm:flex-none"
+              className="bg-slatebg border border-slate-700 rounded-lg px-3 py-2 text-base sm:text-sm text-slate-100 min-w-[180px] flex-1 sm:flex-none"
             >
               <option value="">{devices.length === 0 ? "No adapters found" : "Select OBD2 adapter..."}</option>
               {devices.map((d, idx) => (
@@ -731,107 +749,118 @@
             <button
               onClick={connectSelected}
               disabled={status.connected || connecting}
-              className="bg-sky-600 hover:bg-sky-500 text-white font-semibold rounded-lg px-3.5 py-1.5 text-sm disabled:opacity-40"
+              className="bg-sky-600 hover:bg-sky-500 text-white font-semibold rounded-lg px-3.5 py-2 text-sm min-h-[38px] disabled:opacity-40"
             >
               {connecting ? "Connecting..." : "Connect"}
             </button>
             <button
               onClick={disconnect}
               disabled={!status.connected}
-              className="bg-slate-800 hover:bg-slate-700 border border-slate-600 rounded-lg px-3 py-1.5 text-sm disabled:opacity-40"
+              className="bg-slate-800 hover:bg-slate-700 border border-slate-600 rounded-lg px-3 py-2 text-sm min-h-[38px] disabled:opacity-40"
             >
               Disconnect
             </button>
             <button
               onClick={connectSim}
-              className="bg-slate-800 hover:bg-slate-700 border border-slate-600 rounded-lg px-3 py-1.5 text-sm"
+              className="bg-slate-800 hover:bg-slate-700 border border-slate-600 rounded-lg px-3 py-2 text-sm min-h-[38px]"
             >
               Demo
             </button>
             <button
               onClick={toggleLog}
-              className={`border rounded-lg px-3 py-1.5 text-sm ${
+              className={`border rounded-lg px-3 py-2 text-sm min-h-[38px] ${
                 logging ? "bg-emerald-900/60 border-emerald-500 text-emerald-200" : "bg-slate-800 border-slate-600"
               }`}
             >
               {logging ? "CSV: on" : "CSV: off"}
             </button>
             <button
-              onClick={shareSnapshot}
-              className="bg-indigo-700 hover:bg-indigo-600 text-white font-medium rounded-lg px-3 py-1.5 text-sm min-h-[38px]"
-            >
-              Share snapshot
-            </button>
-            <button
               onClick={resetPeaks}
-              className="ml-auto bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-slate-300 min-h-[38px]"
+              className="ml-auto bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-lg px-3 py-2 text-xs text-slate-300 min-h-[38px]"
             >
               Reset stats
             </button>
           </div>
 
-          {/* Primary KPI Strip */}
-          <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
+          {/* Mobile 4-Tab Navigation Bar */}
+          <div className="md:hidden grid grid-cols-4 gap-1.5 bg-panel border border-borderc rounded-xl p-1.5 sticky top-1 z-20">
             {[
-              { key: "rpm", label: "Engine RPM", unit: "rpm", fmt: (v) => Math.round(v), color: "text-sky-400" },
-              { key: "speed", label: "Speed", unit: "km/h", fmt: (v) => Math.round(v), color: "text-emerald-400" },
-              ...(activeProfile.has_turbo
-                ? [{ key: "boost_psi", label: "Boost", unit: "psi", fmt: (v) => v.toFixed(1), color: "text-rose-400" }]
-                : []),
-              { key: "coolant_temp", label: "Coolant", unit: "°C", fmt: (v) => Math.round(v), color: "text-amber-400" },
-              { key: "battery_v", label: "Battery", unit: "V", fmt: (v) => v.toFixed(1), color: "text-purple-400" },
-            ].map((k) => {
-              const val = metrics[k.key];
-              const st = stats[k.key];
-              return (
-                <div key={k.key} className="bg-panel border border-borderc rounded-xl p-3.5">
-                  <div className="text-xs text-slate-400">{k.label}</div>
-                  <div className={`text-2xl font-bold font-mono mt-1 ${k.color}`}>
-                    {val != null ? k.fmt(val) : "--"} <span className="text-xs font-normal text-slate-400">{k.unit}</span>
-                  </div>
-                  <div className="text-[11px] font-mono text-slate-500 mt-1">
-                    {st ? `min ${k.fmt(st.min)} / max ${k.fmt(st.max)}` : "min -- / max --"}
-                  </div>
-                </div>
-              );
-            })}
+              { id: "live", label: "Live" },
+              { id: "charts", label: "Charts" },
+              { id: "debug", label: `Debug${redFlags.length + anomalies.length > 0 ? ` (${redFlags.length + anomalies.length})` : ""}` },
+              { id: "faults", label: "Faults" },
+            ].map((tab) => (
+              <button
+                key={tab.id}
+                onClick={() => setMobileTab(tab.id)}
+                className={`py-2 rounded-lg text-xs font-semibold transition ${
+                  mobileTab === tab.id
+                    ? "bg-sky-600 text-white"
+                    : "text-slate-400 hover:text-slate-200"
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
           </div>
 
-          {/* Fuel Efficiency & Trip Cost Strip */}
-          <div className="bg-panel border border-borderc rounded-xl p-3.5 grid grid-cols-2 md:grid-cols-5 gap-3 items-center">
-            <div>
-              <div className="text-xs text-slate-400">Fuel economy</div>
-              <div className="text-xl font-bold font-mono text-emerald-400">
-                {metrics.inst_kml != null ? metrics.inst_kml.toFixed(1) : "--"} <span className="text-xs font-normal text-slate-400">km/L</span>
-              </div>
-              <div className="text-[11px] font-mono text-slate-500">
-                avg {metrics.trip_avg_kml != null ? metrics.trip_avg_kml.toFixed(1) : "--"} km/L
-              </div>
+          {/* LIVE VIEW (always visible on md+, or when mobileTab === 'live') */}
+          <div className={`${mobileTab === "live" ? "block" : "hidden"} md:block space-y-3 md:space-y-4`}>
+            {/* Primary 6-Card KPI Grid (2x3 on mobile, 6-col on md+) */}
+            <div className="grid grid-cols-2 md:grid-cols-6 gap-2.5 md:gap-3">
+              {[
+                { key: "rpm", label: "Engine RPM", unit: "rpm", fmt: (v) => Math.round(v), color: "text-sky-400" },
+                { key: "speed", label: "Speed", unit: "km/h", fmt: (v) => Math.round(v), color: "text-emerald-400" },
+                ...(activeProfile.has_turbo
+                  ? [{ key: "boost_psi", label: "Boost", unit: "psi", fmt: (v) => v.toFixed(1), color: "text-rose-400" }]
+                  : [{ key: "engine_load", label: "Load", unit: "%", fmt: (v) => Math.round(v), color: "text-rose-400" }]),
+                { key: "coolant_temp", label: "Coolant", unit: "°C", fmt: (v) => Math.round(v), color: "text-amber-400" },
+                { key: "battery_v", label: "Battery", unit: "V", fmt: (v) => v.toFixed(1), color: "text-purple-400" },
+                { key: "fuel_lph", label: "Burn rate", unit: "L/h", fmt: (v) => v.toFixed(2), color: "text-cyan-400" },
+              ].map((k) => {
+                const val = metrics[k.key];
+                const st = stats[k.key];
+                return (
+                  <div key={k.key} className="bg-panel border border-borderc rounded-xl p-3">
+                    <div className="text-[11px] text-slate-400">{k.label}</div>
+                    <div className={`text-xl md:text-2xl font-bold font-mono mt-0.5 ${k.color}`}>
+                      {val != null ? k.fmt(val) : "--"} <span className="text-[11px] font-normal text-slate-400">{k.unit}</span>
+                    </div>
+                    <div className="text-[10px] font-mono text-slate-500 mt-0.5">
+                      {st ? `min ${k.fmt(st.min)} / max ${k.fmt(st.max)}` : "min -- / max --"}
+                    </div>
+                  </div>
+                );
+              })}
             </div>
-            <div>
-              <div className="text-xs text-slate-400">Burn rate</div>
-              <div className="text-xl font-bold font-mono text-amber-400">
-                {metrics.fuel_lph != null ? metrics.fuel_lph.toFixed(2) : "--"} <span className="text-xs font-normal text-slate-400">L/h</span>
+
+            {/* Fuel Efficiency & Trip Cost Strip */}
+            <div className="bg-panel border border-borderc rounded-xl p-3 grid grid-cols-2 md:grid-cols-5 gap-2.5 items-center">
+              <div>
+                <div className="text-[11px] text-slate-400">Fuel economy</div>
+                <div className="text-lg md:text-xl font-bold font-mono text-emerald-400">
+                  {metrics.inst_kml != null ? metrics.inst_kml.toFixed(1) : "--"} <span className="text-xs font-normal text-slate-400">km/L</span>
+                </div>
+                <div className="text-[11px] font-mono text-slate-500">
+                  avg {metrics.trip_avg_kml != null ? metrics.trip_avg_kml.toFixed(1) : "--"} km/L
+                </div>
               </div>
-              <div className="text-[11px] font-mono text-slate-500">
-                used {metrics.trip_fuel_l != null ? metrics.trip_fuel_l.toFixed(4) : "0.0000"} L
+              <div>
+                <div className="text-[11px] text-slate-400">Distance</div>
+                <div className="text-lg md:text-xl font-bold font-mono text-sky-400">
+                  {metrics.trip_km != null ? metrics.trip_km.toFixed(2) : "0.00"} <span className="text-xs font-normal text-slate-400">km</span>
+                </div>
+                <div className="text-[11px] font-mono text-slate-500">
+                  used {metrics.trip_fuel_l != null ? metrics.trip_fuel_l.toFixed(4) : "0.0000"} L
+                </div>
               </div>
-            </div>
-            <div>
-              <div className="text-xs text-slate-400">Distance</div>
-              <div className="text-xl font-bold font-mono text-sky-400">
-                {metrics.trip_km != null ? metrics.trip_km.toFixed(2) : "0.00"} <span className="text-xs font-normal text-slate-400">km</span>
+              <div>
+                <div className="text-[11px] text-slate-400">Fuel cost</div>
+                <div className="text-lg md:text-xl font-bold font-mono text-rose-400">
+                  ₹ {metrics.trip_cost_inr != null ? metrics.trip_cost_inr.toFixed(2) : "0.00"}
+                </div>
+                <div className="text-[11px] font-mono text-slate-500">at ₹{petrolPrice}/L</div>
               </div>
-              <div className="text-[11px] font-mono text-slate-500">this session</div>
-            </div>
-            <div>
-              <div className="text-xs text-slate-400">Fuel cost</div>
-              <div className="text-xl font-bold font-mono text-rose-400">
-                ₹ {metrics.trip_cost_inr != null ? metrics.trip_cost_inr.toFixed(2) : "0.00"}
-              </div>
-              <div className="text-[11px] font-mono text-slate-500">at ₹{petrolPrice}/L</div>
-            </div>
-            <div className="flex flex-col gap-1.5 items-end">
               <div className="flex items-center gap-1.5 text-xs">
                 <span className="text-slate-400">₹/L</span>
                 <input
@@ -839,83 +868,85 @@
                   step="0.5"
                   value={petrolPrice}
                   onChange={(e) => updatePetrolPrice(e.target.value)}
-                  className="w-20 bg-slatebg border border-slate-700 rounded px-2 py-1 font-mono text-slate-100 text-xs"
+                  className="w-20 bg-slatebg border border-slate-700 rounded px-2 py-1 font-mono text-slate-100 text-base sm:text-xs"
                 />
               </div>
-              <button
-                onClick={resetTrip}
-                className="bg-slate-800 hover:bg-slate-700 border border-slate-600 rounded px-2.5 py-1 text-xs text-slate-200"
-              >
-                Reset trip
-              </button>
+              <div className="col-span-2 md:col-span-1 flex justify-end">
+                <button
+                  onClick={resetTrip}
+                  className="w-full md:w-auto bg-slate-800 hover:bg-slate-700 border border-slate-600 rounded px-3 py-1.5 text-xs text-slate-200"
+                >
+                  Reset trip
+                </button>
+              </div>
+            </div>
+
+            {/* Driving Score & 0-100 Performance Timer */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              <div className="bg-panel border border-borderc rounded-xl p-3.5 flex items-center justify-between gap-3">
+                <div>
+                  <div className="text-xs text-slate-400">Driving score</div>
+                  <div className="flex items-baseline gap-2 mt-1">
+                    <span className="text-2xl font-bold font-mono text-white">{driveScore.score}</span>
+                    <span className="text-xs text-slate-400">/ 100</span>
+                    <span className={`px-2 py-0.5 rounded text-[11px] font-semibold border ${
+                      driveScore.score >= 90
+                        ? "bg-amber-950/70 border-amber-500 text-amber-300"
+                        : driveScore.score >= 75
+                          ? "bg-slate-800 border-slate-400 text-slate-200"
+                          : driveScore.score >= 60
+                            ? "bg-orange-950/70 border-orange-600 text-orange-300"
+                            : "bg-rose-950/70 border-rose-700 text-rose-300"
+                    }`}>
+                      {driveScore.score >= 90 ? "Gold" : driveScore.score >= 75 ? "Silver" : driveScore.score >= 60 ? "Bronze" : "Needs work"}
+                    </span>
+                  </div>
+                  <div className="text-[11px] font-mono text-slate-400 mt-1">
+                    Smoothness {driveScore.smoothness} · Eco {driveScore.eco}
+                  </div>
+                </div>
+                <div className="text-right text-[11px] font-mono text-slate-400 space-y-0.5">
+                  <div>Harsh accel: <span className="text-slate-200">{driveScore.harshAccel}</span></div>
+                  <div>Hard brake: <span className="text-slate-200">{driveScore.hardBrake}</span></div>
+                  <div>High RPM: <span className="text-slate-200">{driveScore.highRpm}</span></div>
+                </div>
+              </div>
+
+              <div className="bg-panel border border-borderc rounded-xl p-3.5 flex items-center justify-between gap-3">
+                <div>
+                  <div className="text-xs text-slate-400">Acceleration timer</div>
+                  <div className="flex gap-4 mt-1 font-mono">
+                    <div>
+                      <div className="text-[11px] text-slate-500">0–60 km/h</div>
+                      <div className="text-xl font-bold text-sky-400">
+                        {perfTimer.t60 != null ? `${perfTimer.t60.toFixed(2)}s` : (perfTimer.best60 != null ? `${perfTimer.best60.toFixed(2)}s` : "--")}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[11px] text-slate-500">0–100 km/h</div>
+                      <div className="text-xl font-bold text-emerald-400">
+                        {perfTimer.t100 != null ? `${perfTimer.t100.toFixed(2)}s` : (perfTimer.best100 != null ? `${perfTimer.best100.toFixed(2)}s` : "--")}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="text-[11px] font-mono text-slate-500 mt-1">
+                    State: {perfTimer.state} (arms at 0 km/h)
+                  </div>
+                </div>
+                <button
+                  onClick={resetPerfRun}
+                  className="bg-slate-800 hover:bg-slate-700 border border-slate-600 rounded px-2.5 py-1.5 text-xs text-slate-200"
+                >
+                  Reset run
+                </button>
+              </div>
             </div>
           </div>
 
-          {/* Driving Score (BeepBeep-style) & 0-100 Performance Timer */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-            <div className="bg-panel border border-borderc rounded-xl p-3.5 flex items-center justify-between gap-3">
-              <div>
-                <div className="text-xs text-slate-400">Driving score</div>
-                <div className="flex items-baseline gap-2 mt-1">
-                  <span className="text-2xl font-bold font-mono text-white">{driveScore.score}</span>
-                  <span className="text-xs text-slate-400">/ 100</span>
-                  <span className={`px-2 py-0.5 rounded text-[11px] font-semibold border ${
-                    driveScore.score >= 90
-                      ? "bg-amber-950/70 border-amber-500 text-amber-300"
-                      : driveScore.score >= 75
-                        ? "bg-slate-800 border-slate-400 text-slate-200"
-                        : driveScore.score >= 60
-                          ? "bg-orange-950/70 border-orange-600 text-orange-300"
-                          : "bg-rose-950/70 border-rose-700 text-rose-300"
-                  }`}>
-                    {driveScore.score >= 90 ? "Gold" : driveScore.score >= 75 ? "Silver" : driveScore.score >= 60 ? "Bronze" : "Needs work"}
-                  </span>
-                </div>
-                <div className="text-[11px] font-mono text-slate-400 mt-1">
-                  Smoothness {driveScore.smoothness} · Eco {driveScore.eco}
-                </div>
-              </div>
-              <div className="text-right text-[11px] font-mono text-slate-400 space-y-0.5">
-                <div>Harsh accel: <span className="text-slate-200">{driveScore.harshAccel}</span></div>
-                <div>Hard brake: <span className="text-slate-200">{driveScore.hardBrake}</span></div>
-                <div>High RPM: <span className="text-slate-200">{driveScore.highRpm}</span></div>
-              </div>
-            </div>
-
-            <div className="bg-panel border border-borderc rounded-xl p-3.5 flex items-center justify-between gap-3">
-              <div>
-                <div className="text-xs text-slate-400">Acceleration timer</div>
-                <div className="flex gap-4 mt-1 font-mono">
-                  <div>
-                    <div className="text-[11px] text-slate-500">0–60 km/h</div>
-                    <div className="text-xl font-bold text-sky-400">
-                      {perfTimer.t60 != null ? `${perfTimer.t60.toFixed(2)}s` : (perfTimer.best60 != null ? `${perfTimer.best60.toFixed(2)}s` : "--")}
-                    </div>
-                  </div>
-                  <div>
-                    <div className="text-[11px] text-slate-500">0–100 km/h</div>
-                    <div className="text-xl font-bold text-emerald-400">
-                      {perfTimer.t100 != null ? `${perfTimer.t100.toFixed(2)}s` : (perfTimer.best100 != null ? `${perfTimer.best100.toFixed(2)}s` : "--")}
-                    </div>
-                  </div>
-                </div>
-                <div className="text-[11px] font-mono text-slate-500 mt-1">
-                  State: {perfTimer.state} (arms at 0 km/h)
-                </div>
-              </div>
-              <button
-                onClick={resetPerfRun}
-                className="bg-slate-800 hover:bg-slate-700 border border-slate-600 rounded px-2.5 py-1.5 text-xs text-slate-200"
-              >
-                Reset run
-              </button>
-            </div>
-          </div>
-
-          {/* Main Grid: Left Charts + Right Debug Tabs */}
+          {/* CHARTS & DEBUG GRID (split by mobileTab on < md, side-by-side on md+) */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
             {/* Left: Multi-Series Chart */}
-            <div className="lg:col-span-7 bg-panel border border-borderc rounded-xl p-4 space-y-3">
+            <div className={`${mobileTab === "charts" ? "block" : "hidden"} md:block lg:col-span-7 bg-panel border border-borderc rounded-xl p-3.5 md:p-4 space-y-3`}>
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap gap-1.5">
                   {Object.entries(CHART_GROUPS).map(([key, g]) => (
@@ -943,7 +974,7 @@
             </div>
 
             {/* Right: Debug Workbench Tabs */}
-            <div className="lg:col-span-5 bg-panel border border-borderc rounded-xl p-4 flex flex-col">
+            <div className={`${mobileTab === "debug" ? "flex" : "hidden"} md:flex lg:col-span-5 bg-panel border border-borderc rounded-xl p-3.5 md:p-4 flex-col`}>
               <div className="flex flex-wrap gap-1.5 border-b border-borderc pb-2.5 mb-3">
                 {[
                   { id: "pids", label: "PIDs" },
@@ -965,7 +996,7 @@
               </div>
 
               {rightTab === "pids" && (
-                <div className="flex-1 overflow-auto max-h-72">
+                <div className="flex-1 md:overflow-auto md:max-h-72">
                   <div className="flex justify-between items-center mb-2 text-xs text-slate-400">
                     <span>Showing {visiblePids.length} PIDs</span>
                     <label className="inline-flex items-center gap-1.5 cursor-pointer">
@@ -977,7 +1008,37 @@
                       Show unsupported
                     </label>
                   </div>
-                  <table className="w-full text-xs font-mono">
+
+                  {/* Mobile 2-line cards */}
+                  <div className="md:hidden space-y-2">
+                    {visiblePids.map((p) => {
+                      const v = metrics[p.key];
+                      const st = stats[p.key];
+                      return (
+                        <div key={p.key} className="bg-slatebg border border-borderc rounded-lg p-2.5">
+                          <div className="flex justify-between items-baseline gap-2">
+                            <div className="text-xs font-semibold text-slate-100">
+                              {p.label} <span className="font-mono text-[10px] text-slate-500">{p.pid}</span>
+                            </div>
+                            <div className="font-mono text-sm font-bold text-sky-300 whitespace-nowrap">
+                              {v != null ? `${v} ${p.unit}` : "--"}
+                            </div>
+                          </div>
+                          <div className="flex justify-between items-baseline gap-2 mt-1">
+                            <div className="text-[11px] text-slate-500 leading-tight">
+                              {PID_GUIDE[p.key] || ""}
+                            </div>
+                            <div className="font-mono text-[10px] text-slate-400 whitespace-nowrap">
+                              {st ? `${st.min}/${st.max}` : "--"}
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {/* Desktop 4-col table */}
+                  <table className="hidden md:table w-full text-xs font-mono">
                     <thead className="text-slate-400 border-b border-borderc">
                       <tr>
                         <th className="text-left py-1.5">PID</th>
@@ -1088,7 +1149,7 @@
           </div>
 
           {/* Dedicated Fault Codes & ECU Write Section */}
-          <div className="bg-panel border border-borderc rounded-xl p-4 space-y-4">
+          <div className={`${mobileTab === "faults" ? "block" : "hidden"} md:block bg-panel border border-borderc rounded-xl p-3.5 md:p-4 space-y-4`}>
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-borderc pb-3">
               <div>
                 <h2 className="text-sm font-semibold text-white">Fault codes &amp; readiness</h2>
