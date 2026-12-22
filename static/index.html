@@ -713,13 +713,12 @@
                   {metrics.hz ?? "--"} Hz
                 </span>
               )}
-              <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium border ${
-                status.connected
-                  ? "bg-emerald-950/60 border-emerald-700/50 text-emerald-300"
-                  : "bg-panel border-borderc text-slate-300"
-              }`}>
-                <span className={`w-2 h-2 rounded-full ${status.connected ? "bg-emerald-400 animate-pulse" : "bg-rose-500"}`} />
-                {status.connected ? status.mode.toUpperCase() : "Off"}
+              <span
+                title={status.connected ? `Connected (${status.mode.toUpperCase()})` : "Disconnected"}
+                aria-label={status.connected ? "Connected" : "Disconnected"}
+                className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-panel border border-borderc"
+              >
+                <span className={`w-2.5 h-2.5 rounded-full ${status.connected ? "bg-emerald-400 animate-pulse" : "bg-rose-500"}`} />
               </span>
               <button
                 onClick={shareSnapshot}
