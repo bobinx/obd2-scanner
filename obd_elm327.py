@@ -225,6 +225,10 @@ def _dec_equiv_ratio(b: List[int]) -> Optional[float]:
     return round(((b[0] * 256) + b[1]) * 2.0 / 65536.0, 3) if len(b) >= 2 else None
 
 
+def _dec_u16(b: List[int]) -> Optional[float]:
+    return float((b[0] * 256) + b[1]) if len(b) >= 2 else None
+
+
 OBD_PIDS: List[PIDDefinition] = [
     PIDDefinition("010C", "rpm", "Engine RPM", "rpm", _dec_rpm),
     PIDDefinition("010D", "speed", "Vehicle Speed", "km/h", _dec_u8),
@@ -241,10 +245,15 @@ OBD_PIDS: List[PIDDefinition] = [
     PIDDefinition("0106", "stft", "Short Fuel Trim", "%", _dec_trim),
     PIDDefinition("0107", "ltft", "Long Fuel Trim", "%", _dec_trim),
     PIDDefinition("0114", "o2_b1s1", "O2 Sensor B1S1", "V", _dec_o2),
+    PIDDefinition("0115", "o2_b1s2", "O2 Sensor B1S2 (Post-Cat)", "V", _dec_o2),
     PIDDefinition("0144", "equiv_ratio", "Cmd Lambda (Equiv)", "λ", _dec_equiv_ratio),
     PIDDefinition("013C", "cat_temp_b1s1", "Catalyst Temp", "°C", _dec_cat_temp),
     PIDDefinition("0146", "ambient_temp", "Ambient Air Temp", "°C", _dec_temp),
     PIDDefinition("015C", "oil_temp", "Engine Oil Temp", "°C", _dec_temp),
+    PIDDefinition("011F", "run_time_s", "Engine Run Time", "s", _dec_u16),
+    PIDDefinition("0121", "mil_dist_km", "Distance With MIL", "km", _dec_u16),
+    PIDDefinition("0130", "warmups_since_clear", "Warm-ups Since Clear", "cnt", _dec_u8),
+    PIDDefinition("0131", "dist_since_clear_km", "Distance Since Clear", "km", _dec_u16),
 ]
 
 
@@ -821,11 +830,37 @@ class OBD2Session:
                 if code and code not in pending_dtcs:
                     pending_dtcs.append(code)
 
+        raw_0a = await self.transport.send_command("0A", timeout=2.0)
+        permanent_dtcs: List[str] = []
+        b0a = parse_hex_bytes(raw_0a, "4A")
+        if b0a:
+            start = 1 if (len(b0a) % 2 == 1) else 0
+            for i in range(start, len(b0a) - 1, 2):
+                code = decode_dtc(b0a[i], b0a[i + 1])
+                if code and code not in permanent_dtcs:
+                    permanent_dtcs.append(code)
+
+        dist_since_clear = None
+        warmups_since_clear = None
+        if not self.supported_pids or "0131" in self.supported_pids:
+            r31 = await self.transport.send_command("0131", timeout=1.5)
+            b31 = parse_hex_bytes(r31, "4131")
+            if b31 and len(b31) >= 2:
+                dist_since_clear = (b31[0] * 256) + b31[1]
+        if not self.supported_pids or "0130" in self.supported_pids:
+            r30 = await self.transport.send_command("0130", timeout=1.5)
+            b30 = parse_hex_bytes(r30, "4130")
+            if b30:
+                warmups_since_clear = b30[0]
+
         return {
             "mil_on": mil_on,
             "dtc_count": dtc_count,
             "dtcs": dtcs,
             "pending_dtcs": pending_dtcs,
+            "permanent_dtcs": permanent_dtcs,
+            "dist_since_clear_km": dist_since_clear,
+            "warmups_since_clear": warmups_since_clear,
             "monitors": monitors,
             "raw": raw_03,
         }

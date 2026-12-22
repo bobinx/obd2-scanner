@@ -14,6 +14,7 @@ struct OBDWebView: UIViewRepresentable {
         let webView = WKWebView(frame: .zero, configuration: config)
         webView.isOpaque = false
         webView.backgroundColor = UIColor(red: 9/255, green: 13/255, blue: 19/255, alpha: 1)
+        webView.scrollView.backgroundColor = UIColor(red: 9/255, green: 13/255, blue: 19/255, alpha: 1)
         bridge.attach(to: webView)
 
         if let url = Bundle.main.url(forResource: "index", withExtension: "html") {
@@ -29,9 +30,12 @@ struct OBDWebView: UIViewRepresentable {
 struct OBD2MonitorApp: App {
     var body: some Scene {
         WindowGroup {
-            OBDWebView()
-                .ignoresSafeArea()
-                .preferredColorScheme(.dark)
+            ZStack {
+                Color(red: 9/255, green: 13/255, blue: 19/255)
+                    .ignoresSafeArea()
+                OBDWebView()
+            }
+            .preferredColorScheme(.dark)
         }
     }
 }

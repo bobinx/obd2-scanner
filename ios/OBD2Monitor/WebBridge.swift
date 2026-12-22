@@ -1,4 +1,5 @@
 import Foundation
+import UIKit
 import WebKit
 
 final class WebBridge: NSObject, WKScriptMessageHandler {
@@ -170,13 +171,31 @@ final class WebBridge: NSObject, WKScriptMessageHandler {
         case "/api/logging":
             resolveJS(id: id, status: 200, data: ["logging": false])
 
+        case "/api/share":
+            let text = body["text"] as? String ?? ""
+            presentShareSheet(text: text)
+            resolveJS(id: id, status: 200, data: ["shared": true])
+
         default:
             resolveJS(id: id, status: 404, data: ["detail": "Not found: \(path)"])
         }
     }
 
+    @MainActor
+    private func presentShareSheet(text: String) {
+        guard let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene,
+              let root = scene.windows.first(where: { $0.isKeyWindow })?.rootViewController else { return }
+        let vc = UIActivityViewController(activityItems: [text], applicationActivities: nil)
+        if let pop = vc.popoverPresentationController {
+            pop.sourceView = root.view
+            pop.sourceRect = CGRect(x: root.view.bounds.midX, y: 80, width: 0, height: 0)
+        }
+        root.present(vc, animated: true)
+    }
+
     private func startPolling() {
         stopPolling()
+        UIApplication.shared.isIdleTimerDisabled = true
         pollTask = Task { @MainActor in
             var tick = 0
             var lastT = Date()
@@ -199,6 +218,7 @@ final class WebBridge: NSObject, WKScriptMessageHandler {
     }
 
     private func stopPolling() {
+        UIApplication.shared.isIdleTimerDisabled = false
         pollTask?.cancel()
         pollTask = nil
     }

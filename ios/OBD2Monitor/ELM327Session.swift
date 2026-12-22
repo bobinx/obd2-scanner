@@ -84,10 +84,15 @@ final class ELM327Session {
         PIDCatalogItem(pid: "0106", key: "stft", label: "Short Fuel Trim", unit: "%"),
         PIDCatalogItem(pid: "0107", key: "ltft", label: "Long Fuel Trim", unit: "%"),
         PIDCatalogItem(pid: "0114", key: "o2_b1s1", label: "O2 Sensor B1S1", unit: "V"),
+        PIDCatalogItem(pid: "0115", key: "o2_b1s2", label: "O2 Sensor B1S2 (Post-Cat)", unit: "V"),
         PIDCatalogItem(pid: "0144", key: "equiv_ratio", label: "Cmd Lambda (Equiv)", unit: "λ"),
         PIDCatalogItem(pid: "013C", key: "cat_temp_b1s1", label: "Catalyst Temp", unit: "°C"),
         PIDCatalogItem(pid: "0146", key: "ambient_temp", label: "Ambient Air Temp", unit: "°C"),
         PIDCatalogItem(pid: "015C", key: "oil_temp", label: "Engine Oil Temp", unit: "°C"),
+        PIDCatalogItem(pid: "011F", key: "run_time_s", label: "Engine Run Time", unit: "s"),
+        PIDCatalogItem(pid: "0121", key: "mil_dist_km", label: "Distance With MIL", unit: "km"),
+        PIDCatalogItem(pid: "0130", key: "warmups_since_clear", label: "Warm-ups Since Clear", unit: "cnt"),
+        PIDCatalogItem(pid: "0131", key: "dist_since_clear_km", label: "Distance Since Clear", unit: "km"),
         PIDCatalogItem(pid: "CALC", key: "boost_psi", label: "Turbo Boost", unit: "psi"),
         PIDCatalogItem(pid: "ATRV", key: "battery_v", label: "Battery Voltage", unit: "V"),
         PIDCatalogItem(pid: "CALC", key: "fuel_lph", label: "Fuel Rate", unit: "L/h"),
@@ -329,15 +334,36 @@ final class ELM327Session {
         let dtcs = extractDTCs(from: r03, prefix: "43")
         let r07 = try await sendCommand("07", timeout: 2.5)
         let pending = extractDTCs(from: r07, prefix: "47")
+        let r0A = try await sendCommand("0A", timeout: 2.0)
+        let permanent = extractDTCs(from: r0A, prefix: "4A")
 
-        return [
+        var distSinceClear: Int?
+        var warmupsSinceClear: Int?
+        if supportedPids.isEmpty || supportedPids.contains("0131") {
+            let r31 = try await sendCommand("0131", timeout: 1.5)
+            if let b31 = parseHexBytes(r31, prefix: "4131"), b31.count >= 2 {
+                distSinceClear = (b31[0] * 256) + b31[1]
+            }
+        }
+        if supportedPids.isEmpty || supportedPids.contains("0130") {
+            let r30 = try await sendCommand("0130", timeout: 1.5)
+            if let b30 = parseHexBytes(r30, prefix: "4130"), !b30.isEmpty {
+                warmupsSinceClear = b30[0]
+            }
+        }
+
+        var result: [String: Any] = [
             "mil_on": milOn,
             "dtc_count": dtcCount,
             "dtcs": dtcs,
             "pending_dtcs": pending,
+            "permanent_dtcs": permanent,
             "monitors": monitors,
             "raw": r03,
         ]
+        if let d = distSinceClear { result["dist_since_clear_km"] = d }
+        if let w = warmupsSinceClear { result["warmups_since_clear"] = w }
+        return result
     }
 
     private func extractDTCs(from raw: String, prefix: String) -> [String] {
@@ -375,12 +401,13 @@ final class ELM327Session {
         guard !b.isEmpty else { return nil }
         switch key {
         case "rpm": return b.count >= 2 ? round((Double(b[0] * 256 + b[1]) / 4.0) * 10) / 10 : nil
-        case "speed", "map_kpa", "baro_kpa": return Double(b[0])
+        case "speed", "map_kpa", "baro_kpa", "warmups_since_clear": return Double(b[0])
+        case "run_time_s", "mil_dist_km", "dist_since_clear_km": return b.count >= 2 ? Double(b[0] * 256 + b[1]) : nil
         case "coolant_temp", "intake_temp", "ambient_temp", "oil_temp": return Double(b[0] - 40)
         case "throttle", "accel_pedal", "engine_load": return round((Double(b[0]) * 100.0 / 255.0) * 10) / 10
         case "timing_adv": return round(((Double(b[0]) / 2.0) - 64.0) * 10) / 10
         case "stft", "ltft": return round((Double(b[0] - 128) * 100.0 / 128.0) * 10) / 10
-        case "o2_b1s1": return round((Double(b[0]) / 200.0) * 1000) / 1000
+        case "o2_b1s1", "o2_b1s2": return round((Double(b[0]) / 200.0) * 1000) / 1000
         case "maf_gps": return b.count >= 2 ? round((Double(b[0] * 256 + b[1]) / 100.0) * 100) / 100 : nil
         case "rail_pressure_kpa": return b.count >= 2 ? Double(b[0] * 256 + b[1]) * 10.0 : nil
         case "cat_temp_b1s1": return b.count >= 2 ? round((Double(b[0] * 256 + b[1]) / 10.0 - 40.0) * 10) / 10 : nil
