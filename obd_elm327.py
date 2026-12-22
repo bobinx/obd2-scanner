@@ -748,36 +748,6 @@ def _dec_fuel_status(b: List[int]) -> Optional[str]:
     return None
 
 
-# Non-identifying VIN WMI (chars 1-3) -> manufacturer lookup (make ONLY; no guessed engine specs).
-WMI_MAKE_MAP: Dict[str, str] = {
-    "MA1": "Mahindra (India)",
-    "MA3": "Maruti Suzuki (India)",
-    "MAJ": "Ford (India)",
-    "MAK": "Honda (India)",
-    "MAL": "Hyundai (India)",
-    "MAT": "Tata (India)",
-    "MBH": "Maruti Suzuki (India)",
-    "MBJ": "Toyota (India)",
-    "MCA": "Fiat / Jeep (India)",
-    "MDH": "Nissan (India)",
-    "MEE": "Renault (India)",
-    "MEX": "Skoda / Volkswagen (India)",
-    "MZ7": "MG (India)",
-    "MZB": "Kia (India)",
-}
-
-# Verified exact WMI+VDS (chars 1-8) -> VEHICLE_PROFILES key.
-# Add entries ONLY once verified against the real vehicle's masked VIN prefix (no guesswork).
-VIN_PREFIX_MAP: Dict[str, str] = {}
-
-# Standard ISO 3779 position-10 model year codes (2010-2030 cycle).
-VIN_YEAR_MAP: Dict[str, int] = {
-    "A": 2010, "B": 2011, "C": 2012, "D": 2013, "E": 2014,
-    "F": 2015, "G": 2016, "H": 2017, "J": 2018, "K": 2019,
-    "L": 2020, "M": 2021, "N": 2022, "P": 2023, "R": 2024,
-    "S": 2025, "T": 2026, "V": 2027, "W": 2028, "X": 2029, "Y": 2030,
-}
-
 # SAE J1979 Service $01 PID 0x51 fuel type coding.
 FUEL_TYPE_MAP: Dict[int, str] = {
     1: "Petrol", 2: "Methanol", 3: "Ethanol", 4: "Diesel", 5: "LPG", 6: "CNG",
@@ -787,37 +757,6 @@ FUEL_TYPE_MAP: Dict[int, str] = {
     18: "Hybrid Ethanol", 19: "Hybrid Diesel", 20: "Hybrid Electric",
     21: "Hybrid Comb", 22: "Hybrid Regen", 23: "Bifuel Diesel",
 }
-
-
-def mask_vin(raw_vin: str) -> str:
-    """Keep only non-identifying VIN chars 1-8 (WMI+VDS) and 10 (model year); mask 9 and 11-17."""
-    clean = re.sub(r"[^A-HJ-NPR-Z0-9]", "", (raw_vin or "").upper())
-    if len(clean) < 8:
-        return ""
-    if len(clean) >= 10:
-        return f"{clean[:8]}*{clean[9]}{'*' * 7}"
-    return f"{clean[:8]}{'*' * 9}"
-
-
-def lookup_vin_info(raw_vin: str) -> Dict[str, Any]:
-    """Derive privacy-safe vehicle metadata from chars 1-8 and 10 ONLY (serial never stored)."""
-    clean = re.sub(r"[^A-HJ-NPR-Z0-9]", "", (raw_vin or "").upper())
-    masked = mask_vin(clean)
-    if not masked:
-        return {"masked_vin": "", "wmi": None, "make": None, "model_year_est": None, "matched_profile": None}
-    wmi = clean[:3]
-    vds_prefix = clean[:8]
-    year_est = VIN_YEAR_MAP.get(clean[9]) if len(clean) >= 10 else None
-    matched = VIN_PREFIX_MAP.get(vds_prefix)
-    if matched and matched not in VEHICLE_PROFILES:
-        matched = None
-    return {
-        "masked_vin": masked,
-        "wmi": wmi,
-        "make": WMI_MAKE_MAP.get(wmi),
-        "model_year_est": year_est,
-        "matched_profile": matched,
-    }
 
 
 def _dec_fuel_type(b: List[int]) -> Optional[str]:
@@ -1451,8 +1390,6 @@ class OBD2Session:
         self._cached_warmups: Optional[int] = None
         self._cached_warmups_ecu: Optional[str] = None
         self._cached_warmups_by_ecu: Dict[str, int] = {}
-        self.vin: str = ""
-        self.vin_info: Dict[str, Any] = {}
         self._cap_ignition: Optional[str] = None
         self._cap_fuel_type: Optional[str] = None
         self._cap_direct_injection: Optional[bool] = None
@@ -1492,8 +1429,6 @@ class OBD2Session:
         self._cached_warmups = None
         self._cached_warmups_ecu = None
         self._cached_warmups_by_ecu = {}
-        self.vin = ""
-        self.vin_info = {}
         self._cap_ignition = None
         self._cap_fuel_type = None
         self._cap_direct_injection = None
@@ -1525,10 +1460,6 @@ class OBD2Session:
             self.supported_pids = await self._discover_supported_pids()
             self.protocol = await transport.send_command("ATDP", timeout=1.5)
             self._can_batch_supported = "CAN" in self.protocol.upper()
-            try:
-                await self.read_vin()
-            except Exception:
-                pass
         except Exception as exc:
             self.last_error = str(exc)
             await self.disconnect()
@@ -1572,8 +1503,6 @@ class OBD2Session:
         self.address = ""
         self.elm_version = ""
         self.protocol = ""
-        self.vin = ""
-        self.vin_info = {}
         self._cap_ignition = None
         self._cap_fuel_type = None
         self._cap_direct_injection = None
@@ -1601,7 +1530,6 @@ class OBD2Session:
             "has_baro": "0133" in self.supported_pids,
             "has_rail_pressure": "0123" in self.supported_pids,
             "has_o2_b1s2": "0115" in self.supported_pids,
-            "has_vin": bool(self.vin),
         }
 
     def status(self) -> Dict[str, Any]:
@@ -1618,8 +1546,6 @@ class OBD2Session:
             "vehicle_profile": profile,
             "elm_version": self.elm_version,
             "protocol": self.protocol,
-            "vin": self.vin,
-            "vin_info": self.vin_info or None,
             "capabilities": self._capabilities_dict(),
             "supported_pids": sorted(self.supported_pids),
             "supported_pid_count": len(self.supported_pids),
@@ -2105,36 +2031,6 @@ class OBD2Session:
             "truncated": False,
             "tests": tests,
             "parse_errors": parse_errors,
-        }
-
-    async def read_vin(self) -> Dict[str, Any]:
-        if not self.transport:
-            raise ConnectionError("Not connected to OBD2 adapter")
-        headers_on = await self._set_headers_mode(True)
-        try:
-            raw = await self.transport.send_command("0902", timeout=2.5)
-        finally:
-            if headers_on:
-                await self._set_headers_mode(False)
-        data = parse_hex_bytes(raw, "4902", protocol=self.protocol)
-        raw_vin = ""
-        if data:
-            payload = data[1:] if (len(data) >= 18 and data[0] < 0x20) else data
-            chars = [chr(b) for b in payload if 0x20 <= b <= 0x7E]
-            raw_vin = "".join(chars).strip()
-        if raw_vin:
-            info = lookup_vin_info(raw_vin)
-            if info["masked_vin"]:
-                # Store ONLY the masked VIN and non-identifying metadata (never chars 11-17 serial).
-                self.vin = info["masked_vin"]
-                self.vin_info = info
-                if self.vehicle == "generic" and info.get("matched_profile"):
-                    self.vehicle = info["matched_profile"]
-        return {
-            "vin": self.vin or None,
-            "vin_info": self.vin_info or None,
-            "matched_profile": self.vin_info.get("matched_profile") if self.vin_info else None,
-            "capabilities": self._capabilities_dict(),
         }
 
     async def clear_dtcs(self) -> str:

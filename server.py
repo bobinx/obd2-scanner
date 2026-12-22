@@ -234,15 +234,6 @@ async def get_mode06() -> Dict[str, Any]:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
-@app.get("/api/vin")
-async def get_vin() -> Dict[str, Any]:
-    try:
-        async with _pause_polling():
-            return await session.read_vin()
-    except Exception as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-
 @app.post("/api/raw")
 async def run_raw_command(req: RawCommandRequest) -> Dict[str, Any]:
     import re

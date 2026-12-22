@@ -190,16 +190,6 @@ final class WebBridge: NSObject, WKScriptMessageHandler {
                 resolveJS(id: id, status: 400, data: ["detail": error.localizedDescription])
             }
 
-        case "/api/vin":
-            do {
-                let res = try await withPollingPaused {
-                    try await session.readVIN()
-                }
-                resolveJS(id: id, status: 200, data: res)
-            } catch {
-                resolveJS(id: id, status: 400, data: ["detail": error.localizedDescription])
-            }
-
         case "/api/raw":
             let cmd = (body["cmd"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
             let safeAT: Set<String> = ["ATRV", "ATDP", "ATDPN", "ATI", "AT@1", "AT@2"]

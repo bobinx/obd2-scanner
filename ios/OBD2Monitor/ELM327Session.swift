@@ -433,33 +433,6 @@ final class ELM327Session {
     private(set) var vehicle = "i20_turbo_dct"
     private(set) var elmVersion = ""
     private(set) var protoName = ""
-    private static let wmiMakeMap: [String: String] = [
-        "MA1": "Mahindra (India)",
-        "MA3": "Maruti Suzuki (India)",
-        "MAJ": "Ford (India)",
-        "MAK": "Honda (India)",
-        "MAL": "Hyundai (India)",
-        "MAT": "Tata (India)",
-        "MBH": "Maruti Suzuki (India)",
-        "MBJ": "Toyota (India)",
-        "MCA": "Fiat / Jeep (India)",
-        "MDH": "Nissan (India)",
-        "MEE": "Renault (India)",
-        "MEX": "Skoda / Volkswagen (India)",
-        "MZ7": "MG (India)",
-        "MZB": "Kia (India)",
-    ]
-
-    // Add exact verified WMI+VDS (chars 1-8) -> profile ID mappings here (no guesswork).
-    private static let vinPrefixMap: [String: String] = [:]
-
-    private static let vinYearMap: [Character: Int] = [
-        "A": 2010, "B": 2011, "C": 2012, "D": 2013, "E": 2014,
-        "F": 2015, "G": 2016, "H": 2017, "J": 2018, "K": 2019,
-        "L": 2020, "M": 2021, "N": 2022, "P": 2023, "R": 2024,
-        "S": 2025, "T": 2026, "V": 2027, "W": 2028, "X": 2029, "Y": 2030,
-    ]
-
     private static let fuelTypeMap: [Int: String] = [
         1: "Petrol", 2: "Methanol", 3: "Ethanol", 4: "Diesel", 5: "LPG", 6: "CNG",
         7: "Propane", 8: "Electric", 9: "Bifuel Petrol", 10: "Bifuel Methanol",
@@ -469,42 +442,6 @@ final class ELM327Session {
         21: "Hybrid Comb", 22: "Hybrid Regen", 23: "Bifuel Diesel",
     ]
 
-    static func maskVin(_ rawVin: String) -> String {
-        let allowed = Set("ABCDEFGHJKLMNPRSTUVWXYZ0123456789")
-        let clean = String(rawVin.uppercased().filter { allowed.contains($0) })
-        guard clean.count >= 8 else { return "" }
-        let chars = Array(clean)
-        let prefix = String(chars[0..<8])
-        if chars.count >= 10 {
-            return "\(prefix)*\(chars[9])*******"
-        }
-        return "\(prefix)*********"
-    }
-
-    static func lookupVinInfo(_ rawVin: String) -> [String: Any] {
-        let allowed = Set("ABCDEFGHJKLMNPRSTUVWXYZ0123456789")
-        let clean = String(rawVin.uppercased().filter { allowed.contains($0) })
-        let masked = maskVin(clean)
-        guard !masked.isEmpty else {
-            return ["masked_vin": "", "wmi": NSNull(), "make": NSNull(), "model_year_est": NSNull(), "matched_profile": NSNull()]
-        }
-        let chars = Array(clean)
-        let wmi = String(chars[0..<3])
-        let vdsPrefix = String(chars[0..<8])
-        let yearEst: Any = chars.count >= 10 ? (vinYearMap[chars[9]] ?? NSNull()) : NSNull()
-        var matched: String? = vinPrefixMap[vdsPrefix]
-        if let m = matched, profiles[m] == nil { matched = nil }
-        return [
-            "masked_vin": masked,
-            "wmi": wmi,
-            "make": wmiMakeMap[wmi] ?? NSNull(),
-            "model_year_est": yearEst,
-            "matched_profile": matched ?? NSNull(),
-        ]
-    }
-
-    private(set) var vin = ""
-    private(set) var vinInfo: [String: Any] = [:]
     private var capIgnition: String?
     private var capFuelType: String?
     private var capDirectInjection: Bool?
@@ -549,7 +486,6 @@ final class ELM327Session {
             "has_baro": supportedPids.contains("0133"),
             "has_rail_pressure": supportedPids.contains("0123"),
             "has_o2_b1s2": supportedPids.contains("0115"),
-            "has_vin": !vin.isEmpty,
         ]
     }
 
@@ -574,8 +510,6 @@ final class ELM327Session {
             ],
             "elm_version": elmVersion,
             "protocol": protoName,
-            "vin": vin,
-            "vin_info": vinInfo.isEmpty ? NSNull() : vinInfo,
             "capabilities": capabilitiesDict(),
             "supported_pids": supportedPids.sorted(),
             "supported_pid_count": supportedPids.count,
@@ -595,7 +529,6 @@ final class ELM327Session {
         lastStft = 0.0
         lastLtft = 0.0
         lastFuelStatus = nil
-        vin = ""
         faultEvaluator.reset()
         resetTrip()
 
@@ -621,7 +554,6 @@ final class ELM327Session {
             }
             supportedPids = try await discoverSupportedPids()
             protoName = try await sendCommand("ATDP", timeout: 1.5)
-            _ = try? await readVIN()
         } catch {
             lastError = error.localizedDescription
             disconnect()
@@ -637,8 +569,6 @@ final class ELM327Session {
         address = ""
         elmVersion = ""
         protoName = ""
-        vin = ""
-        vinInfo = [:]
         capIgnition = nil
         capFuelType = nil
         capDirectInjection = nil
@@ -1252,47 +1182,6 @@ final class ELM327Session {
             "truncated": false,
             "tests": tests,
             "parse_errors": parseErrors,
-        ]
-    }
-
-    func readVIN() async throws -> [String: Any] {
-        guard isConnected else {
-            throw NSError(domain: "ELM327", code: 11, userInfo: [NSLocalizedDescriptionKey: "Not connected"])
-        }
-        let headersOn = await setHeadersMode(true)
-        let raw: String
-        do {
-            raw = try await sendCommand("0902", timeout: 2.5)
-        } catch {
-            if headersOn { _ = await setHeadersMode(false) }
-            throw error
-        }
-        if headersOn { _ = await setHeadersMode(false) }
-        var parsedVin = ""
-        if let bytes = parseHexBytes(raw, prefix: "4902") {
-            let dataBytes = (bytes.count >= 18 && bytes[0] < 0x20) ? Array(bytes.dropFirst()) : bytes
-            let chars = dataBytes.compactMap { b -> Character? in
-                guard b >= 0x20 && b <= 0x7E, let scalar = UnicodeScalar(b) else { return nil }
-                return Character(scalar)
-            }
-            parsedVin = String(chars).trimmingCharacters(in: .whitespacesAndNewlines)
-        }
-        if !parsedVin.isEmpty {
-            let info = Self.lookupVinInfo(parsedVin)
-            if let masked = info["masked_vin"] as? String, !masked.isEmpty {
-                // Store ONLY masked VIN and non-identifying metadata (never chars 11-17 serial).
-                vin = masked
-                vinInfo = info
-                if vehicle == "generic", let matched = info["matched_profile"] as? String {
-                    vehicle = matched
-                }
-            }
-        }
-        return [
-            "vin": vin.isEmpty ? NSNull() : vin,
-            "vin_info": vinInfo.isEmpty ? NSNull() : vinInfo,
-            "matched_profile": vinInfo["matched_profile"] ?? NSNull(),
-            "capabilities": capabilitiesDict(),
         ]
     }
 
