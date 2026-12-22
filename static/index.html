@@ -801,16 +801,25 @@
       return (
         <div className="max-w-7xl mx-auto p-3 md:p-6 space-y-3 md:space-y-4 pb-8">
           {/* Compact Sticky Header */}
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-borderc pb-3">
-            <div className="min-w-0 flex-1">
-              <h1 className="text-base md:text-xl font-bold tracking-tight text-white truncate">
-                {activeProfile.name}
-              </h1>
-              <p className="text-[11px] md:text-xs text-slate-400 mt-0.5 truncate">
-                {status.connected
-                  ? `${status.elm_version} · ${status.protocol} · ${status.supported_pid_count} PIDs`
-                  : "Disconnected. Use Setup tab to connect."}
-              </p>
+          <div className="flex items-center justify-between gap-2 border-b border-borderc pb-3">
+            <div className="flex items-center gap-2.5 min-w-0 flex-1">
+              <span
+                title={status.connected ? `Connected (${status.mode.toUpperCase()})` : "Disconnected"}
+                aria-label={status.connected ? "Connected" : "Disconnected"}
+                className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-panel border border-borderc flex-shrink-0"
+              >
+                <span className={`w-2.5 h-2.5 rounded-full ${status.connected ? "bg-emerald-400 animate-pulse" : "bg-rose-500"}`} />
+              </span>
+              <div className="min-w-0 flex-1">
+                <h1 className="text-base md:text-xl font-bold tracking-tight text-white truncate">
+                  {activeProfile.name}
+                </h1>
+                <p className="text-[11px] md:text-xs text-slate-400 mt-0.5 truncate">
+                  {status.connected
+                    ? `${status.elm_version} · ${status.protocol} · ${status.supported_pid_count} PIDs`
+                    : "Disconnected. Use Setup tab to connect."}
+                </p>
+              </div>
             </div>
             <div className="flex items-center gap-1.5 flex-shrink-0">
               {status.connected && (
@@ -818,13 +827,6 @@
                   {metrics.hz ?? "--"} Hz
                 </span>
               )}
-              <span
-                title={status.connected ? `Connected (${status.mode.toUpperCase()})` : "Disconnected"}
-                aria-label={status.connected ? "Connected" : "Disconnected"}
-                className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-panel border border-borderc"
-              >
-                <span className={`w-2.5 h-2.5 rounded-full ${status.connected ? "bg-emerald-400 animate-pulse" : "bg-rose-500"}`} />
-              </span>
               <button
                 onClick={shareSnapshot}
                 title="Share raw telemetry snapshot"
