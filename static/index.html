@@ -588,41 +588,38 @@
       }, [metrics, dtcData]);
 
       const shareSnapshot = async () => {
+        const rawPids = visiblePids.filter((p) => p.pid !== "CALC" && metrics[p.key] != null);
         const lines = [
-          `# OBD2 Diagnostic Snapshot`,
-          `- Vehicle: ${activeProfile.name}`,
-          `- Time: ${new Date().toLocaleString()}`,
-          `- Connection: ${status.connected ? `${status.mode.toUpperCase()} (${status.protocol || "Auto"}, ${status.supported_pid_count || 0} PIDs)` : "Disconnected"}`,
+          `# OBD2 Raw Telemetry Snapshot`,
+          `- Vehicle: ${activeProfile.name} (${activeProfile.displacement_l || "?"} L)`,
+          `- Timestamp: ${new Date().toISOString()}`,
+          `- Connection: ${status.connected ? `${status.mode.toUpperCase()} | ${status.elm_version || "ELM327"} | ${status.protocol || "Auto"}` : "Disconnected"}`,
+          `- Supported PIDs (${status.supported_pid_count || 0}): ${(status.supported_pids || []).join(", ") || "N/A"}`,
           ``,
-          `## Red Flags`,
-          ...(redFlags.length ? redFlags.map((f) => `- ${f}`) : ["- None detected"]),
+          `## ECU Readings (Raw PIDs)`,
+          ...(rawPids.length
+            ? rawPids.map((p) => {
+                const st = stats[p.key];
+                const rng = st ? ` (min ${st.min}, max ${st.max})` : "";
+                return `- ${p.pid} ${p.label}: ${metrics[p.key]} ${p.unit}${rng}`;
+              })
+            : ["- No live readings captured yet."]),
           ``,
-          `## Driving Score`,
-          `- Overall: ${driveScore.score}/100 (Smoothness ${driveScore.smoothness}, Eco ${driveScore.eco})`,
-          `- Events: ${driveScore.harshAccel} harsh accel, ${driveScore.hardBrake} hard brake, ${driveScore.highRpm} high RPM (>3500)`,
-          ...(perfTimer.best60 != null || perfTimer.best100 != null
-            ? [`- Acceleration: 0-60 km/h ${perfTimer.best60 ?? "--"}s, 0-100 km/h ${perfTimer.best100 ?? "--"}s`]
-            : []),
-          ``,
-          `## Live Readings`,
-          ...visiblePids
-            .filter((p) => metrics[p.key] != null)
-            .map((p) => {
-              const st = stats[p.key];
-              const rng = st ? ` (min ${st.min}, max ${st.max})` : "";
-              return `- ${p.label} [${p.pid}]: ${metrics[p.key]} ${p.unit}${rng}`;
-            }),
-          ``,
-          `## Faults & Readiness`,
+          `## Faults & Readiness (Raw ECU)`,
         ];
         if (dtcData) {
-          lines.push(`- MIL: ${dtcData.mil_on ? "ON" : "OFF"}`);
-          lines.push(`- Stored (03): ${dtcData.dtcs?.length ? dtcData.dtcs.map((c) => `${c} (${explainDTC(c)})`).join("; ") : "None"}`);
-          lines.push(`- Pending (07): ${dtcData.pending_dtcs?.length ? dtcData.pending_dtcs.join(", ") : "None"}`);
+          lines.push(`- MIL (0101): ${dtcData.mil_on ? "ON" : "OFF"}`);
+          lines.push(`- Stored DTCs (03): ${dtcData.dtcs?.length ? dtcData.dtcs.join(", ") : "None"}`);
+          lines.push(`- Pending DTCs (07): ${dtcData.pending_dtcs?.length ? dtcData.pending_dtcs.join(", ") : "None"}`);
+          lines.push(`- Permanent DTCs (0A): ${dtcData.permanent_dtcs?.length ? dtcData.permanent_dtcs.join(", ") : "None"}`);
           if (dtcData.dist_since_clear_km != null) lines.push(`- Distance since codes cleared (0131): ${dtcData.dist_since_clear_km} km`);
           if (dtcData.warmups_since_clear != null) lines.push(`- Warm-ups since codes cleared (0130): ${dtcData.warmups_since_clear}`);
           if (dtcData.monitors?.length) {
-            lines.push(`- Monitors: ${dtcData.monitors.map((m) => `${m.name}: ${m.ready ? "Ready" : "Incomplete"}`).join(", ")}`);
+            lines.push(`- Readiness monitors (0101): ${dtcData.monitors.map((m) => `${m.name}=${m.ready ? "Ready" : "Incomplete"}`).join(", ")}`);
+          }
+          if (dtcData.freeze_frame && dtcData.freeze_frame.dtc) {
+            const ffPairs = Object.entries(dtcData.freeze_frame).map(([k, v]) => `${k}=${v}`).join(", ");
+            lines.push(`- Freeze frame (02): ${ffPairs}`);
           }
         } else {
           lines.push(`- Fault codes not queried yet in this session.`);
