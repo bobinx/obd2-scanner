@@ -1,0 +1,786 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>OBD2 Telemetry &amp; Debug</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          colors: {
+            slatebg: '#090d13',
+            panel: '#111822',
+            borderc: '#1e293b',
+          }
+        }
+      }
+    };
+  </script>
+  <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
+</head>
+<body class="bg-slatebg text-slate-100 antialiased min-h-screen">
+  <div id="root"></div>
+
+  <script type="text/babel">
+    const { useState, useEffect, useRef, useMemo } = React;
+
+    const MAX_POINTS = 120;
+
+    const CHART_GROUPS = {
+      drive: {
+        label: "Drive",
+        series: [
+          { key: "rpm", label: "RPM", color: "#38bdf8", yAxisID: "y" },
+          { key: "speed", label: "Speed (km/h)", color: "#22c55e", yAxisID: "y1" },
+          { key: "engine_load", label: "Load (%)", color: "#f59e0b", yAxisID: "y1" },
+        ],
+      },
+      air: {
+        label: "Turbo & Air",
+        series: [
+          { key: "boost_psi", label: "Boost (PSI)", color: "#fb7185", yAxisID: "y" },
+          { key: "map_kpa", label: "MAP (kPa)", color: "#38bdf8", yAxisID: "y1" },
+          { key: "throttle", label: "Throttle (%)", color: "#22c55e", yAxisID: "y1" },
+        ],
+      },
+      temps: {
+        label: "Temperatures",
+        series: [
+          { key: "coolant_temp", label: "Coolant (°C)", color: "#f59e0b", yAxisID: "y" },
+          { key: "intake_temp", label: "Intake (°C)", color: "#38bdf8", yAxisID: "y" },
+          { key: "oil_temp", label: "Oil (°C)", color: "#fb7185", yAxisID: "y" },
+          { key: "cat_temp_b1s1", label: "Catalyst (°C)", color: "#22c55e", yAxisID: "y1" },
+        ],
+      },
+      fuel: {
+        label: "Fuel & O2",
+        series: [
+          { key: "stft", label: "STFT (%)", color: "#38bdf8", yAxisID: "y" },
+          { key: "ltft", label: "LTFT (%)", color: "#a855f7", yAxisID: "y" },
+          { key: "o2_b1s1", label: "O2 B1S1 (V)", color: "#22c55e", yAxisID: "y1" },
+          { key: "rail_pressure_kpa", label: "Rail (kPa)", color: "#f59e0b", yAxisID: "y1" },
+        ],
+      },
+      economy: {
+        label: "Fuel Economy",
+        series: [
+          { key: "inst_kml", label: "Efficiency (km/L)", color: "#22c55e", yAxisID: "y" },
+          { key: "fuel_lph", label: "Burn Rate (L/h)", color: "#fb7185", yAxisID: "y1" },
+          { key: "speed", label: "Speed (km/h)", color: "#38bdf8", yAxisID: "y" },
+        ],
+      },
+    };
+
+    function TelemetryChart({ history, chartGroup, paused }) {
+      const canvasRef = useRef(null);
+      const chartRef = useRef(null);
+
+      useEffect(() => {
+        const ctx = canvasRef.current.getContext("2d");
+        chartRef.current = new Chart(ctx, {
+          type: "line",
+          data: { labels: [], datasets: [] },
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            animation: false,
+            interaction: { mode: "index", intersect: false },
+            plugins: {
+              legend: {
+                labels: { color: "#94a3b8", boxWidth: 12, font: { size: 11 } },
+              },
+            },
+            scales: {
+              x: {
+                ticks: { color: "#64748b", maxTicksLimit: 8, font: { size: 10 } },
+                grid: { color: "#1e293b" },
+              },
+              y: {
+                type: "linear",
+                position: "left",
+                ticks: { color: "#94a3b8", font: { size: 10 } },
+                grid: { color: "#1e293b" },
+              },
+              y1: {
+                type: "linear",
+                position: "right",
+                ticks: { color: "#64748b", font: { size: 10 } },
+                grid: { drawOnChartArea: false },
+              },
+            },
+          },
+        });
+        return () => chartRef.current?.destroy();
+      }, []);
+
+      useEffect(() => {
+        if (paused || !chartRef.current) return;
+        const grp = CHART_GROUPS[chartGroup] || CHART_GROUPS.drive;
+        const labels = history.labels || [];
+        chartRef.current.data.labels = labels;
+        chartRef.current.data.datasets = grp.series.map((s) => ({
+          label: s.label,
+          data: history[s.key] || [],
+          borderColor: s.color,
+          backgroundColor: s.color + "22",
+          borderWidth: 2,
+          pointRadius: 0,
+          tension: 0.2,
+          yAxisID: s.yAxisID,
+        }));
+        chartRef.current.update("none");
+      }, [history, chartGroup, paused]);
+
+      return (
+        <div className="h-64 w-full">
+          <canvas ref={canvasRef} />
+        </div>
+      );
+    }
+
+    function App() {
+      const [profiles, setProfiles] = useState({});
+      const [pidCatalog, setPidCatalog] = useState([]);
+      const [vehicle, setVehicle] = useState("i20_turbo_dct");
+      const [devices, setDevices] = useState([]);
+      const [selectedDevice, setSelectedDevice] = useState("");
+      const [scanning, setScanning] = useState(false);
+      const [connecting, setConnecting] = useState(false);
+      const [status, setStatus] = useState({ connected: false, mode: "disconnected" });
+      const [metrics, setMetrics] = useState({});
+      const [stats, setStats] = useState({});
+      const [history, setHistory] = useState({ labels: [] });
+      const [chartGroup, setChartGroup] = useState("drive");
+      const [chartPaused, setChartPaused] = useState(false);
+      const [rightTab, setRightTab] = useState("pids");
+      const [showUnsupported, setShowUnsupported] = useState(false);
+      const [logging, setLogging] = useState(false);
+      const [errorMsg, setErrorMsg] = useState("");
+      const [dtcData, setDtcData] = useState(null);
+      const [anomalies, setAnomalies] = useState([]);
+      const [rawCmd, setRawCmd] = useState("ATRV");
+      const [rawLog, setRawLog] = useState([]);
+      const [petrolPrice, setPetrolPrice] = useState(115);
+
+      const addAnomaly = (level, text) => {
+        const ts = new Date().toLocaleTimeString();
+        setAnomalies((prev) => [{ ts, level, text }, ...prev].slice(0, 50));
+      };
+
+      useEffect(() => {
+        fetch("/api/vehicles")
+          .then((r) => r.json())
+          .then((d) => {
+            setProfiles(d.profiles || {});
+            setPidCatalog(d.pids || []);
+          });
+        scanDevices();
+
+        let ws;
+        let retry;
+        const connectWS = () => {
+          const proto = location.protocol === "https:" ? "wss" : "ws";
+          ws = new WebSocket(`${proto}://${location.host}/ws/live`);
+          ws.onmessage = (ev) => {
+            const msg = JSON.parse(ev.data);
+            if (msg.status) setStatus(msg.status);
+            if (msg.logging != null) setLogging(msg.logging);
+            if (msg.type === "error") {
+              setErrorMsg(msg.message);
+              addAnomaly("error", msg.message);
+            }
+            if (msg.type === "telemetry" && msg.metrics) {
+              const m = msg.metrics;
+              setMetrics((prev) => ({ ...prev, ...m }));
+
+              // Update min/max stats
+              setStats((prev) => {
+                const next = { ...prev };
+                for (const [k, v] of Object.entries(m)) {
+                  if (typeof v !== "number" || k === "timestamp") continue;
+                  const cur = next[k] || { min: v, max: v };
+                  next[k] = { min: Math.min(cur.min, v), max: Math.max(cur.max, v) };
+                }
+                return next;
+              });
+
+              // Append to chart history
+              setHistory((prev) => {
+                const lbl = new Date().toLocaleTimeString([], { minute: "2-digit", second: "2-digit" });
+                const next = { ...prev, labels: [...(prev.labels || []), lbl].slice(-MAX_POINTS) };
+                for (const [k, v] of Object.entries(m)) {
+                  if (typeof v !== "number" || k === "timestamp") continue;
+                  next[k] = [...(prev[k] || []), v].slice(-MAX_POINTS);
+                }
+                return next;
+              });
+
+              // Anomaly checks
+              if (m.coolant_temp > 103) addAnomaly("warn", `High Coolant Temp: ${m.coolant_temp}°C`);
+              if (m.intake_temp > 65) addAnomaly("warn", `High Intake Air Temp: ${m.intake_temp}°C`);
+              if (m.battery_v != null && m.battery_v < 12.2) addAnomaly("warn", `Low Battery Voltage: ${m.battery_v}V`);
+              if (m.poll_ms > 1500) addAnomaly("info", `Slow poll cycle: ${m.poll_ms}ms`);
+            }
+          };
+          ws.onclose = () => {
+            retry = setTimeout(connectWS, 1500);
+          };
+        };
+        connectWS();
+        return () => {
+          clearTimeout(retry);
+          ws?.close();
+        };
+      }, []);
+
+      const scanDevices = async () => {
+        setScanning(true);
+        setErrorMsg("");
+        try {
+          const res = await fetch("/api/devices?scan_ble=true");
+          const data = await res.json();
+          const all = [...(data.ble || []), ...(data.serial || [])];
+          setDevices(all);
+          const obdDev = all.find((d) => d.likely_obd);
+          if (obdDev) {
+            setSelectedDevice(JSON.stringify({ mode: obdDev.mode, address: obdDev.address }));
+          } else {
+            setSelectedDevice("");
+          }
+          if (data.ble_error) setErrorMsg("BLE scan note: " + data.ble_error);
+        } catch (e) {
+          setErrorMsg("Scan failed: " + e.message);
+        } finally {
+          setScanning(false);
+        }
+      };
+
+      const doConnect = async (payload) => {
+        setErrorMsg("");
+        setConnecting(true);
+        try {
+          const res = await fetch("/api/connect", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload),
+          });
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.detail || "Connection failed");
+          setStatus(data);
+        } catch (e) {
+          setErrorMsg("Connection error: " + e.message);
+        } finally {
+          setConnecting(false);
+        }
+      };
+
+      const connectSelected = () => {
+        if (!selectedDevice) return setErrorMsg("Select a Bluetooth device first.");
+        const { mode, address } = JSON.parse(selectedDevice);
+        doConnect({ mode, address, baudrate: 38400, vehicle });
+      };
+
+      const connectSim = () => doConnect({ mode: "sim", address: "", baudrate: 38400, vehicle });
+
+      const disconnect = async () => {
+        const res = await fetch("/api/disconnect", { method: "POST" });
+        setStatus(await res.json());
+      };
+
+      const toggleLog = async () => {
+        const res = await fetch("/api/logging", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ enabled: !logging }),
+        });
+        const d = await res.json();
+        setLogging(d.logging);
+      };
+
+      const readDTCs = async () => {
+        setErrorMsg("");
+        try {
+          const res = await fetch("/api/dtcs");
+          const d = await res.json();
+          if (!res.ok) throw new Error(d.detail || "Failed to read DTCs");
+          setDtcData(d);
+        } catch (e) {
+          setErrorMsg(e.message);
+        }
+      };
+
+      const clearDTCs = async () => {
+        if (!confirm("Clear stored fault codes and reset MIL?")) return;
+        try {
+          const res = await fetch("/api/dtcs/clear", { method: "POST" });
+          if (!res.ok) throw new Error("Failed to clear DTCs");
+          await readDTCs();
+        } catch (e) {
+          setErrorMsg(e.message);
+        }
+      };
+
+      const sendRaw = async (cmdToSend) => {
+        const cmd = (cmdToSend || rawCmd).trim();
+        if (!cmd) return;
+        try {
+          const res = await fetch("/api/raw", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ cmd }),
+          });
+          const d = await res.json();
+          if (!res.ok) throw new Error(d.detail || "Command failed");
+          setRawLog((prev) => [{ ts: new Date().toLocaleTimeString(), ...d }, ...prev].slice(0, 40));
+        } catch (e) {
+          setRawLog((prev) => [{ ts: new Date().toLocaleTimeString(), cmd, response: "ERR: " + e.message, ms: 0 }, ...prev]);
+        }
+      };
+
+      const activeProfile = profiles[vehicle] || { name: vehicle, has_turbo: true };
+      const supportedSet = useMemo(() => new Set(status.supported_pids || []), [status.supported_pids]);
+
+      const visiblePids = useMemo(() => {
+        return pidCatalog.filter((p) => {
+          if (showUnsupported) return true;
+          if (!status.connected) return true;
+          if (p.pid === "CALC" || p.pid === "ATRV") return p.key !== "boost_psi" || activeProfile.has_turbo;
+          return supportedSet.has(p.pid) || metrics[p.key] != null;
+        });
+      }, [pidCatalog, showUnsupported, status.connected, supportedSet, metrics, activeProfile.has_turbo]);
+
+      const resetPeaks = () => {
+        setStats({});
+        setHistory({ labels: [] });
+        setAnomalies([]);
+      };
+
+      const updatePetrolPrice = async (val) => {
+        const num = parseFloat(val);
+        setPetrolPrice(val);
+        if (!isNaN(num) && num > 0) {
+          await fetch("/api/fuel_config", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ petrol_price_inr: num }),
+          });
+        }
+      };
+
+      const resetTrip = async () => {
+        await fetch("/api/trip/reset", { method: "POST" });
+        setMetrics((prev) => ({ ...prev, trip_km: 0, trip_fuel_l: 0, trip_avg_kml: 0, trip_cost_inr: 0 }));
+      };
+
+      return (
+        <div className="max-w-7xl mx-auto p-4 md:p-6 space-y-4">
+          {/* Header */}
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-borderc pb-4">
+            <div>
+              <h1 className="text-xl font-bold tracking-tight text-white">
+                {activeProfile.name}
+              </h1>
+              <p className="text-xs text-slate-400 mt-0.5">
+                {status.connected
+                  ? `${status.address} · ${status.elm_version} · ${status.protocol} · ${status.supported_pid_count} PIDs`
+                  : "Disconnected. Pick a vehicle and connect your adapter."}
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              {status.connected && (
+                <span className="px-2.5 py-1 rounded-full text-xs font-mono bg-sky-950/70 border border-sky-700/50 text-sky-300">
+                  {metrics.hz ?? "--"} Hz ({metrics.poll_ms ?? "--"} ms)
+                </span>
+              )}
+              <span className={`inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-medium border ${
+                status.connected
+                  ? "bg-emerald-950/60 border-emerald-700/50 text-emerald-300"
+                  : "bg-panel border-borderc text-slate-300"
+              }`}>
+                <span className={`w-2 h-2 rounded-full ${status.connected ? "bg-emerald-400 animate-pulse" : "bg-rose-500"}`} />
+                {status.connected ? `Connected (${status.mode.toUpperCase()})` : "Disconnected"}
+              </span>
+            </div>
+          </div>
+
+          {errorMsg && (
+            <div className="bg-rose-950/60 border border-rose-700/60 text-rose-200 px-4 py-2.5 rounded-lg text-sm flex justify-between items-center">
+              <span>{errorMsg}</span>
+              <button onClick={() => setErrorMsg("")} className="text-xs underline ml-4">Dismiss</button>
+            </div>
+          )}
+
+          {/* Toolbar */}
+          <div className="bg-panel border border-borderc rounded-xl p-3 flex flex-wrap gap-2.5 items-center">
+            <select
+              value={vehicle}
+              onChange={(e) => setVehicle(e.target.value)}
+              className="bg-slatebg border border-slate-700 rounded-lg px-3 py-1.5 text-sm text-slate-100"
+            >
+              <option value="i20_turbo_dct">Hyundai i20 Turbo DCT (1.0L T-GDi)</option>
+              <option value="alto800">Maruti Suzuki Alto 800 (0.8L F8D)</option>
+              <option value="generic">Generic OBD2 (Auto-Discover)</option>
+            </select>
+
+            <button
+              onClick={scanDevices}
+              disabled={scanning}
+              className="bg-slate-800 hover:bg-slate-700 border border-slate-600 rounded-lg px-3 py-1.5 text-sm disabled:opacity-50"
+            >
+              {scanning ? "Scanning..." : "Scan Bluetooth"}
+            </button>
+
+            <select
+              value={selectedDevice}
+              onChange={(e) => setSelectedDevice(e.target.value)}
+              className="bg-slatebg border border-slate-700 rounded-lg px-3 py-1.5 text-sm text-slate-100 min-w-[230px]"
+            >
+              <option value="">{devices.length === 0 ? "No adapters found" : "Select OBD2 adapter..."}</option>
+              {devices.map((d, idx) => (
+                <option key={idx} value={JSON.stringify({ mode: d.mode, address: d.address })}>
+                  {d.name} [{d.mode.toUpperCase()}{d.rssi != null ? ` ${d.rssi} dBm` : ""}{d.likely_obd ? ", OBD" : ""}]
+                </option>
+              ))}
+            </select>
+
+            <button
+              onClick={connectSelected}
+              disabled={status.connected || connecting}
+              className="bg-sky-600 hover:bg-sky-500 text-white font-semibold rounded-lg px-3.5 py-1.5 text-sm disabled:opacity-40"
+            >
+              {connecting ? "Connecting..." : "Connect"}
+            </button>
+            <button
+              onClick={disconnect}
+              disabled={!status.connected}
+              className="bg-slate-800 hover:bg-slate-700 border border-slate-600 rounded-lg px-3 py-1.5 text-sm disabled:opacity-40"
+            >
+              Disconnect
+            </button>
+            <button
+              onClick={connectSim}
+              className="bg-slate-800 hover:bg-slate-700 border border-slate-600 rounded-lg px-3 py-1.5 text-sm"
+            >
+              Demo
+            </button>
+            <button
+              onClick={toggleLog}
+              className={`border rounded-lg px-3 py-1.5 text-sm ${
+                logging ? "bg-emerald-900/60 border-emerald-500 text-emerald-200" : "bg-slate-800 border-slate-600"
+              }`}
+            >
+              {logging ? "CSV: on" : "CSV: off"}
+            </button>
+            <button
+              onClick={resetPeaks}
+              className="ml-auto bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-slate-300"
+            >
+              Reset stats
+            </button>
+          </div>
+
+          {/* Primary KPI Strip */}
+          <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
+            {[
+              { key: "rpm", label: "Engine RPM", unit: "rpm", fmt: (v) => Math.round(v), color: "text-sky-400" },
+              { key: "speed", label: "Speed", unit: "km/h", fmt: (v) => Math.round(v), color: "text-emerald-400" },
+              ...(activeProfile.has_turbo
+                ? [{ key: "boost_psi", label: "Boost", unit: "psi", fmt: (v) => v.toFixed(1), color: "text-rose-400" }]
+                : []),
+              { key: "coolant_temp", label: "Coolant", unit: "°C", fmt: (v) => Math.round(v), color: "text-amber-400" },
+              { key: "battery_v", label: "Battery", unit: "V", fmt: (v) => v.toFixed(1), color: "text-purple-400" },
+            ].map((k) => {
+              const val = metrics[k.key];
+              const st = stats[k.key];
+              return (
+                <div key={k.key} className="bg-panel border border-borderc rounded-xl p-3.5">
+                  <div className="text-xs text-slate-400">{k.label}</div>
+                  <div className={`text-2xl font-bold font-mono mt-1 ${k.color}`}>
+                    {val != null ? k.fmt(val) : "--"} <span className="text-xs font-normal text-slate-400">{k.unit}</span>
+                  </div>
+                  <div className="text-[11px] font-mono text-slate-500 mt-1">
+                    {st ? `min ${k.fmt(st.min)} / max ${k.fmt(st.max)}` : "min -- / max --"}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Fuel Efficiency & Trip Cost Strip */}
+          <div className="bg-panel border border-borderc rounded-xl p-3.5 grid grid-cols-2 md:grid-cols-5 gap-3 items-center">
+            <div>
+              <div className="text-xs text-slate-400">Fuel economy</div>
+              <div className="text-xl font-bold font-mono text-emerald-400">
+                {metrics.inst_kml != null ? metrics.inst_kml.toFixed(1) : "--"} <span className="text-xs font-normal text-slate-400">km/L</span>
+              </div>
+              <div className="text-[11px] font-mono text-slate-500">
+                avg {metrics.trip_avg_kml != null ? metrics.trip_avg_kml.toFixed(1) : "--"} km/L
+              </div>
+            </div>
+            <div>
+              <div className="text-xs text-slate-400">Burn rate</div>
+              <div className="text-xl font-bold font-mono text-amber-400">
+                {metrics.fuel_lph != null ? metrics.fuel_lph.toFixed(2) : "--"} <span className="text-xs font-normal text-slate-400">L/h</span>
+              </div>
+              <div className="text-[11px] font-mono text-slate-500">
+                used {metrics.trip_fuel_l != null ? metrics.trip_fuel_l.toFixed(4) : "0.0000"} L
+              </div>
+            </div>
+            <div>
+              <div className="text-xs text-slate-400">Distance</div>
+              <div className="text-xl font-bold font-mono text-sky-400">
+                {metrics.trip_km != null ? metrics.trip_km.toFixed(2) : "0.00"} <span className="text-xs font-normal text-slate-400">km</span>
+              </div>
+              <div className="text-[11px] font-mono text-slate-500">this session</div>
+            </div>
+            <div>
+              <div className="text-xs text-slate-400">Fuel cost</div>
+              <div className="text-xl font-bold font-mono text-rose-400">
+                ₹ {metrics.trip_cost_inr != null ? metrics.trip_cost_inr.toFixed(2) : "0.00"}
+              </div>
+              <div className="text-[11px] font-mono text-slate-500">at ₹{petrolPrice}/L</div>
+            </div>
+            <div className="flex flex-col gap-1.5 items-end">
+              <div className="flex items-center gap-1.5 text-xs">
+                <span className="text-slate-400">₹/L</span>
+                <input
+                  type="number"
+                  step="0.5"
+                  value={petrolPrice}
+                  onChange={(e) => updatePetrolPrice(e.target.value)}
+                  className="w-20 bg-slatebg border border-slate-700 rounded px-2 py-1 font-mono text-slate-100 text-xs"
+                />
+              </div>
+              <button
+                onClick={resetTrip}
+                className="bg-slate-800 hover:bg-slate-700 border border-slate-600 rounded px-2.5 py-1 text-xs text-slate-200"
+              >
+                Reset trip
+              </button>
+            </div>
+          </div>
+
+          {/* Main Grid: Left Charts + Right Debug Tabs */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+            {/* Left: Multi-Series Chart */}
+            <div className="lg:col-span-7 bg-panel border border-borderc rounded-xl p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap gap-1.5">
+                  {Object.entries(CHART_GROUPS).map(([key, g]) => (
+                    <button
+                      key={key}
+                      onClick={() => setChartGroup(key)}
+                      className={`px-2.5 py-1 rounded-md text-xs font-medium border ${
+                        chartGroup === key
+                          ? "bg-sky-900/60 border-sky-500 text-sky-200"
+                          : "bg-slatebg border-slate-700 text-slate-400 hover:text-slate-200"
+                      }`}
+                    >
+                      {g.label}
+                    </button>
+                  ))}
+                </div>
+                <button
+                  onClick={() => setChartPaused(!chartPaused)}
+                  className="px-2.5 py-1 rounded-md text-xs border border-slate-700 bg-slatebg text-slate-300"
+                >
+                  {chartPaused ? "Resume" : "Pause"}
+                </button>
+              </div>
+              <TelemetryChart history={history} chartGroup={chartGroup} paused={chartPaused} />
+            </div>
+
+            {/* Right: Debug Workbench Tabs */}
+            <div className="lg:col-span-5 bg-panel border border-borderc rounded-xl p-4 flex flex-col">
+              <div className="flex flex-wrap gap-1.5 border-b border-borderc pb-2.5 mb-3">
+                {[
+                  { id: "pids", label: "PIDs" },
+                  { id: "dtc", label: "Faults" },
+                  { id: "anomalies", label: `Alerts (${anomalies.length})` },
+                  { id: "console", label: "Console" },
+                ].map((t) => (
+                  <button
+                    key={t.id}
+                    onClick={() => setRightTab(t.id)}
+                    className={`px-2.5 py-1 rounded-md text-xs font-medium border ${
+                      rightTab === t.id
+                        ? "bg-sky-900/60 border-sky-500 text-sky-200"
+                        : "bg-slatebg border-slate-700 text-slate-400"
+                    }`}
+                  >
+                    {t.label}
+                  </button>
+                ))}
+              </div>
+
+              {rightTab === "pids" && (
+                <div className="flex-1 overflow-auto max-h-72">
+                  <div className="flex justify-between items-center mb-2 text-xs text-slate-400">
+                    <span>Showing {visiblePids.length} PIDs</span>
+                    <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={showUnsupported}
+                        onChange={(e) => setShowUnsupported(e.target.checked)}
+                      />
+                      Show unsupported
+                    </label>
+                  </div>
+                  <table className="w-full text-xs font-mono">
+                    <thead className="text-slate-400 border-b border-borderc">
+                      <tr>
+                        <th className="text-left py-1.5">PID</th>
+                        <th className="text-left py-1.5">Metric</th>
+                        <th className="text-right py-1.5">Val</th>
+                        <th className="text-right py-1.5">Min / Max</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-800/70">
+                      {visiblePids.map((p) => {
+                        const v = metrics[p.key];
+                        const st = stats[p.key];
+                        return (
+                          <tr key={p.key} className="hover:bg-slate-800/40">
+                            <td className="py-1.5 text-slate-500">{p.pid}</td>
+                            <td className="py-1.5 font-sans text-slate-200">{p.label}</td>
+                            <td className="py-1.5 text-right text-sky-300 font-semibold">
+                              {v != null ? `${v} ${p.unit}` : "--"}
+                            </td>
+                            <td className="py-1.5 text-right text-slate-400">
+                              {st ? `${st.min} / ${st.max}` : "--"}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+
+              {rightTab === "dtc" && (
+                <div className="space-y-3 text-xs">
+                  <div className="flex gap-2">
+                    <button onClick={readDTCs} className="bg-sky-700 hover:bg-sky-600 text-white px-3 py-1.5 rounded-md font-medium">
+                      Read codes
+                    </button>
+                    <button onClick={clearDTCs} className="bg-rose-900/70 hover:bg-rose-800 border border-rose-700 text-rose-100 px-3 py-1.5 rounded-md">
+                      Clear codes
+                    </button>
+                  </div>
+                  {dtcData ? (
+                    <div className="space-y-3">
+                      <div className="flex gap-3">
+                        <span className={`px-2 py-1 rounded border ${dtcData.mil_on ? "bg-rose-950 border-rose-700 text-rose-300" : "bg-emerald-950 border-emerald-700 text-emerald-300"}`}>
+                          MIL: {dtcData.mil_on ? "ON" : "OFF"}
+                        </span>
+                        <span className="px-2 py-1 rounded bg-slatebg border border-borderc">
+                          Stored: {dtcData.dtcs?.length || 0} | Pending: {dtcData.pending_dtcs?.length || 0}
+                        </span>
+                      </div>
+                      {dtcData.dtcs?.length > 0 && (
+                        <div>
+                          <div className="text-slate-400 mb-1">Stored Codes:</div>
+                          <div className="flex flex-wrap gap-1.5">
+                            {dtcData.dtcs.map((c) => (
+                              <span key={c} className="px-2 py-0.5 rounded bg-rose-950 border border-rose-700 text-rose-200 font-mono font-bold">{c}</span>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                      {dtcData.monitors?.length > 0 && (
+                        <div>
+                          <div className="text-slate-400 mb-1">Readiness Monitors (0101):</div>
+                          <div className="grid grid-cols-2 gap-1.5">
+                            {dtcData.monitors.map((m) => (
+                              <div key={m.name} className="flex justify-between px-2 py-1 rounded bg-slatebg border border-borderc">
+                                <span>{m.name}</span>
+                                <span className={m.ready ? "text-emerald-400" : "text-amber-400"}>
+                                  {m.ready ? "Ready" : "Incomplete"}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="text-slate-400">No fault data yet. Click Read codes to pull Mode 0101, 03, and 07.</div>
+                  )}
+                </div>
+              )}
+
+              {rightTab === "anomalies" && (
+                <div className="flex-1 overflow-auto max-h-72 space-y-1.5 text-xs font-mono">
+                  {anomalies.length === 0 ? (
+                    <div className="text-slate-400 font-sans">No alerts.</div>
+                  ) : (
+                    anomalies.map((a, idx) => (
+                      <div key={idx} className="px-2.5 py-1.5 rounded bg-slatebg border border-borderc flex gap-2">
+                        <span className="text-slate-500">{a.ts}</span>
+                        <span className={a.level === "error" ? "text-rose-400" : a.level === "warn" ? "text-amber-400" : "text-sky-400"}>
+                          [{a.level.toUpperCase()}]
+                        </span>
+                        <span className="text-slate-200">{a.text}</span>
+                      </div>
+                    ))
+                  )}
+                </div>
+              )}
+
+              {rightTab === "console" && (
+                <div className="flex flex-col gap-2.5 text-xs">
+                  <div className="flex gap-1.5 flex-wrap">
+                    {["ATRV", "ATDP", "0100", "0120", "0140", "0101", "0902"].map((c) => (
+                      <button
+                        key={c}
+                        onClick={() => { setRawCmd(c); sendRaw(c); }}
+                        className="px-2 py-0.5 rounded bg-slatebg border border-slate-700 font-mono text-slate-300 hover:border-sky-500"
+                      >
+                        {c}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="flex gap-2">
+                    <input
+                      value={rawCmd}
+                      onChange={(e) => setRawCmd(e.target.value)}
+                      onKeyDown={(e) => e.key === "Enter" && sendRaw()}
+                      placeholder="AT or OBD hex (e.g. 010C, 2101)"
+                      className="flex-1 bg-slatebg border border-slate-700 rounded-md px-2.5 py-1.5 font-mono text-slate-100"
+                    />
+                    <button onClick={() => sendRaw()} className="bg-sky-600 hover:bg-sky-500 text-white px-3 py-1.5 rounded-md font-medium">
+                      Send
+                    </button>
+                  </div>
+                  <div className="overflow-auto max-h-48 space-y-1 font-mono bg-slatebg border border-borderc rounded-lg p-2">
+                    {rawLog.length === 0 ? (
+                      <div className="text-slate-500">Type an AT or OBD hex command (e.g. ATRV, 010C, 2101).</div>
+                    ) : (
+                      rawLog.map((item, idx) => (
+                        <div key={idx} className="border-b border-slate-800/60 pb-1">
+                          <span className="text-slate-500">{item.ts}</span>{" "}
+                          <span className="text-sky-400">&gt; {item.cmd}</span>{" "}
+                          <span className="text-slate-500">({item.ms}ms)</span>
+                          <div className="text-emerald-300 break-all">{item.response || "(empty)"}</div>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    ReactDOM.createRoot(document.getElementById("root")).render(<App />);
+  </script>
+</body>
+</html>
