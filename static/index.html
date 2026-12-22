@@ -1604,84 +1604,138 @@
 
           <main className="space-y-3 md:space-y-4">
           {/* Connection & Vehicle Setup (always visible on md+, dedicated Setup tab on mobile) */}
-          <div className={`${mobileTab === "setup" ? "flex" : "hidden"} md:flex bg-panel border border-borderc rounded-xl p-3 flex-wrap gap-2 items-center`}>
-            <select
-              aria-label="Vehicle profile"
-              value={vehicle}
-              disabled={status.connected || connecting}
-              onChange={(e) => setVehicle(e.target.value)}
-              className="bg-slatebg border border-slate-700 rounded-lg px-3 py-2 text-base sm:text-sm text-slate-100 w-full sm:w-auto disabled:opacity-60 min-h-[38px]"
-            >
-              {Object.keys(profiles).length > 0 ? (
-                Object.values(profiles).map((p) => (
-                  <option key={p.id} value={p.id}>{p.name}</option>
-                ))
-              ) : (
-                <>
-                  <option value="i20_turbo_dct">i20 Turbo DCT (1.0L T-GDi)</option>
-                  <option value="alto800">Alto 800 (0.8L F8D)</option>
-                  <option value="generic">Generic OBD2 (Auto-Discover)</option>
-                </>
-              )}
-            </select>
+          <section
+            aria-label="Vehicle and adapter setup"
+            className={`${mobileTab === "setup" ? "block" : "hidden"} md:block bg-panel border border-borderc rounded-xl p-4 md:p-3.5 space-y-4 md:space-y-3`}
+          >
+            <div className="grid grid-cols-1 md:grid-cols-[minmax(200px,240px)_1fr_auto] gap-4 md:gap-3 md:items-end">
+              {/* Vehicle Selection */}
+              <div className="space-y-1.5">
+                <label htmlFor="vehicle-select" className="block text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+                  Vehicle
+                </label>
+                <select
+                  id="vehicle-select"
+                  value={vehicle}
+                  disabled={status.connected || connecting}
+                  onChange={(e) => setVehicle(e.target.value)}
+                  className="bg-slatebg border border-slate-700 rounded-lg px-3 py-2 text-base sm:text-sm text-slate-100 w-full disabled:opacity-60 min-h-[42px] md:min-h-[38px]"
+                >
+                  {Object.keys(profiles).length > 0 ? (
+                    Object.values(profiles).map((p) => (
+                      <option key={p.id} value={p.id}>{p.name}</option>
+                    ))
+                  ) : (
+                    <>
+                      <option value="i20_turbo_dct">i20 Turbo DCT (1.0L T-GDi)</option>
+                      <option value="alto800">Alto 800 (0.8L F8D)</option>
+                      <option value="generic">Generic OBD2 (Auto-Discover)</option>
+                    </>
+                  )}
+                </select>
+              </div>
 
-            <button
-              onClick={scanDevices}
-              disabled={scanning}
-              className="bg-slate-800 hover:bg-slate-700 border border-slate-600 rounded-lg px-3 py-2 text-sm min-h-[38px] disabled:opacity-50"
-            >
-              {scanning ? "Scanning..." : "Scan"}
-            </button>
+              {/* OBD2 Adapter Selection */}
+              <div className="space-y-1.5 pt-3 border-t border-slate-800/80 md:pt-0 md:border-t-0">
+                <div className="flex items-center justify-between gap-2">
+                  <label htmlFor="adapter-select" className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+                    OBD2 Adapter
+                  </label>
+                  <span className="text-[11px] text-slate-400 font-mono">
+                    {scanning ? "Searching..." : devices.length > 0 ? `${devices.length} found` : "Tap Scan"}
+                  </span>
+                </div>
+                <div className="flex gap-2 items-center">
+                  <select
+                    id="adapter-select"
+                    value={selectedDevice}
+                    onChange={(e) => setSelectedDevice(e.target.value)}
+                    className="bg-slatebg border border-slate-700 rounded-lg px-3 py-2 text-base sm:text-sm text-slate-100 flex-1 min-w-0 min-h-[42px] md:min-h-[38px]"
+                  >
+                    <option value="">{devices.length === 0 ? "No adapters found" : "Select adapter..."}</option>
+                    {devices.map((d) => (
+                      <option key={`${d.mode}:${d.address}`} value={JSON.stringify({ mode: d.mode, address: d.address })}>
+                        {d.name} [{d.mode.toUpperCase()}{d.rssi != null ? ` ${d.rssi} dBm` : ""}{d.likely_obd ? ", OBD" : ""}]
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    onClick={scanDevices}
+                    disabled={scanning}
+                    className="bg-slate-800 hover:bg-slate-700 border border-slate-600 rounded-lg px-3.5 py-2 text-sm font-medium text-slate-100 min-h-[42px] md:min-h-[38px] shrink-0 disabled:opacity-50"
+                  >
+                    {scanning ? "Scanning..." : "Scan"}
+                  </button>
+                </div>
+              </div>
 
-            <select
-              aria-label="OBD2 Bluetooth or serial adapter"
-              value={selectedDevice}
-              onChange={(e) => setSelectedDevice(e.target.value)}
-              className="bg-slatebg border border-slate-700 rounded-lg px-3 py-2 text-base sm:text-sm text-slate-100 min-w-[180px] flex-1 sm:flex-none min-h-[38px]"
-            >
-              <option value="">{devices.length === 0 ? "No adapters found" : "Select OBD2 adapter..."}</option>
-              {devices.map((d) => (
-                <option key={`${d.mode}:${d.address}`} value={JSON.stringify({ mode: d.mode, address: d.address })}>
-                  {d.name} [{d.mode.toUpperCase()}{d.rssi != null ? ` ${d.rssi} dBm` : ""}{d.likely_obd ? ", OBD" : ""}]
-                </option>
-              ))}
-            </select>
+              {/* Connection Actions & Utilities */}
+              <div className="space-y-2 pt-3 border-t border-slate-800/80 md:pt-0 md:border-t-0 md:space-y-0 md:flex md:items-center md:gap-2">
+                <div className="grid grid-cols-2 gap-2 md:flex md:gap-2">
+                  <button
+                    onClick={connectSelected}
+                    disabled={status.connected || connecting}
+                    className="bg-sky-700 hover:bg-sky-600 text-white font-semibold rounded-lg px-4 py-2 text-sm min-h-[42px] md:min-h-[38px] disabled:opacity-40"
+                  >
+                    {connecting ? "Connecting..." : "Connect"}
+                  </button>
+                  <button
+                    onClick={disconnect}
+                    disabled={!status.connected}
+                    className="bg-slate-800 hover:bg-slate-700 border border-slate-600 rounded-lg px-3.5 py-2 text-sm text-slate-100 min-h-[42px] md:min-h-[38px] disabled:opacity-40"
+                  >
+                    Disconnect
+                  </button>
+                </div>
+                <div className={`grid ${!window.webkit?.messageHandlers?.obdBridge ? "grid-cols-2" : "grid-cols-1"} gap-2 md:flex md:gap-2`}>
+                  {!window.webkit?.messageHandlers?.obdBridge && (
+                    <button
+                      onClick={connectSim}
+                      disabled={connecting}
+                      className="bg-slate-800/70 hover:bg-slate-700 border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-200 min-h-[40px] md:min-h-[38px] disabled:opacity-40"
+                    >
+                      Demo
+                    </button>
+                  )}
+                  <button
+                    onClick={resetPeaks}
+                    className="bg-slate-800/70 hover:bg-slate-700 border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-200 min-h-[40px] md:min-h-[38px]"
+                  >
+                    Reset stats
+                  </button>
+                </div>
+              </div>
+            </div>
 
-            <button
-              onClick={connectSelected}
-              disabled={status.connected || connecting}
-              className="bg-sky-700 hover:bg-sky-600 text-white font-semibold rounded-lg px-3.5 py-2 text-sm min-h-[38px] disabled:opacity-40"
-            >
-              {connecting ? "Connecting..." : "Connect"}
-            </button>
-            <button
-              onClick={disconnect}
-              disabled={!status.connected}
-              className="bg-slate-800 hover:bg-slate-700 border border-slate-600 rounded-lg px-3 py-2 text-sm min-h-[38px] disabled:opacity-40"
-            >
-              Disconnect
-            </button>
-            {!window.webkit?.messageHandlers?.obdBridge && (
-              <button
-                onClick={connectSim}
-                disabled={connecting}
-                className="bg-slate-800 hover:bg-slate-700 border border-slate-600 rounded-lg px-3 py-2 text-sm min-h-[38px] disabled:opacity-40"
-              >
-                Demo
-              </button>
-            )}
-            <button
-              onClick={resetPeaks}
-              className="sm:ml-auto bg-slate-800 hover:bg-slate-700 border border-slate-600 rounded-lg px-3 py-2 text-sm text-slate-200 min-h-[38px]"
-            >
-              Reset stats
-            </button>
+            {/* Engine Spec Chips */}
             {activeProfile.specs && (
-              <div className="w-full text-[11px] font-mono text-slate-400 pt-1 border-t border-slate-800/70">
-                Specs: {activeProfile.specs.cylinders}-cyl · {activeProfile.displacement_l}L · {activeProfile.specs.aspiration} {activeProfile.specs.injection} · Idle {activeProfile.specs.idle_rpm_min}–{activeProfile.specs.idle_rpm_max} rpm · Coolant ≤{activeProfile.specs.coolant_max}°C · IAT warn &gt;{activeProfile.specs.iat_warn_c}°C{activeProfile.has_turbo && activeProfile.specs.max_boost_psi ? ` · Max boost ${activeProfile.specs.max_boost_psi} psi` : ` · Idle MAP ≤${activeProfile.specs.idle_map_max_kpa} kPa`}
+              <div className="pt-3 border-t border-slate-800/80 space-y-1.5 md:space-y-0 md:flex md:items-center md:gap-2 md:flex-wrap">
+                <span className="block md:inline text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                  Engine Specs
+                </span>
+                <div className="grid grid-cols-2 gap-1.5 md:flex md:flex-wrap md:gap-1.5">
+                  {[
+                    { k: "Engine", v: `${activeProfile.specs.cylinders}-cyl · ${activeProfile.displacement_l}L` },
+                    { k: "Setup", v: `${activeProfile.specs.aspiration} ${activeProfile.specs.injection}` },
+                    { k: "Idle", v: `${activeProfile.specs.idle_rpm_min}–${activeProfile.specs.idle_rpm_max} rpm` },
+                    { k: "Coolant", v: `≤${activeProfile.specs.coolant_max}°C` },
+                    { k: "IAT warn", v: `>${activeProfile.specs.iat_warn_c}°C` },
+                    ...(activeProfile.has_turbo && activeProfile.specs.max_boost_psi
+                      ? [{ k: "Max boost", v: `${activeProfile.specs.max_boost_psi} psi` }]
+                      : [{ k: "Idle MAP", v: `≤${activeProfile.specs.idle_map_max_kpa} kPa` }]),
+                  ].map((s) => (
+                    <div
+                      key={s.k}
+                      className="bg-slatebg/80 border border-slate-800 rounded-lg px-2.5 py-1.5 md:py-1 text-[11px] font-mono flex items-center justify-between md:justify-start gap-1.5"
+                    >
+                      <span className="text-slate-400">{s.k}</span>
+                      <span className="text-slate-200 font-medium">{s.v}</span>
+                    </div>
+                  ))}
+                </div>
               </div>
             )}
-          </div>
+          </section>
 
           {/* LIVE VIEW (always visible on md+, or when mobileTab === 'live') */}
           <div className={`${mobileTab === "live" ? "block" : "hidden"} md:block space-y-3 md:space-y-4`}>
