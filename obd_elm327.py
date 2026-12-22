@@ -25,7 +25,7 @@ BLE_CANDIDATE_SERVICES = {
 VEHICLE_PROFILES: Dict[str, Dict[str, Any]] = {
     "alto800": {
         "id": "alto800",
-        "name": "Maruti Suzuki Alto 800 (0.8L F8D)",
+        "name": "Alto 800 (0.8L F8D)",
         "displacement_l": 0.796,
         "max_rpm": 7000,
         "redline_rpm": 5800,
@@ -55,7 +55,7 @@ VEHICLE_PROFILES: Dict[str, Dict[str, Any]] = {
     },
     "i20_turbo_dct": {
         "id": "i20_turbo_dct",
-        "name": "Hyundai i20 Turbo DCT (1.0L T-GDi)",
+        "name": "i20 Turbo DCT (1.0L T-GDi)",
         "displacement_l": 0.998,
         "max_rpm": 7000,
         "redline_rpm": 6200,
@@ -222,6 +222,10 @@ def parse_multi_ecu_hex_bytes(raw: str, expected_prefix: str) -> List[List[int]]
         if not up or any(tok in up for tok in error_tokens):
             continue
 
+        # Strip optional 11-bit (e.g. 7E8) or 29-bit (e.g. 18DAF110) CAN arbitration IDs
+        # when headers (ATH1) are enabled so response bytes stay byte-aligned.
+        up = re.sub(r"^(?:18DA[0-9A-F]{4}|7[0-9A-F]{2})\s+", "", up)
+
         frame_match = re.match(r"^([0-9A-F]+):\s*(.*)$", up)
         if frame_match:
             frame_idx = int(frame_match.group(1), 16)
@@ -274,6 +278,46 @@ def decode_dtc(b1: int, b2: int) -> Optional[str]:
     second_char = str((b1 >> 4) & 0x03)
     rest = f"{b1 & 0x0F:X}{b2:02X}"
     return f"{first_char}{second_char}{rest}"
+
+
+def extract_dtcs_from_response(
+    raw_resp: str, prefix: str, is_can: Optional[bool] = None
+) -> List[str]:
+    """Parse DTCs from CAN (ISO 15765-4 with count byte) and KWP/ISO9141 (even-byte) responses."""
+    found: List[str] = []
+    for payload in parse_multi_ecu_hex_bytes(raw_resp, prefix):
+        use_count_byte: bool
+        if is_can is True:
+            use_count_byte = True
+        elif is_can is False:
+            use_count_byte = False
+        elif len(payload) % 2 == 1:
+            use_count_byte = True
+        elif len(payload) == 6:
+            use_count_byte = False
+        else:
+            count_cand = payload[0]
+            end_cand = 1 + count_cand * 2
+            use_count_byte = (
+                count_cand > 0
+                and end_cand <= len(payload)
+                and all(b == 0 for b in payload[end_cand:])
+            )
+
+        if use_count_byte:
+            count = payload[0]
+            if count == 0:
+                continue
+            start = 1
+            limit = start + min(count, (len(payload) - start) // 2) * 2
+        else:
+            start = 0
+            limit = len(payload) - (len(payload) % 2)
+        for i in range(start, limit - 1, 2):
+            code = decode_dtc(payload[i], payload[i + 1])
+            if code and code not in found:
+                found.append(code)
+    return found
 
 
 @dataclass
@@ -1324,24 +1368,15 @@ class OBD2Session:
                 if b0101[2] & (1 << bit):
                     monitors.append({"name": name, "ready": not bool(b0101[3] & (1 << bit))})
 
-        def _extract_dtcs(raw_resp: str, prefix: str) -> List[str]:
-            found: List[str] = []
-            for payload in parse_multi_ecu_hex_bytes(raw_resp, prefix):
-                start = 1 if (len(payload) % 2 == 1) else 0
-                for i in range(start, len(payload) - 1, 2):
-                    code = decode_dtc(payload[i], payload[i + 1])
-                    if code and code not in found:
-                        found.append(code)
-            return found
-
+        is_can: Optional[bool] = ("CAN" in self.protocol.upper()) if self.protocol else None
         raw_03 = await self.transport.send_command("03", timeout=3.0)
-        dtcs = _extract_dtcs(raw_03, "43")
+        dtcs = extract_dtcs_from_response(raw_03, "43", is_can=is_can)
 
         raw_07 = await self.transport.send_command("07", timeout=2.5)
-        pending_dtcs = _extract_dtcs(raw_07, "47")
+        pending_dtcs = extract_dtcs_from_response(raw_07, "47", is_can=is_can)
 
         raw_0a = await self.transport.send_command("0A", timeout=2.0)
-        permanent_dtcs = _extract_dtcs(raw_0a, "4A")
+        permanent_dtcs = extract_dtcs_from_response(raw_0a, "4A", is_can=is_can)
 
         dist_since_clear = None
         warmups_since_clear = None

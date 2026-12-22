@@ -325,7 +325,7 @@ final class ELM327Session {
     static let profiles: [String: VehicleProfile] = [
         "alto800": VehicleProfile(
             id: "alto800",
-            name: "Maruti Suzuki Alto 800 (0.8L F8D)",
+            name: "Alto 800 (0.8L F8D)",
             displacement_l: 0.796,
             max_rpm: 7000,
             redline_rpm: 5800,
@@ -347,7 +347,7 @@ final class ELM327Session {
         ),
         "i20_turbo_dct": VehicleProfile(
             id: "i20_turbo_dct",
-            name: "Hyundai i20 Turbo DCT (1.0L T-GDi)",
+            name: "i20 Turbo DCT (1.0L T-GDi)",
             displacement_l: 0.998,
             max_rpm: 7000,
             redline_rpm: 6200,
@@ -727,12 +727,13 @@ final class ELM327Session {
             }
         }
 
+        let isCan: Bool? = protoName.isEmpty ? nil : protoName.uppercased().contains("CAN")
         let r03 = try await sendCommand("03", timeout: 3.0)
-        let dtcs = extractDTCs(from: r03, prefix: "43")
+        let dtcs = extractDTCs(from: r03, prefix: "43", isCan: isCan)
         let r07 = (try? await sendCommand("07", timeout: 2.5)) ?? ""
-        let pending = extractDTCs(from: r07, prefix: "47")
+        let pending = extractDTCs(from: r07, prefix: "47", isCan: isCan)
         let r0A = (try? await sendCommand("0A", timeout: 2.0)) ?? ""
-        let permanent = extractDTCs(from: r0A, prefix: "4A")
+        let permanent = extractDTCs(from: r0A, prefix: "4A", isCan: isCan)
 
         var distSinceClear: Int?
         var warmupsSinceClear: Int?
@@ -906,13 +907,43 @@ final class ELM327Session {
         ]
     }
 
-    private func extractDTCs(from raw: String, prefix: String) -> [String] {
+    private func extractDTCs(from raw: String, prefix: String, isCan: Bool? = nil) -> [String] {
+        return Self.extractDTCs(from: raw, prefix: prefix, isCan: isCan)
+    }
+
+    static func extractDTCs(from raw: String, prefix: String, isCan: Bool? = nil) -> [String] {
         var out: [String] = []
         let prefixes = ["P", "C", "B", "U"]
-        for bytes in parseMultiEcuHexBytes(raw, prefix: prefix) {
-            let start = (bytes.count % 2 == 1) ? 1 : 0
+        for bytes in parseMultiEcuHexBytesStatic(raw, prefix: prefix) {
+            guard !bytes.isEmpty else { continue }
+            let useCountByte: Bool
+            if let explicit = isCan {
+                useCountByte = explicit
+            } else if bytes.count % 2 == 1 {
+                useCountByte = true
+            } else if bytes.count == 6 {
+                useCountByte = false
+            } else {
+                let countCand = bytes[0]
+                let endCand = 1 + countCand * 2
+                useCountByte = countCand > 0
+                    && endCand <= bytes.count
+                    && bytes[endCand...].allSatisfy { $0 == 0 }
+            }
+
+            let start: Int
+            let limit: Int
+            if useCountByte {
+                let count = bytes[0]
+                if count == 0 { continue }
+                start = 1
+                limit = start + min(count, (bytes.count - start) / 2) * 2
+            } else {
+                start = 0
+                limit = bytes.count - (bytes.count % 2)
+            }
             var i = start
-            while i + 1 < bytes.count {
+            while i + 1 < limit {
                 let b1 = bytes[i], b2 = bytes[i + 1]
                 i += 2
                 if b1 == 0 && b2 == 0 { continue }
@@ -924,6 +955,20 @@ final class ELM327Session {
     }
 
     private func parseMultiEcuHexBytes(_ raw: String, prefix: String) -> [[Int]] {
+        return Self.parseMultiEcuHexBytesStatic(raw, prefix: prefix)
+    }
+
+    private static func findAlignedHexPrefix(_ hex: String, prefix: String) -> String.Index? {
+        var searchStart = hex.startIndex
+        while let range = hex.range(of: prefix, range: searchStart..<hex.endIndex) {
+            let offset = hex.distance(from: hex.startIndex, to: range.lowerBound)
+            if offset % 2 == 0 { return range.lowerBound }
+            searchStart = hex.index(after: range.lowerBound)
+        }
+        return nil
+    }
+
+    private static func parseMultiEcuHexBytesStatic(_ raw: String, prefix: String) -> [[Int]] {
         let errorTokens = ["NO DATA", "ERROR", "UNABLE", "STOPPED", "SEARCHING", "BUSY", "?"]
         let prefixUp = prefix.uppercased()
         var buffers: [String] = []
@@ -931,8 +976,14 @@ final class ELM327Session {
 
         let lines = raw.components(separatedBy: CharacterSet.newlines)
         for line in lines {
-            let up = line.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+            var up = line.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
             if up.isEmpty || errorTokens.contains(where: { up.contains($0) }) { continue }
+
+            // Strip optional 11-bit (e.g. 7E8) or 29-bit (e.g. 18DAF110) CAN arbitration IDs
+            // when headers (ATH1) are enabled so response bytes stay byte-aligned.
+            if let hdrRange = up.range(of: #"^(?:18DA[0-9A-F]{4}|7[0-9A-F]{2})\s+"#, options: .regularExpression) {
+                up.removeSubrange(hdrRange)
+            }
 
             if let colonRange = up.range(of: #"^([0-9A-F]+):\s*"#, options: .regularExpression) {
                 let idxToken = up[up.startIndex..<colonRange.upperBound]
@@ -949,24 +1000,25 @@ final class ELM327Session {
             }
 
             let hexPart = up.filter { "0123456789ABCDEF".contains($0) }
-            if hexPart.isEmpty { continue }
-            if let range = hexPart.range(of: prefixUp) {
+            if hexPart.count <= 3 { continue }
+            if let idx = findAlignedHexPrefix(hexPart, prefix: prefixUp) {
                 if let cur = current { buffers.append(cur) }
-                current = String(hexPart[range.lowerBound...])
+                current = String(hexPart[idx...])
             }
         }
         if let cur = current { buffers.append(cur) }
 
         return buffers.compactMap { buf -> [Int]? in
-            guard let range = buf.range(of: prefixUp) else { return nil }
-            let payload = String(buf[range.upperBound...])
+            guard let idx = findAlignedHexPrefix(buf, prefix: prefixUp) else { return nil }
+            let payloadStart = buf.index(idx, offsetBy: prefixUp.count)
+            let payload = String(buf[payloadStart...])
             guard payload.count >= 2 else { return nil }
             var bytes: [Int] = []
-            var idx = payload.startIndex
-            while payload.distance(from: idx, to: payload.endIndex) >= 2 {
-                let next = payload.index(idx, offsetBy: 2)
-                if let v = Int(payload[idx..<next], radix: 16) { bytes.append(v) }
-                idx = next
+            var pIdx = payload.startIndex
+            while payload.distance(from: pIdx, to: payload.endIndex) >= 2 {
+                let next = payload.index(pIdx, offsetBy: 2)
+                if let v = Int(payload[pIdx..<next], radix: 16) { bytes.append(v) }
+                pIdx = next
             }
             return bytes.isEmpty ? nil : bytes
         }
