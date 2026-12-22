@@ -1,10 +1,12 @@
 import asyncio
 import glob
+import json
 import math
 import random
 import re
 import time
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 import serial
@@ -43,7 +45,7 @@ VEHICLE_PROFILES: Dict[str, Dict[str, Any]] = {
             "iat_warn_c": 60,
             "fuel_trim_warn_pct": 10,
         },
-        "fast_keys": {"rpm", "speed", "throttle", "engine_load"},
+        "fast_keys": {"rpm", "speed", "throttle", "map_kpa", "engine_load"},
         "preferred_keys": [
             "rpm", "speed", "coolant_temp", "battery_v",
             "throttle", "engine_load", "intake_temp", "map_kpa",
@@ -194,23 +196,74 @@ async def scan_ble_devices(timeout: float = 4.0) -> List[Dict[str, Any]]:
     return results
 
 
-def parse_hex_bytes(raw: str, expected_prefix: str) -> Optional[List[int]]:
-    """Extract data bytes from an ELM327 hex response, ignoring non-hex/error lines."""
+def _find_aligned_hex_prefix(hex_str: str, prefix: str) -> int:
+    pos = 0
+    while True:
+        idx = hex_str.find(prefix, pos)
+        if idx == -1 or idx % 2 == 0:
+            return idx
+        pos = idx + 1
+
+
+def parse_multi_ecu_hex_bytes(raw: str, expected_prefix: str) -> List[List[int]]:
+    """Extract data byte lists for each ECU/frame-group from an ELM327 hex response.
+
+    Handles ISO-TP CAN multi-frame responses (e.g. ``014`` length header and
+    ``0: 49 02 ...``, ``1: ...``, ``2: ...``) as well as multi-ECU single/multi-frame
+    responses without truncating >2 DTCs or Mode 09 VIN payloads.
+    """
     error_tokens = ("NO DATA", "ERROR", "UNABLE", "STOPPED", "SEARCHING", "BUSY", "?")
     prefix_up = expected_prefix.upper()
+    buffers: List[str] = []
+    current: Optional[str] = None
+
     for line in re.split(r"[\r\n]+", raw):
-        up = line.upper()
-        if any(tok in up for tok in error_tokens):
+        up = line.strip().upper()
+        if not up or any(tok in up for tok in error_tokens):
             continue
-        cleaned = re.sub(r"[^0-9A-Fa-f]", "", up)
-        idx = cleaned.find(prefix_up)
+
+        frame_match = re.match(r"^([0-9A-F]+):\s*(.*)$", up)
+        if frame_match:
+            frame_idx = int(frame_match.group(1), 16)
+            hex_part = re.sub(r"[^0-9A-F]", "", frame_match.group(2))
+            if frame_idx == 0 or hex_part.startswith(prefix_up):
+                if current is not None:
+                    buffers.append(current)
+                current = hex_part
+            elif current is not None:
+                current += hex_part
+            continue
+
+        hex_part = re.sub(r"[^0-9A-F]", "", up)
+        if len(hex_part) <= 3:
+            continue
+        idx = _find_aligned_hex_prefix(hex_part, prefix_up)
+        if idx != -1:
+            if current is not None:
+                buffers.append(current)
+            current = hex_part[idx:]
+
+    if current is not None:
+        buffers.append(current)
+
+    results: List[List[int]] = []
+    for buf in buffers:
+        idx = _find_aligned_hex_prefix(buf, prefix_up)
         if idx == -1:
             continue
-        payload = cleaned[idx + len(prefix_up) :]
+        payload = buf[idx + len(prefix_up) :]
         if len(payload) < 2:
             continue
-        return [int(payload[i : i + 2], 16) for i in range(0, len(payload) - (len(payload) % 2), 2)]
-    return None
+        results.append(
+            [int(payload[i : i + 2], 16) for i in range(0, len(payload) - (len(payload) % 2), 2)]
+        )
+    return results
+
+
+def parse_hex_bytes(raw: str, expected_prefix: str) -> Optional[List[int]]:
+    """Extract data bytes from an ELM327 hex response, ignoring non-hex/error lines."""
+    responses = parse_multi_ecu_hex_bytes(raw, expected_prefix)
+    return responses[0] if responses else None
 
 
 def decode_dtc(b1: int, b2: int) -> Optional[str]:
@@ -281,7 +334,28 @@ def _dec_u16(b: List[int]) -> Optional[float]:
     return float((b[0] * 256) + b[1]) if len(b) >= 2 else None
 
 
+def _dec_fuel_status(b: List[int]) -> Optional[str]:
+    if not b:
+        return None
+    a = b[0]
+    for mask, label in (
+        (0x01, "OL-Cold"),
+        (0x02, "CL"),
+        (0x04, "OL-Drive"),
+        (0x08, "OL-Fault"),
+        (0x10, "CL-Fault"),
+    ):
+        if a & mask:
+            return label
+    return None
+
+
+def _dec_ctrl_mod_v(b: List[int]) -> Optional[float]:
+    return round(((b[0] * 256) + b[1]) / 1000.0, 3) if len(b) >= 2 else None
+
+
 OBD_PIDS: List[PIDDefinition] = [
+    PIDDefinition("0103", "fuel_status", "Fuel System Status", "", _dec_fuel_status, 2),
     PIDDefinition("010C", "rpm", "Engine RPM", "rpm", _dec_rpm, 2),
     PIDDefinition("010D", "speed", "Vehicle Speed", "km/h", _dec_u8, 1),
     PIDDefinition("0105", "coolant_temp", "Coolant Temp", "°C", _dec_temp, 1),
@@ -296,8 +370,9 @@ OBD_PIDS: List[PIDDefinition] = [
     PIDDefinition("010E", "timing_adv", "Timing Advance", "°", _dec_timing, 1),
     PIDDefinition("0106", "stft", "Short Fuel Trim", "%", _dec_trim, 1),
     PIDDefinition("0107", "ltft", "Long Fuel Trim", "%", _dec_trim, 1),
-    PIDDefinition("0114", "o2_b1s1", "O2 Sensor B1S1", "V", _dec_o2, 1),
-    PIDDefinition("0115", "o2_b1s2", "O2 Sensor B1S2 (Post-Cat)", "V", _dec_o2, 1),
+    PIDDefinition("0114", "o2_b1s1", "O2 Sensor B1S1", "V", _dec_o2, 2),
+    PIDDefinition("0115", "o2_b1s2", "O2 Sensor B1S2 (Post-Cat)", "V", _dec_o2, 2),
+    PIDDefinition("0142", "ctrl_mod_v", "Control Module Voltage", "V", _dec_ctrl_mod_v, 2),
     PIDDefinition("0144", "equiv_ratio", "Cmd Lambda (Equiv)", "λ", _dec_equiv_ratio, 2),
     PIDDefinition("013C", "cat_temp_b1s1", "Catalyst Temp", "°C", _dec_cat_temp, 2),
     PIDDefinition("0146", "ambient_temp", "Ambient Air Temp", "°C", _dec_temp, 1),
@@ -481,17 +556,35 @@ class SimulatedTransport(BaseTransport):
             v = 14.3 + 0.1 * math.sin(t * 0.7)
             return f"{v:.1f}V"
         if c == "0100":
-            return "4100BE3EB813"
+            return "4100BE3F9803" if is_turbo else "4100BE3E9801"
         if c == "0120":
-            return "4120A005A001" if is_turbo else "41208005A001"
+            return "4120A001A011" if is_turbo else "412080018001"
         if c == "0140":
-            return "414048100001" if is_turbo else "414000000000"
+            return "414054800011" if is_turbo else "414040000000"
         if c == "0160":
             return "416000000000"
         if c == "0101":
             return "410100076500"
         if c == "03":
             return "4300"
+        if c == "07":
+            return "4700"
+        if c == "0A":
+            return "4A00"
+        if c == "0600":
+            return "4600C0000000"
+        if c == "0601":
+            return "4601010A010000C801F4"
+        if c == "0602":
+            return "4602010B019000640258"
+        if c == "0902":
+            vin = "MALBM51BLMM123456" if is_turbo else "MA3EUA61S00123456"
+            payload = [0x49, 0x02, 0x01] + [ord(ch) for ch in vin]
+            lines = [f"{len(payload):03X}"]
+            chunks = [payload[:6], payload[6:13], payload[13:20]]
+            for idx, chunk in enumerate(chunks):
+                lines.append(f"{idx}: " + " ".join(f"{b:02X}" for b in chunk))
+            return "\r\n".join(lines)
 
         pedal = max(10.0, min(85.0, 26.0 + 25.0 * math.sin(t * 0.4) + 12.0 * math.sin(t * 0.9)))
         rpm = 900.0 + (pedal - 10.0) * (62.0 if is_turbo else 55.0) + random.uniform(-20, 20)
@@ -512,6 +605,13 @@ class SimulatedTransport(BaseTransport):
         ambient = 29.0
         equiv = 1.0 - (0.06 if pedal > 65 else 0.0)
 
+        if c == "0103":
+            return "41030200"
+        if c == "0142":
+            return "41423710"
+        if c == "011F" and is_turbo:
+            val = int(t)
+            return f"411F{(val >> 8) & 0xFF:02X}{val & 0xFF:02X}"
         if c == "010C":
             val = int(rpm * 4)
             return f"410C{(val >> 8) & 0xFF:02X}{val & 0xFF:02X}"
@@ -545,6 +645,8 @@ class SimulatedTransport(BaseTransport):
             return f"4107{int((ltft * 128 / 100) + 128) & 0xFF:02X}"
         if c == "0114":
             return f"4114{int(o2 * 200) & 0xFF:02X}FF"
+        if c == "0115":
+            return "411570FF"
         if c == "0121":
             return "41210000"
         if c == "0130":
@@ -567,6 +669,273 @@ class SimulatedTransport(BaseTransport):
         pass
 
 
+class FaultEvaluator:
+    """Evaluates live telemetry against vehicle specs with context gating and 3-sample debounce."""
+
+    DEBOUNCE_SAMPLES = 3
+
+    def __init__(self, history_path: Optional[Path] = None) -> None:
+        self.history_path = history_path or (
+            Path(__file__).resolve().parent / "logs" / "fault_history.jsonl"
+        )
+        self._bad_counts: Dict[str, int] = {}
+        self._ok_counts: Dict[str, int] = {}
+        self._active: Dict[str, Dict[str, Any]] = {}
+        self.timeline: List[Dict[str, Any]] = []
+
+    def reset(self) -> None:
+        self._bad_counts.clear()
+        self._ok_counts.clear()
+        self._active.clear()
+        self.timeline.clear()
+
+    def _record_event(self, event: Dict[str, Any]) -> None:
+        self.timeline.append(event)
+        if len(self.timeline) > 50:
+            self.timeline = self.timeline[-50:]
+        try:
+            self.history_path.parent.mkdir(parents=True, exist_ok=True)
+            with self.history_path.open("a", encoding="utf-8") as f:
+                f.write(json.dumps(event) + "\n")
+        except Exception:
+            pass
+
+    def _check(
+        self,
+        rule_id: str,
+        condition_bad: bool,
+        severity: str,
+        title: str,
+        detail: str,
+        pid: str,
+        value: Any,
+        now: float,
+    ) -> None:
+        if condition_bad:
+            self._ok_counts[rule_id] = 0
+            cnt = self._bad_counts.get(rule_id, 0) + 1
+            self._bad_counts[rule_id] = cnt
+            if cnt >= self.DEBOUNCE_SAMPLES:
+                if rule_id not in self._active:
+                    alert = {
+                        "id": rule_id,
+                        "severity": severity,
+                        "title": title,
+                        "detail": detail,
+                        "pid": pid,
+                        "value": value,
+                        "started_at": now,
+                        "count": cnt,
+                    }
+                    self._active[rule_id] = alert
+                    self._record_event({**alert, "event": "activated", "timestamp": now})
+                else:
+                    self._active[rule_id]["count"] = cnt
+                    self._active[rule_id]["value"] = value
+                    self._active[rule_id]["detail"] = detail
+        else:
+            self._bad_counts[rule_id] = 0
+            if rule_id in self._active:
+                ok_cnt = self._ok_counts.get(rule_id, 0) + 1
+                self._ok_counts[rule_id] = ok_cnt
+                if ok_cnt >= self.DEBOUNCE_SAMPLES:
+                    resolved = self._active.pop(rule_id)
+                    self._ok_counts[rule_id] = 0
+                    self._record_event(
+                        {**resolved, "event": "resolved", "timestamp": now, "resolved_at": now}
+                    )
+
+    def evaluate(
+        self, metrics: Dict[str, Any], profile: Dict[str, Any]
+    ) -> tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+        specs = profile.get("specs", {})
+        now = time.time()
+        coolant = metrics.get("coolant_temp")
+        throttle = metrics.get("throttle")
+        rpm = metrics.get("rpm")
+
+        # Fuel trims: gate on closed-loop operation (or warm, non-WOT if 0103 unavailable)
+        fuel_status = metrics.get("fuel_status")
+        cl_ok = (fuel_status in ("CL", "CL-Fault")) or (
+            fuel_status is None
+            and coolant is not None
+            and float(coolant) >= 60.0
+            and (throttle is None or float(throttle) < 75.0)
+        )
+        if cl_ok:
+            trim_warn = float(specs.get("fuel_trim_warn_pct", 10.0))
+            if "stft" in metrics:
+                stft = float(metrics["stft"])
+                self._check(
+                    "stft_high",
+                    abs(stft) > trim_warn,
+                    "warn",
+                    "Short Fuel Trim Out of Range",
+                    f"STFT {stft:+.1f}% exceeds ±{trim_warn:.0f}%",
+                    "stft",
+                    stft,
+                    now,
+                )
+            if "ltft" in metrics:
+                ltft = float(metrics["ltft"])
+                self._check(
+                    "ltft_high",
+                    abs(ltft) > trim_warn,
+                    "warn",
+                    "Long Fuel Trim Out of Range",
+                    f"LTFT {ltft:+.1f}% exceeds ±{trim_warn:.0f}%",
+                    "ltft",
+                    ltft,
+                    now,
+                )
+            if "stft" in metrics and "ltft" in metrics:
+                comb = float(metrics["stft"]) + float(metrics["ltft"])
+                self._check(
+                    "fuel_trim_combined",
+                    abs(comb) > trim_warn * 1.5,
+                    "critical",
+                    "Combined Fuel Trim Excessive",
+                    f"STFT+LTFT {comb:+.1f}% exceeds ±{trim_warn * 1.5:.0f}%",
+                    "stft",
+                    round(comb, 1),
+                    now,
+                )
+
+        # Battery / Control Module Voltage
+        v = metrics.get("ctrl_mod_v", metrics.get("battery_v"))
+        if v is not None and rpm is not None:
+            v_pid = "ctrl_mod_v" if "ctrl_mod_v" in metrics else "battery_v"
+            vf = float(v)
+            rpmf = float(rpm)
+            if rpmf > 0:
+                self._check(
+                    "voltage_range",
+                    vf < 13.0 or vf > 14.9,
+                    "warn",
+                    "Charging Voltage Out of Range",
+                    f"{vf:.2f} V at {rpmf:.0f} rpm (expected 13.0–14.9 V)",
+                    v_pid,
+                    vf,
+                    now,
+                )
+            else:
+                self._check(
+                    "voltage_range",
+                    vf < 11.8,
+                    "warn",
+                    "Low Battery Voltage",
+                    f"{vf:.2f} V with engine off (< 11.8 V)",
+                    v_pid,
+                    vf,
+                    now,
+                )
+
+        # Coolant overheat, thermostat stuck-open, startup thermal plausibility
+        run_time = metrics.get("run_time_s")
+        ambient = metrics.get("ambient_temp")
+        if coolant is not None:
+            cf = float(coolant)
+            c_max = float(specs.get("coolant_max", 105.0))
+            c_min = float(specs.get("coolant_normal_min", 82.0))
+            self._check(
+                "coolant_overheat",
+                cf >= c_max,
+                "critical",
+                "Coolant Overheat",
+                f"Coolant {cf:.0f}°C >= {c_max:.0f}°C",
+                "coolant_temp",
+                cf,
+                now,
+            )
+            if run_time is not None:
+                rt = float(run_time)
+                self._check(
+                    "thermostat_stuck_open",
+                    rt > 420.0 and cf < (c_min - 10.0),
+                    "warn",
+                    "Thermostat Stuck Open",
+                    f"Coolant {cf:.0f}°C < {c_min - 10.0:.0f}°C after {rt:.0f}s",
+                    "coolant_temp",
+                    cf,
+                    now,
+                )
+                if ambient is not None and rt < 30.0:
+                    af = float(ambient)
+                    # Warm restart has coolant > ambient + 25 (skip); coolant << ambient is implausible
+                    implausible = cf < (af - 25.0)
+                    self._check(
+                        "thermal_plausibility",
+                        implausible,
+                        "warn",
+                        "Startup Thermal Plausibility",
+                        f"Coolant {cf:.0f}°C vs Ambient {af:.0f}°C at startup",
+                        "coolant_temp",
+                        cf,
+                        now,
+                    )
+
+        # Intake Air Temp
+        if "intake_temp" in metrics:
+            iat = float(metrics["intake_temp"])
+            iat_warn = float(specs.get("iat_warn_c", 70.0))
+            self._check(
+                "iat_high",
+                iat >= iat_warn,
+                "warn",
+                "High Intake Air Temp",
+                f"IAT {iat:.0f}°C >= {iat_warn:.0f}°C",
+                "intake_temp",
+                iat,
+                now,
+            )
+
+        # Turbo Overboost / Underboost
+        if profile.get("has_turbo") and float(specs.get("max_boost_psi", 0)) > 0 and "boost_psi" in metrics:
+            boost = float(metrics["boost_psi"])
+            max_boost = float(specs["max_boost_psi"])
+            self._check(
+                "turbo_overboost",
+                boost > max_boost,
+                "critical",
+                "Turbo Overboost",
+                f"Boost {boost:.1f} psi > {max_boost:.1f} psi",
+                "boost_psi",
+                boost,
+                now,
+            )
+            if throttle is not None and rpm is not None:
+                thr = float(throttle)
+                rpmf = float(rpm)
+                self._check(
+                    "turbo_underboost",
+                    thr > 70.0 and rpmf > 2500.0 and boost < 2.0,
+                    "warn",
+                    "Turbo Underboost",
+                    f"Boost {boost:.1f} psi at {thr:.0f}% throttle / {rpmf:.0f} rpm",
+                    "boost_psi",
+                    boost,
+                    now,
+                )
+
+        # Post-cat O2 sensor stuck high/low (ignore 0xFF unsupported >= 1.27 V, skip during DFCO)
+        if "o2_b1s2" in metrics and not metrics.get("dfco"):
+            o2_2 = float(metrics["o2_b1s2"])
+            if o2_2 < 1.27 and rpm is not None and float(rpm) > 0:
+                if coolant is None or float(coolant) >= 60.0:
+                    self._check(
+                        "o2_b1s2_stuck",
+                        o2_2 < 0.15 or o2_2 > 0.85,
+                        "warn",
+                        "Post-Cat O2 Sensor Stuck",
+                        f"O2 B1S2 at {o2_2:.3f} V",
+                        "o2_b1s2",
+                        o2_2,
+                        now,
+                    )
+
+        return list(self._active.values()), list(self.timeline)
+
+
 class OBD2Session:
     def __init__(self) -> None:
         self.transport: Optional[BaseTransport] = None
@@ -581,13 +950,18 @@ class OBD2Session:
         self._last_intake_temp: float = 35.0
         self._last_map_kpa: Optional[float] = None
         self._last_equiv_ratio: float = 1.0
+        self._last_stft: float = 0.0
+        self._last_ltft: float = 0.0
         self._last_trim_pct: float = 0.0
+        self._last_fuel_status: Optional[str] = None
         self._last_fuel_t: Optional[float] = None
         self.petrol_price_inr: float = 115.0
         self.trip_km: float = 0.0
         self.trip_fuel_l: float = 0.0
         self._can_batch_supported: bool = False
         self._multi_ecu: bool = False
+        self.vin: str = ""
+        self.fault_evaluator = FaultEvaluator()
 
     def reset_trip(self) -> None:
         self.trip_km = 0.0
@@ -612,7 +986,12 @@ class OBD2Session:
         self._last_intake_temp = 35.0
         self._last_map_kpa = None
         self._last_equiv_ratio = 1.0
+        self._last_stft = 0.0
+        self._last_ltft = 0.0
         self._last_trim_pct = 0.0
+        self._last_fuel_status = None
+        self.vin = ""
+        self.fault_evaluator.reset()
         self.reset_trip()
 
         if mode == "serial":
@@ -639,6 +1018,10 @@ class OBD2Session:
             self.supported_pids = await self._discover_supported_pids()
             self.protocol = await transport.send_command("ATDP", timeout=1.5)
             self._can_batch_supported = "CAN" in self.protocol.upper()
+            try:
+                await self.read_vin()
+            except Exception:
+                pass
         except Exception as exc:
             self.last_error = str(exc)
             await self.disconnect()
@@ -654,13 +1037,12 @@ class OBD2Session:
             timeout = 6.0 if base == "0100" else 2.0
             resp = await self.transport.send_command(base, timeout=timeout)
             prefix = "41" + base[2:]
-            lines = [ln.strip() for ln in re.split(r"[\r\n]+", resp) if ln.strip()]
+            ecu_responses = parse_multi_ecu_hex_bytes(resp, prefix)
             matched_any = False
             any_more = False
-            ecu_count = max(ecu_count, sum(1 for ln in lines if prefix in ln.replace(" ", "").upper()))
-            for ln in lines:
-                data = parse_hex_bytes(ln, prefix)
-                if not data or len(data) < 4:
+            ecu_count = max(ecu_count, len(ecu_responses))
+            for data in ecu_responses:
+                if len(data) < 4:
                     continue
                 matched_any = True
                 mask = (data[0] << 24) | (data[1] << 16) | (data[2] << 8) | data[3]
@@ -683,7 +1065,13 @@ class OBD2Session:
         self.address = ""
         self.elm_version = ""
         self.protocol = ""
+        self.vin = ""
+        self._last_stft = 0.0
+        self._last_ltft = 0.0
+        self._last_trim_pct = 0.0
+        self._last_fuel_status = None
         self.supported_pids.clear()
+        self.fault_evaluator.reset()
 
     def status(self) -> Dict[str, Any]:
         raw_profile = VEHICLE_PROFILES.get(self.vehicle, VEHICLE_PROFILES["generic"])
@@ -699,6 +1087,7 @@ class OBD2Session:
             "vehicle_profile": profile,
             "elm_version": self.elm_version,
             "protocol": self.protocol,
+            "vin": self.vin,
             "supported_pids": sorted(self.supported_pids),
             "supported_pid_count": len(self.supported_pids),
             "petrol_price_inr": self.petrol_price_inr,
@@ -725,11 +1114,14 @@ class OBD2Session:
 
         # Try CAN multi-PID batching (up to 4 PIDs per round-trip) when on fast_only
         if is_can_hw and fast_only and len(target_pids) > 1:
-            batch_cmd = "01" + "".join(p.pid[2:] for p in target_pids[:4]) + ("1" if use_one_suffix else "")
+            batch = target_pids[:4]
+            expected_bytes = 1 + sum(1 + p.n_bytes for p in batch)
+            batch_suffix = "1" if (use_one_suffix and expected_bytes <= 7) else ""
+            batch_cmd = "01" + "".join(p.pid[2:] for p in batch) + batch_suffix
             raw = await self.transport.send_command(batch_cmd, timeout=0.9)
-            cleaned = re.sub(r"[^0-9A-Fa-f]", "", raw).upper()
-            if cleaned.startswith("41") and not any(tok in raw.upper() for tok in ("NO DATA", "ERROR", "UNABLE", "?")):
-                parsed = self._parse_multi_pid(cleaned[2:], target_pids[:4])
+            if not any(tok in raw.upper() for tok in ("NO DATA", "ERROR", "UNABLE", "?")):
+                data_41 = parse_hex_bytes(raw, "41")
+                parsed = self._parse_multi_pid(data_41, batch) if data_41 else {}
                 if parsed:
                     metrics.update(parsed)
                     target_pids = target_pids[4:]
@@ -739,16 +1131,14 @@ class OBD2Session:
                 self._can_batch_supported = False
 
         for p in target_pids:
-            cmd = f"{p.pid}1" if use_one_suffix else p.pid
+            cmd = f"{p.pid}1" if (use_one_suffix and (1 + 1 + p.n_bytes) <= 7) else p.pid
             raw = await self.transport.send_command(cmd, timeout=0.8)
             if "NO DATA" in raw.upper() or "ERROR" in raw.upper():
                 continue
             expected = "41" + p.pid[2:]
             data = parse_hex_bytes(raw, expected)
             if data:
-                val = p.decoder(data)
-                if val is not None:
-                    metrics[p.key] = val
+                self._apply_pid_result(p, data, metrics)
 
         if "baro_kpa" in metrics:
             self._last_baro_kpa = float(metrics["baro_kpa"])
@@ -758,29 +1148,69 @@ class OBD2Session:
             self._last_map_kpa = float(metrics["map_kpa"])
         if "equiv_ratio" in metrics:
             self._last_equiv_ratio = max(0.6, float(metrics["equiv_ratio"]))
+        if "stft" in metrics:
+            self._last_stft = float(metrics["stft"])
+        if "ltft" in metrics:
+            self._last_ltft = float(metrics["ltft"])
         if "stft" in metrics or "ltft" in metrics:
-            self._last_trim_pct = float(metrics.get("stft", 0.0)) + float(metrics.get("ltft", 0.0))
+            self._last_trim_pct = self._last_stft + self._last_ltft
+        if "fuel_status" in metrics:
+            self._last_fuel_status = str(metrics["fuel_status"])
 
         if "map_kpa" in metrics and profile.get("has_turbo"):
             boost_kpa = float(metrics["map_kpa"]) - self._last_baro_kpa
             metrics["boost_psi"] = round(boost_kpa * 0.145038, 2)
 
         # Fuel flow (L/h), instant efficiency (km/L), and trip cost (INR)
+        specs = profile.get("specs", {})
+        fuel_type = str(specs.get("fuel", "petrol")).lower()
+        fuel_props = {
+            "petrol": (14.7, 745.0),
+            "e20": (13.5, 755.0),
+            "diesel": (14.5, 835.0),
+        }
+        stoich_afr, fuel_density = fuel_props.get(fuel_type, (14.7, 745.0))
+
         rpm_val = metrics.get("rpm")
         speed_val = float(metrics.get("speed", 0.0))
+        throttle_val = metrics.get("throttle")
+        fuel_status_val = self._last_fuel_status
         maf_gps = metrics.get("maf_gps")
         if maf_gps is None and rpm_val is not None and self._last_map_kpa is not None:
             disp_l = float(profile.get("displacement_l", 1.0))
-            ve = 0.85
+            base_ve = float(specs.get("ve", 0.85))
+            ve_low = max(0.55, base_ve * (0.60 / 0.85))
+            if self._last_map_kpa < 40.0:
+                ve = ve_low
+            elif self._last_map_kpa >= 85.0:
+                ve = base_ve
+            else:
+                ve = ve_low + ((self._last_map_kpa - 40.0) / 45.0) * (base_ve - ve_low)
             t_k = self._last_intake_temp + 273.15
             # R_air = 0.28705 J/(g·K); kPa * L = J -> result is directly in g/s
             maf_gps = (float(rpm_val) / 120.0) * disp_l * ve * (self._last_map_kpa / (0.28705 * t_k))
 
-        if maf_gps is not None and (rpm_val is None or float(rpm_val) > 100):
-            afr = 14.7 * self._last_equiv_ratio
+        is_dfco = (
+            (
+                fuel_status_val == "OL-Drive"
+                and (throttle_val is None or float(throttle_val) < 15.0)
+            )
+            or (
+                throttle_val is not None
+                and float(throttle_val) < 3.0
+                and rpm_val is not None
+                and float(rpm_val) > 1200.0
+                and speed_val > 15.0
+            )
+        )
+
+        if is_dfco:
+            fuel_lph = 0.0
+        elif maf_gps is not None and (rpm_val is None or float(rpm_val) > 100):
+            afr = stoich_afr * self._last_equiv_ratio
             trim_factor = 1.0 + (self._last_trim_pct / 100.0)
             fuel_gps = (float(maf_gps) / afr) * max(0.7, min(1.3, trim_factor))
-            fuel_lph = (fuel_gps / 745.0) * 3600.0
+            fuel_lph = (fuel_gps / fuel_density) * 3600.0
         else:
             fuel_lph = 0.0
 
@@ -791,6 +1221,7 @@ class OBD2Session:
             self.trip_fuel_l += (fuel_lph / 3600.0) * dt
         self._last_fuel_t = now_t
 
+        metrics["dfco"] = is_dfco
         metrics["fuel_lph"] = round(fuel_lph, 2)
         metrics["inst_kml"] = round(speed_val / fuel_lph, 2) if (speed_val > 2.0 and fuel_lph > 0.05) else 0.0
         metrics["trip_km"] = round(self.trip_km, 3)
@@ -804,35 +1235,54 @@ class OBD2Session:
             if m:
                 metrics["battery_v"] = float(m.group(1))
 
+        alerts, timeline = self.fault_evaluator.evaluate(metrics, profile)
+        metrics["alerts"] = alerts
+        metrics["fault_timeline"] = timeline
         metrics["poll_ms"] = round((time.monotonic() - t_start) * 1000.0, 1)
         return metrics
 
-    def _parse_multi_pid(self, hex_body: str, pids: List[PIDDefinition]) -> Dict[str, Any]:
+    @staticmethod
+    def _apply_pid_result(p: PIDDefinition, data: List[int], out: Dict[str, Any]) -> None:
+        val = p.decoder(data)
+        if val is not None:
+            out[p.key] = val
+        if p.key in ("o2_b1s1", "o2_b1s2") and len(data) >= 2 and data[1] != 0xFF:
+            out[f"{p.key}_stft"] = round((data[1] - 128) * 100.0 / 128.0, 1)
+
+    def _parse_multi_pid(self, data_bytes: List[int], pids: List[PIDDefinition]) -> Dict[str, Any]:
         """Parse concatenated 41 <pid1><data1><pid2><data2>... CAN multi-PID payload."""
         out: Dict[str, Any] = {}
         idx = 0
-        pid_set = {p.pid[2:].upper(): p for p in pids}
-        while idx + 2 <= len(hex_body):
-            code = hex_body[idx : idx + 2]
-            idx += 2
+        pid_set = {int(p.pid[2:], 16): p for p in pids}
+        while idx < len(data_bytes):
+            code = data_bytes[idx]
+            idx += 1
             p = pid_set.get(code)
             if not p:
                 return {}
-            n_bytes = p.n_bytes
-            if idx + n_bytes * 2 > len(hex_body):
+            if idx + p.n_bytes > len(data_bytes):
                 break
-            chunk = hex_body[idx : idx + n_bytes * 2]
-            idx += n_bytes * 2
-            data = [int(chunk[i : i + 2], 16) for i in range(0, len(chunk), 2)]
-            val = p.decoder(data)
-            if val is not None:
-                out[p.key] = val
+            chunk = data_bytes[idx : idx + p.n_bytes]
+            idx += p.n_bytes
+            self._apply_pid_result(p, chunk, out)
         return out
 
     async def send_raw(self, cmd: str) -> str:
         if not self.transport:
             raise ConnectionError("Not connected to OBD2 adapter")
         return await self.transport.send_command(cmd, timeout=3.0)
+
+    async def read_mil_status(self) -> Optional[Dict[str, Any]]:
+        if not self.transport:
+            raise ConnectionError("Not connected to OBD2 adapter")
+        raw_0101 = await self.transport.send_command("0101", timeout=2.0)
+        b0101 = parse_hex_bytes(raw_0101, "4101")
+        if b0101 and len(b0101) >= 4:
+            return {
+                "mil_on": bool(b0101[0] & 0x80),
+                "dtc_count": b0101[0] & 0x7F,
+            }
+        return None
 
     async def read_dtcs(self) -> Dict[str, Any]:
         if not self.transport:
@@ -850,48 +1300,48 @@ class OBD2Session:
             for i, name in enumerate(cont_names):
                 if b0101[1] & (1 << i):
                     monitors.append({"name": name, "ready": not bool(b0101[1] & (1 << (i + 4)))})
-            spark_names = [
-                (0, "Catalyst"),
-                (1, "Heated Catalyst"),
-                (2, "Evap System"),
-                (3, "Secondary Air"),
-                (5, "O2 Sensor"),
-                (6, "O2 Heater"),
-                (7, "EGR/VVT"),
-            ]
-            for bit, name in spark_names:
+            is_diesel = bool(b0101[1] & 0x08)
+            if is_diesel:
+                monitor_names = [
+                    (0, "NMHC Cat"),
+                    (1, "NOx/SCR"),
+                    (3, "Boost Pres"),
+                    (5, "Exhaust Gas"),
+                    (6, "PM Filter"),
+                    (7, "EGR/VVT"),
+                ]
+            else:
+                monitor_names = [
+                    (0, "Catalyst"),
+                    (1, "Heated Catalyst"),
+                    (2, "Evap System"),
+                    (3, "Secondary Air"),
+                    (5, "O2 Sensor"),
+                    (6, "O2 Heater"),
+                    (7, "EGR/VVT"),
+                ]
+            for bit, name in monitor_names:
                 if b0101[2] & (1 << bit):
                     monitors.append({"name": name, "ready": not bool(b0101[3] & (1 << bit))})
 
+        def _extract_dtcs(raw_resp: str, prefix: str) -> List[str]:
+            found: List[str] = []
+            for payload in parse_multi_ecu_hex_bytes(raw_resp, prefix):
+                start = 1 if (len(payload) % 2 == 1) else 0
+                for i in range(start, len(payload) - 1, 2):
+                    code = decode_dtc(payload[i], payload[i + 1])
+                    if code and code not in found:
+                        found.append(code)
+            return found
+
         raw_03 = await self.transport.send_command("03", timeout=3.0)
-        dtcs: List[str] = []
-        b03 = parse_hex_bytes(raw_03, "43")
-        if b03:
-            start = 1 if (len(b03) % 2 == 1) else 0
-            for i in range(start, len(b03) - 1, 2):
-                code = decode_dtc(b03[i], b03[i + 1])
-                if code and code not in dtcs:
-                    dtcs.append(code)
+        dtcs = _extract_dtcs(raw_03, "43")
 
         raw_07 = await self.transport.send_command("07", timeout=2.5)
-        pending_dtcs: List[str] = []
-        b07 = parse_hex_bytes(raw_07, "47")
-        if b07:
-            start = 1 if (len(b07) % 2 == 1) else 0
-            for i in range(start, len(b07) - 1, 2):
-                code = decode_dtc(b07[i], b07[i + 1])
-                if code and code not in pending_dtcs:
-                    pending_dtcs.append(code)
+        pending_dtcs = _extract_dtcs(raw_07, "47")
 
         raw_0a = await self.transport.send_command("0A", timeout=2.0)
-        permanent_dtcs: List[str] = []
-        b0a = parse_hex_bytes(raw_0a, "4A")
-        if b0a:
-            start = 1 if (len(b0a) % 2 == 1) else 0
-            for i in range(start, len(b0a) - 1, 2):
-                code = decode_dtc(b0a[i], b0a[i + 1])
-                if code and code not in permanent_dtcs:
-                    permanent_dtcs.append(code)
+        permanent_dtcs = _extract_dtcs(raw_0a, "4A")
 
         dist_since_clear = None
         warmups_since_clear = None
@@ -934,16 +1384,33 @@ class OBD2Session:
         else:
             return {}
 
+        supported_ff_pids: set[int] = set()
+        r0200 = await self.transport.send_command("020000", timeout=1.5)
+        b0200 = parse_hex_bytes(r0200, "420000")
+        if b0200 and len(b0200) >= 4:
+            mask = (b0200[0] << 24) | (b0200[1] << 16) | (b0200[2] << 8) | b0200[3]
+            for i in range(32):
+                if mask & (1 << (31 - i)):
+                    supported_ff_pids.add(i + 1)
+
         ff_pids = [
-            ("020C00", "420C00", "rpm", lambda b: round(((b[0] * 256) + b[1]) / 4.0, 1) if len(b) >= 2 else None),
-            ("020D00", "420D00", "speed", _dec_u8),
-            ("020500", "420500", "coolant_temp", _dec_temp),
-            ("020400", "420400", "engine_load", _dec_pct),
-            ("020B00", "420B00", "map_kpa", _dec_u8),
-            ("020600", "420600", "stft", _dec_trim),
-            ("020700", "420700", "ltft", _dec_trim),
+            (0x03, "020300", "420300", "fuel_status", _dec_fuel_status),
+            (0x04, "020400", "420400", "engine_load", _dec_pct),
+            (0x05, "020500", "420500", "coolant_temp", _dec_temp),
+            (0x06, "020600", "420600", "stft", _dec_trim),
+            (0x07, "020700", "420700", "ltft", _dec_trim),
+            (0x0B, "020B00", "420B00", "map_kpa", _dec_u8),
+            (0x0C, "020C00", "420C00", "rpm", _dec_rpm),
+            (0x0D, "020D00", "420D00", "speed", _dec_u8),
+            (0x0F, "020F00", "420F00", "intake_temp", _dec_temp),
+            (0x10, "021000", "421000", "maf_gps", _dec_maf),
+            (0x11, "021100", "421100", "throttle", _dec_pct),
+            (0x23, "022300", "422300", "rail_pressure_kpa", _dec_rail_kpa),
+            (0x42, "024200", "424200", "ctrl_mod_v", _dec_ctrl_mod_v),
         ]
-        for cmd, prefix, key, dec in ff_pids:
+        for pid_num, cmd, prefix, key, dec in ff_pids:
+            if supported_ff_pids and pid_num <= 0x20 and pid_num not in supported_ff_pids:
+                continue
             raw = await self.transport.send_command(cmd, timeout=1.2)
             data = parse_hex_bytes(raw, prefix)
             if data:
@@ -951,6 +1418,85 @@ class OBD2Session:
                 if val is not None:
                     ff[key] = val
         return ff
+
+    async def read_mode06(self) -> Dict[str, Any]:
+        if not self.transport:
+            raise ConnectionError("Not connected to OBD2 adapter")
+
+        supported_mids: List[int] = []
+        for base in (0x00, 0x20, 0x40, 0x60, 0x80, 0xA0, 0xC0, 0xE0):
+            cmd = f"06{base:02X}"
+            raw = await self.transport.send_command(cmd, timeout=1.8)
+            prefix = f"46{base:02X}"
+            responses = parse_multi_ecu_hex_bytes(raw, prefix)
+            any_more = False
+            matched = False
+            for data in responses:
+                if len(data) < 4:
+                    continue
+                matched = True
+                mask = (data[0] << 24) | (data[1] << 16) | (data[2] << 8) | data[3]
+                for i in range(32):
+                    if mask & (1 << (31 - i)):
+                        mid = base + i + 1
+                        if mid % 0x20 != 0 and mid not in supported_mids:
+                            supported_mids.append(mid)
+                if mask & 1:
+                    any_more = True
+            if not matched or not any_more:
+                break
+
+        query_mids = supported_mids[:16] if supported_mids else [0x01, 0x02, 0x21, 0xA1]
+        tests: List[Dict[str, Any]] = []
+        for mid in query_mids:
+            cmd = f"06{mid:02X}"
+            raw = await self.transport.send_command(cmd, timeout=1.8)
+            prefix = f"46{mid:02X}"
+            for payload in parse_multi_ecu_hex_bytes(raw, prefix):
+                for i in range(0, len(payload) - 7, 8):
+                    tid = payload[i]
+                    uasid = payload[i + 1]
+                    val = (payload[i + 2] << 8) | payload[i + 3]
+                    min_v = (payload[i + 4] << 8) | payload[i + 5]
+                    max_v = (payload[i + 6] << 8) | payload[i + 7]
+                    if uasid >= 0x80:
+                        if val >= 0x8000:
+                            val -= 0x10000
+                        if min_v >= 0x8000:
+                            min_v -= 0x10000
+                        if max_v >= 0x8000:
+                            max_v -= 0x10000
+                    passed = min_v <= val <= max_v if min_v <= max_v else True
+                    tests.append(
+                        {
+                            "mid": f"0x{mid:02X}",
+                            "tid": f"0x{tid:02X}",
+                            "uasid": f"0x{uasid:02X}",
+                            "value": val,
+                            "min": min_v,
+                            "max": max_v,
+                            "passed": passed,
+                        }
+                    )
+
+        return {
+            "supported_mids": [f"0x{m:02X}" for m in supported_mids],
+            "tests": tests,
+        }
+
+    async def read_vin(self) -> Dict[str, Any]:
+        if not self.transport:
+            raise ConnectionError("Not connected to OBD2 adapter")
+        raw = await self.transport.send_command("0902", timeout=2.5)
+        data = parse_hex_bytes(raw, "4902")
+        vin = ""
+        if data:
+            payload = data[1:] if (len(data) >= 18 and data[0] < 0x20) else data
+            chars = [chr(b) for b in payload if 0x20 <= b <= 0x7E]
+            vin = "".join(chars).strip()
+        if vin:
+            self.vin = vin
+        return {"vin": self.vin or None, "raw": raw}
 
     async def clear_dtcs(self) -> str:
         if not self.transport:

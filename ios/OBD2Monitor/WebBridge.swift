@@ -7,11 +7,17 @@ final class WebBridge: NSObject, WKScriptMessageHandler {
     private let session = ELM327Session()
     private weak var webView: WKWebView?
     private var pollTask: Task<Void, Never>?
+    private var isCommandRunning = false
+    private var shouldResumePolling = false
+    private var commandWaiters: [CheckedContinuation<Void, Never>] = []
+    private var lastMilOn: Bool?
+    private var lastDtcCount: Int?
 
     override init() {
         super.init()
         session.ble.onUnexpectedDisconnect = { [weak self] msg in
             guard let self else { return }
+            self.shouldResumePolling = false
             self.stopPolling()
             self.session.disconnect()
             self.pushJS(payload: ["type": "error", "message": msg, "status": self.session.statusDict()])
@@ -122,26 +128,41 @@ final class WebBridge: NSObject, WKScriptMessageHandler {
             resolveJS(id: id, status: 200, data: res)
 
         case "/api/connect":
-            stopPolling()
             let mode = body["mode"] as? String ?? "ble"
             let address = body["address"] as? String ?? ""
             let vehicle = body["vehicle"] as? String ?? "i20_turbo_dct"
             do {
-                let st = try await session.connect(mode: mode, address: address, vehicle: vehicle)
-                startPolling()
+                let st = try await withCommandLock {
+                    shouldResumePolling = false
+                    await stopPollingAndWait()
+                    lastMilOn = nil
+                    lastDtcCount = nil
+                    let status = try await session.connect(mode: mode, address: address, vehicle: vehicle)
+                    startPolling()
+                    return status
+                }
                 resolveJS(id: id, status: 200, data: st)
             } catch {
                 resolveJS(id: id, status: 400, data: ["detail": error.localizedDescription])
             }
 
         case "/api/disconnect":
-            stopPolling()
-            session.disconnect()
+            await withCommandLock {
+                shouldResumePolling = false
+                await stopPollingAndWait()
+                lastMilOn = nil
+                lastDtcCount = nil
+                session.disconnect()
+            }
             resolveJS(id: id, status: 200, data: session.statusDict())
 
         case "/api/dtcs":
             do {
-                let res = try await session.readDTCs()
+                let res = try await withPollingPaused {
+                    try await session.readDTCs()
+                }
+                if let m = res["mil_on"] as? Bool { lastMilOn = m }
+                if let c = res["dtc_count"] as? Int { lastDtcCount = c }
                 resolveJS(id: id, status: 200, data: res)
             } catch {
                 resolveJS(id: id, status: 400, data: ["detail": error.localizedDescription])
@@ -149,8 +170,32 @@ final class WebBridge: NSObject, WKScriptMessageHandler {
 
         case "/api/dtcs/clear":
             do {
-                let raw = try await session.sendCommand("04", timeout: 3.0)
+                let raw = try await withPollingPaused {
+                    try await session.sendCommand("04", timeout: 3.0)
+                }
+                lastMilOn = false
+                lastDtcCount = 0
                 resolveJS(id: id, status: 200, data: ["cleared": true, "raw": raw])
+            } catch {
+                resolveJS(id: id, status: 400, data: ["detail": error.localizedDescription])
+            }
+
+        case "/api/mode06":
+            do {
+                let res = try await withPollingPaused {
+                    try await session.readMode06()
+                }
+                resolveJS(id: id, status: 200, data: res)
+            } catch {
+                resolveJS(id: id, status: 400, data: ["detail": error.localizedDescription])
+            }
+
+        case "/api/vin":
+            do {
+                let res = try await withPollingPaused {
+                    try await session.readVIN()
+                }
+                resolveJS(id: id, status: 200, data: res)
             } catch {
                 resolveJS(id: id, status: 400, data: ["detail": error.localizedDescription])
             }
@@ -158,14 +203,16 @@ final class WebBridge: NSObject, WKScriptMessageHandler {
         case "/api/raw":
             let cmd = (body["cmd"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
             let safeAT: Set<String> = ["ATRV", "ATDP", "ATDPN", "ATI", "AT@1", "AT@2"]
-            let isSafeHex = cmd.range(of: #"^(01|02|03|07|09|0A|21|22)[0-9A-F]{2,8}$"#, options: .regularExpression) != nil
+            let isSafeHex = cmd.range(of: #"^(03|07|0A|(01|02|03|06|07|09|0A|21|22)[0-9A-F]{2,8})$"#, options: .regularExpression) != nil
             guard safeAT.contains(cmd) || isSafeHex else {
-                resolveJS(id: id, status: 400, data: ["detail": "Console is strict read-only (allowed: 01/02/03/07/09/0A/21/22 or ATRV/ATDP/ATI)."])
+                resolveJS(id: id, status: 400, data: ["detail": "Console is strict read-only (allowed: 01/02/03/06/07/09/0A/21/22 or ATRV/ATDP/ATI)."])
                 return
             }
             let t0 = Date()
             do {
-                let raw = try await session.sendCommand(cmd, timeout: 3.0)
+                let raw = try await withPollingPaused {
+                    try await session.sendCommand(cmd, timeout: 3.0)
+                }
                 resolveJS(id: id, status: 200, data: [
                     "cmd": cmd,
                     "response": raw,
@@ -179,9 +226,17 @@ final class WebBridge: NSObject, WKScriptMessageHandler {
             resolveJS(id: id, status: 200, data: session.statusDict())
 
         case "/api/fuel_config":
-            if let p = body["petrol_price_inr"] as? Double {
-                session.petrolPriceInr = max(1.0, p)
+            guard !(body["petrol_price_inr"] is Bool),
+                  let num = body["petrol_price_inr"] as? NSNumber else {
+                resolveJS(id: id, status: 400, data: ["detail": "petrol_price_inr must be a positive number"])
+                return
             }
+            let p = num.doubleValue
+            guard p.isFinite && p > 0 else {
+                resolveJS(id: id, status: 400, data: ["detail": "petrol_price_inr must be greater than 0"])
+                return
+            }
+            session.petrolPriceInr = max(1.0, p)
             resolveJS(id: id, status: 200, data: ["petrol_price_inr": session.petrolPriceInr])
 
         case "/api/trip/reset":
@@ -210,6 +265,41 @@ final class WebBridge: NSObject, WKScriptMessageHandler {
         root.present(vc, animated: true)
     }
 
+    private func withCommandLock<T>(_ work: () async throws -> T) async rethrows -> T {
+        if isCommandRunning {
+            await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+                commandWaiters.append(cont)
+            }
+        } else {
+            isCommandRunning = true
+        }
+        defer {
+            if !commandWaiters.isEmpty {
+                let next = commandWaiters.removeFirst()
+                next.resume()
+            } else {
+                isCommandRunning = false
+                if shouldResumePolling && session.isConnected {
+                    shouldResumePolling = false
+                    startPolling()
+                } else {
+                    shouldResumePolling = false
+                }
+            }
+        }
+        return try await work()
+    }
+
+    private func withPollingPaused<T>(_ work: () async throws -> T) async rethrows -> T {
+        try await withCommandLock {
+            if pollTask != nil {
+                shouldResumePolling = true
+                await stopPollingAndWait()
+            }
+            return try await work()
+        }
+    }
+
     private func startPolling() {
         stopPolling()
         UIApplication.shared.isIdleTimerDisabled = true
@@ -224,9 +314,27 @@ final class WebBridge: NSObject, WKScriptMessageHandler {
                     lastT = now
                     m["hz"] = round((1.0 / dt) * 10) / 10
                     pushJS(payload: ["type": "telemetry", "status": session.statusDict(), "metrics": m])
+
+                    if (tick == 5 || (tick > 0 && tick % 60 == 0)) && !Task.isCancelled {
+                        if let st = try? await session.readMilStatus() {
+                            let changed = (lastMilOn != st.milOn || lastDtcCount != st.dtcCount)
+                            lastMilOn = st.milOn
+                            lastDtcCount = st.dtcCount
+                            if changed, let dtcData = try? await session.readDTCs() {
+                                pushJS(payload: ["type": "dtcs", "data": dtcData])
+                            }
+                        }
+                    }
+
                     tick += 1
+                } catch is CancellationError {
+                    break
                 } catch {
+                    session.lastError = error.localizedDescription
                     pushJS(payload: ["type": "error", "message": error.localizedDescription, "status": session.statusDict()])
+                    if !session.isConnected || Task.isCancelled {
+                        break
+                    }
                     try? await Task.sleep(nanoseconds: 500_000_000)
                 }
                 try? await Task.sleep(nanoseconds: 10_000_000)
@@ -238,6 +346,15 @@ final class WebBridge: NSObject, WKScriptMessageHandler {
         UIApplication.shared.isIdleTimerDisabled = false
         pollTask?.cancel()
         pollTask = nil
+    }
+
+    private func stopPollingAndWait() async {
+        UIApplication.shared.isIdleTimerDisabled = false
+        if let active = pollTask {
+            pollTask = nil
+            active.cancel()
+            await active.value
+        }
     }
 
     private func resolveJS(id: Int, status: Int, data: Any) {

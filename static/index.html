@@ -61,6 +61,8 @@
       cat_temp_b1s1: "Catalytic converter temp. Needs >350 °C to light off for PUC.",
       ambient_temp: "Outside air temperature.",
       oil_temp: "Engine oil temperature.",
+      fuel_status: "Fuel system loop status (Open loop vs Closed loop O2 feedback).",
+      ctrl_mod_v: "ECU control module supply voltage (0142); running ~13.5–14.5 V.",
       run_time_s: "Seconds since engine started.",
       mil_dist_km: "Distance driven with Check Engine Light on.",
       warmups_since_clear: "Warm-up cycles since fault codes were last cleared.",
@@ -75,14 +77,39 @@
       trip_cost_inr: "Estimated fuel spend in ₹ for this session.",
     };
 
+    function normalizeSeverity(sev) {
+      const s = String(sev || "warn").toLowerCase();
+      if (s === "critical" || s === "error") return "error";
+      if (s === "info") return "info";
+      return "warn";
+    }
+
     const SEVERITY_STYLES = {
       error: "bg-rose-950/50 border-rose-700/70 text-rose-100",
       warn: "bg-amber-950/40 border-amber-800/60 text-amber-100",
       info: "bg-sky-950/40 border-sky-800/60 text-sky-100",
     };
 
+    const EXTRA_PIDS = [
+      { pid: "0103", key: "fuel_status", label: "Fuel System Status", unit: "" },
+      { pid: "0142", key: "ctrl_mod_v", label: "Control Module Voltage", unit: "V" },
+    ];
+
+    const CUMULATIVE_STATS_KEYS = new Set([
+      "timestamp",
+      "run_time_s",
+      "mil_dist_km",
+      "warmups_since_clear",
+      "dist_since_clear_km",
+      "trip_km",
+      "trip_fuel_l",
+      "trip_cost_inr",
+    ]);
+
     function formatPidValue(key, val) {
       if (val == null) return "--";
+      if (typeof val === "string") return val;
+      if (typeof val !== "number" || !Number.isFinite(val)) return "--";
       if (["rpm", "speed", "coolant_temp", "intake_temp", "ambient_temp", "oil_temp", "map_kpa", "baro_kpa", "rail_pressure_kpa", "run_time_s", "mil_dist_km", "warmups_since_clear", "dist_since_clear_km"].includes(key)) {
         return String(Math.round(val));
       }
@@ -123,52 +150,291 @@
       return PID_GUIDE[key] || "";
     }
 
-    function getPidSeverity(key, val, metrics, profile) {
-      if (val == null) return null;
+    function isClosedLoopFuel(metrics) {
+      if (metrics.fuel_status != null) {
+        const fs = String(metrics.fuel_status).trim().toLowerCase();
+        if (fs.startsWith("ol") || fs.includes("open")) return false;
+        return fs === "cl" || fs === "cl-fault" || fs.startsWith("cl") || fs.includes("closed");
+      }
+      return (metrics.coolant_temp ?? 80) >= 60 && (metrics.rpm ?? 0) > 400;
+    }
+
+    function evaluateMetricRules(metrics, profile, dtcData) {
+      const rules = [];
+      if (!metrics) return rules;
       const sp = profile?.specs || {};
       const trimLim = sp.fuel_trim_warn_pct ?? 10;
       const coolantMax = sp.coolant_max ?? 102;
       const coolantMin = sp.coolant_normal_min ?? 75;
       const iatWarn = sp.iat_warn_c ?? (profile?.has_turbo ? 72 : 60);
+      const closedLoop = isClosedLoopFuel(metrics);
 
-      switch (key) {
-        case "rpm":
-          if (profile?.redline_rpm && val > profile.redline_rpm) return "error";
-          if ((metrics.speed ?? 0) <= 1 && (metrics.coolant_temp ?? 0) >= 75 && sp.idle_rpm_min && sp.idle_rpm_max) {
-            if (val < sp.idle_rpm_min - 80 || val > sp.idle_rpm_max + 200) return "warn";
-          }
-          return null;
-        case "coolant_temp":
-          if (val > coolantMax) return "error";
-          if ((metrics.run_time_s ?? 0) > 180 && val < coolantMin - 10) return "warn";
-          return null;
-        case "intake_temp":
-          return val > iatWarn ? "warn" : null;
-        case "map_kpa":
-          if (!profile?.has_turbo) {
-            if (metrics.baro_kpa != null && val > metrics.baro_kpa + 8) return "error";
-            if ((metrics.speed ?? 0) <= 2 && (metrics.rpm ?? 0) > 400 && (metrics.rpm ?? 0) < 1100 && val > (sp.idle_map_max_kpa ?? 42)) return "warn";
-          }
-          return null;
-        case "boost_psi":
-          return (profile?.has_turbo && sp.max_boost_psi && val > sp.max_boost_psi) ? "error" : null;
-        case "rail_pressure_kpa":
-          if (sp.injection === "GDI" && (metrics.rpm ?? 0) > 400) {
-            if ((sp.rail_idle_min_kpa && val < sp.rail_idle_min_kpa) || (sp.rail_max_kpa && val > sp.rail_max_kpa)) return "error";
-          }
-          return null;
-        case "stft":
-        case "ltft":
-          if (Math.abs(val) > 20) return "error";
-          if (Math.abs(val) > trimLim) return "warn";
-          return null;
-        case "battery_v":
-          return (val < 12.2 || val > 14.8) ? "error" : null;
-        case "o2_b1s2":
-          return val >= 1.27 ? "warn" : null;
-        default:
-          return null;
+      if (closedLoop && metrics.ltft != null && Math.abs(metrics.ltft) > trimLim) {
+        const sev = Math.abs(metrics.ltft) > 20 ? "error" : "warn";
+        rules.push({
+          id: "ltft_range",
+          key: "ltft",
+          severity: sev,
+          title: `Long Fuel Trim: ${metrics.ltft}% (normal ±${trimLim}%)`,
+          description: metrics.ltft > 0
+            ? "ECU is adding extra fuel long-term (lean compensation). Check for vacuum/PCV leaks, fuel delivery, E20 blend, or O2 bias."
+            : "ECU is pulling fuel long-term (rich running). Check air filter, leaky injectors, or O2 sensor.",
+          logText: `LTFT out of ±${trimLim}% range: ${metrics.ltft}%`,
+        });
       }
+      if (closedLoop && metrics.stft != null && Math.abs(metrics.stft) > trimLim) {
+        const sev = Math.abs(metrics.stft) > 20 ? "error" : "warn";
+        rules.push({
+          id: "stft_range",
+          key: "stft",
+          severity: sev,
+          title: `Short Fuel Trim: ${metrics.stft}% (normal ±${trimLim}%)`,
+          description: "ECU is making large real-time fuel corrections right now.",
+          logText: `STFT out of ±${trimLim}% range: ${metrics.stft}%`,
+        });
+      }
+      if (closedLoop && metrics.stft != null && metrics.ltft != null) {
+        const comb = metrics.stft + metrics.ltft;
+        const combLim = trimLim * 1.5;
+        if (Math.abs(comb) > combLim) {
+          rules.push({
+            id: "fuel_trim_combined",
+            key: "stft",
+            severity: "error",
+            title: `Combined Fuel Trim Excessive: ${comb.toFixed(1)}% (limit ±${combLim.toFixed(0)}%)`,
+            description: "Combined STFT+LTFT correction exceeds safe threshold. Check vacuum leaks, fuel pressure, injectors, or O2 sensor.",
+            logText: `Combined Fuel Trim excessive: ${comb.toFixed(1)}%`,
+          });
+        }
+      }
+      if (metrics.coolant_temp != null && metrics.coolant_temp >= coolantMax) {
+        rules.push({
+          id: "coolant_overheat",
+          key: "coolant_temp",
+          severity: "error",
+          title: `High Coolant Temp: ${metrics.coolant_temp} °C (max ${coolantMax} °C)`,
+          description: "Engine is running hot. Check radiator fan operation, coolant level, and thermostat.",
+          logText: `High Coolant Temp: ${metrics.coolant_temp}°C (>=${coolantMax}°C)`,
+        });
+      } else if ((metrics.run_time_s ?? 0) > 420 && metrics.coolant_temp != null && metrics.coolant_temp < coolantMin - 10) {
+        rules.push({
+          id: "thermostat_stuck_open",
+          key: "coolant_temp",
+          severity: "warn",
+          title: `Low Coolant Temp: ${metrics.coolant_temp} °C after 7+ min`,
+          description: "Engine is slow to warm up. Thermostat may be stuck open, hurting fuel economy and PUC.",
+          logText: `Low Coolant Temp: ${metrics.coolant_temp}°C after 7+ min`,
+        });
+      }
+      if (metrics.intake_temp != null && metrics.intake_temp >= iatWarn) {
+        rules.push({
+          id: "iat_high",
+          key: "intake_temp",
+          severity: "warn",
+          title: `High Intake Air Temp: ${metrics.intake_temp} °C (>=${iatWarn} °C for ${sp.aspiration || "engine"})`,
+          description: profile?.has_turbo
+            ? "Post-intercooler air is hot (heat soak or intercooler inefficiency); check if it drops while cruising."
+            : "Engine-bay heat soak or restricted intake airflow; check if temp drops once moving.",
+          logText: `High Intake Air Temp: ${metrics.intake_temp}°C (>=${iatWarn}°C)`,
+        });
+      }
+      if (!profile?.has_turbo && metrics.map_kpa != null) {
+        const idleMapMax = sp.idle_map_max_kpa ?? 42;
+        if (metrics.baro_kpa != null && metrics.map_kpa > metrics.baro_kpa + 8) {
+          rules.push({
+            id: "na_map_baro",
+            key: "map_kpa",
+            severity: "error",
+            title: `MAP exceeds Baro on NA engine (${metrics.map_kpa} vs ${metrics.baro_kpa} kPa)`,
+            description: "Naturally aspirated engine cannot build boost; suspect a faulty MAP or Baro sensor.",
+            logText: `MAP exceeds Baro on NA engine (${metrics.map_kpa} vs ${metrics.baro_kpa} kPa)`,
+          });
+        } else if ((metrics.speed ?? 0) <= 2 && (metrics.rpm ?? 0) > 400 && (metrics.rpm ?? 0) < 1100 && metrics.map_kpa > idleMapMax) {
+          rules.push({
+            id: "na_idle_map",
+            key: "map_kpa",
+            severity: "warn",
+            title: `High NA Idle MAP: ${metrics.map_kpa} kPa (normal ≤${idleMapMax} kPa)`,
+            description: "Weak idle vacuum on a naturally aspirated engine suggests a vacuum leak, misfire, or valve-timing issue.",
+            logText: `High NA Idle MAP: ${metrics.map_kpa} kPa (>${idleMapMax} kPa)`,
+          });
+        }
+      }
+      if (profile?.has_turbo && metrics.boost_psi != null) {
+        if (sp.max_boost_psi && metrics.boost_psi > sp.max_boost_psi) {
+          rules.push({
+            id: "turbo_overboost",
+            key: "boost_psi",
+            severity: "error",
+            title: `Turbo Overboost: ${metrics.boost_psi} psi (limit ${sp.max_boost_psi} psi)`,
+            description: "Boost exceeds stock limit; check wastegate actuator or boost control solenoid.",
+            logText: `Turbo Overboost: ${metrics.boost_psi} psi (>${sp.max_boost_psi} psi)`,
+          });
+        } else if ((metrics.throttle ?? 0) > 70 && (metrics.rpm ?? 0) > 2500 && metrics.boost_psi < 2.0) {
+          rules.push({
+            id: "turbo_underboost",
+            key: "boost_psi",
+            severity: "warn",
+            title: `Turbo Underboost: ${metrics.boost_psi} psi under high load`,
+            description: "Low boost under heavy throttle/RPM; check intercooler piping, boost leak, or wastegate.",
+            logText: `Turbo Underboost: ${metrics.boost_psi} psi at ${Math.round(metrics.rpm)} rpm`,
+          });
+        }
+      }
+      if (sp.injection === "GDI" && metrics.rail_pressure_kpa != null && (metrics.rpm ?? 0) > 400) {
+        if (sp.rail_idle_min_kpa && metrics.rail_pressure_kpa < sp.rail_idle_min_kpa) {
+          rules.push({
+            id: "rail_low",
+            key: "rail_pressure_kpa",
+            severity: "error",
+            title: `Low GDI Fuel Rail Pressure: ${metrics.rail_pressure_kpa} kPa (<${sp.rail_idle_min_kpa} kPa)`,
+            description: "High-pressure fuel rail is below idle minimum; check HPFP, in-tank pump, or fuel filter.",
+            logText: `Low GDI Fuel Rail Pressure: ${metrics.rail_pressure_kpa} kPa`,
+          });
+        } else if (sp.rail_max_kpa && metrics.rail_pressure_kpa > sp.rail_max_kpa) {
+          rules.push({
+            id: "rail_high",
+            key: "rail_pressure_kpa",
+            severity: "error",
+            title: `High GDI Fuel Rail Pressure: ${metrics.rail_pressure_kpa} kPa (>${sp.rail_max_kpa} kPa)`,
+            description: "Rail pressure exceeds normal GDI ceiling; check rail pressure sensor or spill valve.",
+            logText: `High GDI Fuel Rail Pressure: ${metrics.rail_pressure_kpa} kPa`,
+          });
+        }
+      }
+      if (metrics.rpm != null) {
+        if (profile?.redline_rpm && metrics.rpm > profile.redline_rpm) {
+          rules.push({
+            id: "redline_rpm",
+            key: "rpm",
+            severity: "error",
+            title: `Over-Rev: ${Math.round(metrics.rpm)} rpm (redline ${profile.redline_rpm} rpm)`,
+            description: "Engine speed exceeds vehicle redline.",
+            logText: `Over-Rev: ${Math.round(metrics.rpm)} rpm (>${profile.redline_rpm})`,
+          });
+        } else if ((metrics.speed ?? 0) <= 1 && (metrics.coolant_temp ?? 0) >= 75 && sp.idle_rpm_min && sp.idle_rpm_max) {
+          if (metrics.rpm < sp.idle_rpm_min - 80 || metrics.rpm > sp.idle_rpm_max + 200) {
+            rules.push({
+              id: "idle_rpm",
+              key: "rpm",
+              severity: "warn",
+              title: `Abnormal Warm Idle RPM: ${Math.round(metrics.rpm)} rpm (expected ${sp.idle_rpm_min}–${sp.idle_rpm_max})`,
+              description: "Warm idle speed is outside the preset range; check for vacuum leaks, throttle body dirt, or AC load.",
+              logText: `Abnormal Warm Idle RPM: ${Math.round(metrics.rpm)} rpm`,
+            });
+          }
+        }
+      }
+      {
+        const volt = metrics.ctrl_mod_v ?? metrics.battery_v;
+        const voltKey = metrics.ctrl_mod_v != null ? "ctrl_mod_v" : "battery_v";
+        if (volt != null && metrics.rpm != null) {
+          if (metrics.rpm > 0 && (volt < 13.0 || volt > 14.9)) {
+            rules.push({
+              id: "voltage_range",
+              key: voltKey,
+              severity: "warn",
+              title: `Charging Voltage: ${volt} V (expected 13.0–14.9 V)`,
+              description: volt < 13.0
+                ? "Low voltage with engine running indicates a weak battery or alternator not charging."
+                : "High voltage indicates alternator overcharging.",
+              logText: `Charging Voltage out of range: ${volt}V`,
+            });
+          } else if (metrics.rpm === 0 && volt < 11.8) {
+            rules.push({
+              id: "voltage_range",
+              key: voltKey,
+              severity: "warn",
+              title: `Low Battery Voltage: ${volt} V (engine off < 11.8 V)`,
+              description: "Low resting battery voltage; battery may be discharged or weak.",
+              logText: `Low Battery Voltage (engine off): ${volt}V`,
+            });
+          }
+        }
+      }
+      if (metrics.o2_b1s2 != null && metrics.o2_b1s2 >= 1.27) {
+        rules.push({
+          id: "o2_b1s2_nosig",
+          key: "o2_b1s2",
+          severity: "warn",
+          title: `Post-Cat O2 (0115): ${metrics.o2_b1s2} V (normal <1.27 V)`,
+          description: "No valid rear O2 signal (unplugged/faulty rear sensor, or single-O2 ECU calibration).",
+          logText: `Post-Cat O2 no signal: ${metrics.o2_b1s2}V`,
+        });
+      }
+      if (metrics.speed != null && metrics.rpm != null && metrics.speed > 5 && metrics.rpm === 0) {
+        rules.push({
+          id: "speed_rpm_mismatch",
+          key: "speed",
+          severity: "error",
+          title: `Sensor mismatch: ${metrics.speed} km/h at 0 rpm`,
+          description: "Vehicle speed is non-zero while engine RPM reads 0.",
+          logText: `Sensor mismatch: ${metrics.speed} km/h at 0 rpm`,
+        });
+      }
+      if (dtcData?.mil_on) {
+        rules.push({
+          id: "mil_on",
+          key: "mil",
+          severity: "error",
+          title: "Check Engine Light (MIL) is ON",
+          description: "ECU has illuminated the Malfunction Indicator Lamp. Inspect stored fault codes.",
+          logText: "Check Engine Light (MIL) is ON",
+        });
+      }
+      if (dtcData?.dtcs?.length) {
+        rules.push({
+          id: "stored_dtcs",
+          key: "dtc",
+          severity: "error",
+          title: `Stored Fault Codes: ${dtcData.dtcs.join(", ")}`,
+          description: dtcData.dtcs.map((c) => `${c}: ${explainDTC(c)}`).join(" | "),
+          logText: `Stored Fault Codes: ${dtcData.dtcs.join(", ")}`,
+        });
+      }
+      if (dtcData?.pending_dtcs?.length) {
+        rules.push({
+          id: "pending_dtcs",
+          key: "dtc",
+          severity: "warn",
+          title: `Pending Fault Codes: ${dtcData.pending_dtcs.join(", ")}`,
+          description: dtcData.pending_dtcs.map((c) => `${c}: ${explainDTC(c)}`).join(" | "),
+          logText: `Pending Fault Codes: ${dtcData.pending_dtcs.join(", ")}`,
+        });
+      }
+      if (dtcData?.permanent_dtcs?.length) {
+        rules.push({
+          id: "permanent_dtcs",
+          key: "dtc",
+          severity: "error",
+          title: `Permanent Fault Codes: ${dtcData.permanent_dtcs.join(", ")}`,
+          description: dtcData.permanent_dtcs.map((c) => `${c}: ${explainDTC(c)}`).join(" | "),
+          logText: `Permanent Fault Codes: ${dtcData.permanent_dtcs.join(", ")}`,
+        });
+      }
+      if (dtcData?.monitors?.some((m) => m.name === "Catalyst" && !m.ready)) {
+        rules.push({
+          id: "cat_incomplete",
+          key: "monitors",
+          severity: "info",
+          title: "Catalyst readiness monitor: Incomplete",
+          description: "ECU has not completed its catalytic converter check yet (relevant for PUC).",
+          logText: "Catalyst readiness monitor incomplete",
+        });
+      }
+      return rules;
+    }
+
+    function getPidSeverity(key, val, metrics, profile) {
+      if (val == null) return null;
+      const rules = evaluateMetricRules(metrics, profile, null);
+      let top = null;
+      for (const r of rules) {
+        if (r.key !== key) continue;
+        if (r.severity === "error") return "error";
+        if (r.severity === "warn") top = "warn";
+      }
+      return top;
     }
 
     const DTC_DICT = {
@@ -235,7 +501,7 @@
         series: [
           { key: "stft", label: "STFT (%)", color: "#38bdf8", yAxisID: "y" },
           { key: "ltft", label: "LTFT (%)", color: "#a855f7", yAxisID: "y" },
-          { key: "o2_b1s1", label: "O2 B1S1 (V)", color: "#22c55e", yAxisID: "y1" },
+          { key: "o2_b1s1", label: "O2 B1S1 (V)", color: "#22c55e", yAxisID: "yO2" },
           { key: "rail_pressure_kpa", label: "Rail (kPa)", color: "#f59e0b", yAxisID: "y1" },
         ],
       },
@@ -284,6 +550,13 @@
                 position: "right",
                 ticks: { color: "#94a3b8", font: { size: 10 } },
                 grid: { drawOnChartArea: false },
+              },
+              yO2: {
+                type: "linear",
+                position: "left",
+                display: false,
+                min: 0,
+                max: 1.25,
               },
             },
           },
@@ -340,6 +613,13 @@
       const [rawCmd, setRawCmd] = useState("ATRV");
       const [rawLog, setRawLog] = useState([]);
       const [petrolPrice, setPetrolPrice] = useState(115);
+      const [confirmedPetrolPrice, setConfirmedPetrolPrice] = useState(115);
+      const [alertSound, setAlertSound] = useState(false);
+      const [mode06Data, setMode06Data] = useState(null);
+      const [loadingMode06, setLoadingMode06] = useState(false);
+      const [vin, setVin] = useState("");
+      const [debouncedAlerts, setDebouncedAlerts] = useState([]);
+      const [backendAlerts, setBackendAlerts] = useState(null);
       const [shareToast, setShareToast] = useState("");
       const [dtcHistory, setDtcHistory] = useState(() => {
         try { return JSON.parse(localStorage.getItem("obd_dtc_history") || "[]"); } catch { return []; }
@@ -352,29 +632,131 @@
         score: 100,
         smoothness: 100,
         eco: 100,
+        smoothnessRaw: 100,
+        ecoRaw: 100,
         harshAccel: 0,
         hardBrake: 0,
         highRpm: 0,
       });
-      const prevDriveRef = useRef({ t: null, speed: null, throttle: null });
+      const prevDriveRef = useRef({
+        t: null,
+        accelT: null,
+        accelSpeed: null,
+        accelThrottle: null,
+        smoothSpeed: null,
+        lastHarshTs: 0,
+        lastBrakeTs: 0,
+        lastHighRpmTs: 0,
+      });
       const [perfTimer, setPerfTimer] = useState({
         state: "idle", // idle | armed | running | done
         startTs: null,
         t60: null,
         t100: null,
+        lastT60: null,
+        lastT100: null,
         best60: null,
         best100: null,
+        prevSpd: null,
+        prevTs: null,
+        peakSpd: 0,
+        progressPeakSpd: 0,
+        lastProgressTs: null,
       });
       const anomalyCooldownRef = useRef({});
+      const ruleStreakRef = useRef({});
+      const prevBackendAlertIdsRef = useRef(new Set());
       const toastTimerRef = useRef(null);
+      const profilesRef = useRef({});
+      const vehicleRef = useRef(vehicle);
+      const dtcDataRef = useRef(dtcData);
+      const petrolInputRef = useRef(null);
+      const alertSoundRef = useRef(alertSound);
+      const prevMilRef = useRef(false);
 
-      const addAnomaly = (level, text) => {
+      useEffect(() => { profilesRef.current = profiles; }, [profiles]);
+      useEffect(() => { vehicleRef.current = vehicle; }, [vehicle]);
+      useEffect(() => { dtcDataRef.current = dtcData; }, [dtcData]);
+      useEffect(() => { alertSoundRef.current = alertSound; }, [alertSound]);
+
+      const playAlertBeep = () => {
+        if (!alertSoundRef.current) return;
+        try {
+          const AudioCtx = window.AudioContext || window.webkitAudioContext;
+          if (!AudioCtx) return;
+          const ctx = new AudioCtx();
+          const now = ctx.currentTime;
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = "sine";
+          osc.frequency.setValueAtTime(880, now);
+          osc.frequency.setValueAtTime(660, now + 0.09);
+          gain.gain.setValueAtTime(0.12, now);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start(now);
+          osc.stop(now + 0.22);
+          setTimeout(() => ctx.close().catch(() => {}), 300);
+        } catch {}
+      };
+
+      const resetDriveScoreState = () => {
+        setDriveScore({
+          score: 100,
+          smoothness: 100,
+          eco: 100,
+          smoothnessRaw: 100,
+          ecoRaw: 100,
+          harshAccel: 0,
+          hardBrake: 0,
+          highRpm: 0,
+        });
+        prevDriveRef.current = {
+          t: null,
+          accelT: null,
+          accelSpeed: null,
+          accelThrottle: null,
+          smoothSpeed: null,
+          lastHarshTs: 0,
+          lastBrakeTs: 0,
+          lastHighRpmTs: 0,
+        };
+      };
+
+      const addAnomaly = (level, text, ruleId) => {
+        const normLevel = normalizeSeverity(level);
         const now = Date.now();
-        const last = anomalyCooldownRef.current[text] || 0;
+        const key = ruleId || text;
+        const last = anomalyCooldownRef.current[key] || 0;
         if (now - last < 15000) return;
-        anomalyCooldownRef.current[text] = now;
+        anomalyCooldownRef.current[key] = now;
         const ts = new Date().toLocaleTimeString();
-        setAnomalies((prev) => [{ ts, level, text }, ...prev].slice(0, 50));
+        setAnomalies((prev) => [{ ts, level: normLevel, text }, ...prev].slice(0, 50));
+        if (normLevel === "error") playAlertBeep();
+      };
+
+      const applyDtcSnapshot = (d, vehicleId) => {
+        setDtcData(d);
+        dtcDataRef.current = d;
+        if (d.mil_on && !prevMilRef.current) {
+          playAlertBeep();
+        }
+        prevMilRef.current = Boolean(d.mil_on);
+        const allCodes = [...(d.dtcs || []), ...(d.pending_dtcs || []), ...(d.permanent_dtcs || [])];
+        if (allCodes.length > 0) {
+          const entry = {
+            ts: new Date().toLocaleString(),
+            vehicle: vehicleId,
+            codes: [...new Set(allCodes)],
+            dist: d.dist_since_clear_km ?? null,
+          };
+          setDtcHistory((prev) => {
+            const next = [entry, ...prev].slice(0, 20);
+            try { localStorage.setItem("obd_dtc_history", JSON.stringify(next)); } catch {}
+            return next;
+          });
+        }
       };
 
       useEffect(() => {
@@ -384,8 +766,13 @@
             return r.json();
           })
           .then((d) => {
-            setProfiles(d.profiles || {});
-            setPidCatalog(d.pids || []);
+            const profs = d.profiles || {};
+            profilesRef.current = profs;
+            setProfiles(profs);
+            const basePids = d.pids || [];
+            const existingKeys = new Set(basePids.map((p) => p.key));
+            const mergedPids = [...basePids, ...EXTRA_PIDS.filter((p) => !existingKeys.has(p.key))];
+            setPidCatalog(mergedPids);
           })
           .catch((e) => setErrorMsg(e.message));
         scanDevices();
@@ -406,24 +793,40 @@
             }
             if (msg.status) {
               setStatus(msg.status);
+              if (msg.status.vin !== undefined) {
+                setVin(msg.status.vin || "");
+              } else if (!msg.status.connected) {
+                setVin("");
+              }
               if (msg.status.connected) {
-                if (msg.status.vehicle) setVehicle(msg.status.vehicle);
-                if (msg.status.petrol_price_inr != null) setPetrolPrice(msg.status.petrol_price_inr);
+                if (msg.status.vehicle) {
+                  vehicleRef.current = msg.status.vehicle;
+                  setVehicle(msg.status.vehicle);
+                }
+                if (msg.status.petrol_price_inr != null) {
+                  setConfirmedPetrolPrice(msg.status.petrol_price_inr);
+                  if (document.activeElement !== petrolInputRef.current) {
+                    setPetrolPrice(msg.status.petrol_price_inr);
+                  }
+                }
               }
             }
             if (msg.type === "error") {
               setErrorMsg(msg.message);
-              addAnomaly("error", msg.message);
+              addAnomaly("error", msg.message, "ws_error");
+            }
+            if (msg.type === "dtcs" && msg.data) {
+              applyDtcSnapshot(msg.data, msg.status?.vehicle || vehicleRef.current);
             }
             if (msg.type === "telemetry" && msg.metrics) {
               const m = msg.metrics;
               setMetrics((prev) => ({ ...prev, ...m }));
 
-              // Update min/max stats
+              // Update min/max stats (guard NaN and skip cumulative counters)
               setStats((prev) => {
                 const next = { ...prev };
                 for (const [k, v] of Object.entries(m)) {
-                  if (typeof v !== "number" || k === "timestamp") continue;
+                  if (typeof v !== "number" || !Number.isFinite(v) || CUMULATIVE_STATS_KEYS.has(k)) continue;
                   const cur = next[k] || { min: v, max: v };
                   next[k] = { min: Math.min(cur.min, v), max: Math.max(cur.max, v) };
                 }
@@ -436,7 +839,7 @@
                 const next = { ...prev, labels: [...(prev.labels || []), lbl].slice(-MAX_POINTS) };
                 const seen = new Set();
                 for (const [k, v] of Object.entries(m)) {
-                  if (typeof v !== "number" || k === "timestamp") continue;
+                  if (typeof v !== "number" || !Number.isFinite(v) || k === "timestamp") continue;
                   seen.add(k);
                   next[k] = [...(prev[k] || []), v].slice(-MAX_POINTS);
                 }
@@ -447,68 +850,251 @@
                 return next;
               });
 
-              // Anomaly / Red Flag checks (using active preset specs)
-              const profNow = profiles[msg.status?.vehicle || vehicle] || {};
-              const spNow = profNow.specs || {};
-              const cMax = spNow.coolant_max ?? 102;
-              const iMax = spNow.iat_warn_c ?? (profNow.has_turbo ? 72 : 60);
-              const tLim = spNow.fuel_trim_warn_pct ?? 10;
-              if (m.coolant_temp > cMax) addAnomaly("error", `High Coolant Temp: ${m.coolant_temp}°C (>${cMax}°C)`);
-              if (m.intake_temp > iMax) addAnomaly("warn", `High Intake Air Temp: ${m.intake_temp}°C (>${iMax}°C)`);
-              if (m.ltft != null && Math.abs(m.ltft) > tLim) addAnomaly("warn", `LTFT out of ±${tLim}% range: ${m.ltft}%`);
-              if (m.stft != null && Math.abs(m.stft) > tLim) addAnomaly("warn", `STFT out of ±${tLim}% range: ${m.stft}%`);
-              if (profNow.has_turbo && m.boost_psi != null && spNow.max_boost_psi && m.boost_psi > spNow.max_boost_psi) {
-                addAnomaly("error", `Turbo Overboost: ${m.boost_psi} psi (>${spNow.max_boost_psi} psi)`);
+              // Unified Anomaly / Red Flag checks (backend alerts/fault_timeline or 3-sample debounced client rules)
+              const activeVid = msg.status?.vehicle || vehicleRef.current;
+              const profNow = profilesRef.current[activeVid] || {};
+              if (Array.isArray(m.alerts)) {
+                setBackendAlerts(m.alerts);
+                const hasTimeline = Array.isArray(m.fault_timeline);
+                const nextIds = new Set();
+                let shouldBeep = false;
+                for (const a of m.alerts) {
+                  const id = a.id || a.rule_id || a.title || a.text || a.message;
+                  if (id != null) nextIds.add(id);
+                  const sev = normalizeSeverity(a.severity || a.level || "warn");
+                  if (hasTimeline) {
+                    if (sev === "error" && id != null && !prevBackendAlertIdsRef.current.has(id)) {
+                      shouldBeep = true;
+                    }
+                  } else {
+                    addAnomaly(sev, a.title || a.text || a.message || "Alert", id);
+                  }
+                }
+                prevBackendAlertIdsRef.current = nextIds;
+                if (shouldBeep) playAlertBeep();
+              } else {
+                prevBackendAlertIdsRef.current = new Set();
+                setBackendAlerts(null);
+                const triggered = evaluateMetricRules(m, profNow, null);
+                const activeIds = new Set(triggered.map((r) => r.id));
+                const streaks = ruleStreakRef.current;
+                for (const id of Object.keys(streaks)) {
+                  if (!activeIds.has(id)) streaks[id] = 0;
+                }
+                const confirmed = [];
+                for (const r of triggered) {
+                  streaks[r.id] = (streaks[r.id] || 0) + 1;
+                  if (streaks[r.id] >= 3) {
+                    confirmed.push(r);
+                    addAnomaly(r.severity, r.logText, r.id);
+                  }
+                }
+                setDebouncedAlerts(confirmed);
               }
-              if (m.battery_v != null && (m.battery_v < 12.2 || m.battery_v > 14.8)) addAnomaly("error", `Battery Voltage out of range: ${m.battery_v}V`);
-              if (m.poll_ms > 1500) addAnomaly("info", `Slow poll cycle: ${m.poll_ms}ms`);
+              if (Array.isArray(m.fault_timeline) && m.fault_timeline.length > 0) {
+                setAnomalies((prev) => {
+                  const seen = new Set(prev.map((x) => x.id || `${x.ts}|${x.text}`));
+                  const incoming = m.fault_timeline
+                    .map((e) => {
+                      const dedupId = `${e.timestamp}|${e.id || e.title}|${e.event || ""}`;
+                      const ts = typeof e.timestamp === "number" && Number.isFinite(e.timestamp)
+                        ? new Date(e.timestamp * 1000).toLocaleTimeString()
+                        : (e.ts || e.time || "");
+                      const baseText = e.text || (e.title ? (e.detail ? `${e.title}: ${e.detail}` : e.title) : (e.message || String(e)));
+                      const isResolved = e.event === "resolved";
+                      return {
+                        id: dedupId,
+                        ts,
+                        level: isResolved ? "info" : normalizeSeverity(e.severity || e.level || "warn"),
+                        text: isResolved ? `[RESOLVED] ${baseText}` : baseText,
+                      };
+                    })
+                    .filter((e) => {
+                      if (seen.has(e.id)) return false;
+                      seen.add(e.id);
+                      return true;
+                    });
+                  incoming.reverse();
+                  return incoming.length > 0 ? [...incoming, ...prev].slice(0, 50) : prev;
+                });
+              }
+              if (m.poll_ms > 1500) addAnomaly("info", `Slow poll cycle: ${m.poll_ms}ms`, "slow_poll");
 
-              // BeepBeep-style Driving Score update
+              // Time-normalized Driving Score update (smoothed VSS + dt >= 0.4 + gradual recovery)
               const nowMs = Date.now();
               const prevD = prevDriveRef.current;
               const spd = m.speed;
               const rpmVal = m.rpm;
               const thr = m.throttle;
-              if (prevD.t != null && spd != null && prevD.speed != null) {
-                const dt = (nowMs - prevD.t) / 1000.0;
-                if (dt > 0.05 && dt < 3.0) {
-                  const accelMs2 = ((spd - prevD.speed) / 3.6) / dt;
-                  const thrRate = (thr != null && prevD.throttle != null) ? (thr - prevD.throttle) / dt : 0;
-                  const isHarshAccel = accelMs2 > 2.8 || thrRate > 35;
-                  const isHardBrake = accelMs2 < -3.2;
-                  const isHighRpm = rpmVal != null && rpmVal > 3500;
-                  setDriveScore((ds) => {
-                    const harshAccel = ds.harshAccel + (isHarshAccel ? 1 : 0);
-                    const hardBrake = ds.hardBrake + (isHardBrake ? 1 : 0);
-                    const highRpm = ds.highRpm + (isHighRpm ? 1 : 0);
-                    const smoothness = Math.max(0, Math.round(100 - harshAccel * 3 - hardBrake * 4));
-                    const eco = Math.max(0, Math.round(100 - highRpm * 1.5 - harshAccel * 2));
-                    const score = Math.round(smoothness * 0.6 + eco * 0.4);
-                    return { score, smoothness, eco, harshAccel, hardBrake, highRpm };
-                  });
+              const dtStep = prevD.t != null ? Math.min(2.0, Math.max(0, (nowMs - prevD.t) / 1000.0)) : 0;
+              prevD.t = nowMs;
+
+              let harshAccelEvent = 0;
+              let hardBrakeEvent = 0;
+              let highRpmEvent = 0;
+              const highRpmThresh = (profNow.redline_rpm || 6000) * 0.65;
+              const isHighRpmNow = rpmVal != null && rpmVal > highRpmThresh;
+              if (isHighRpmNow && nowMs - prevD.lastHighRpmTs >= 5000) {
+                prevD.lastHighRpmTs = nowMs;
+                highRpmEvent = 1;
+              }
+
+              if (spd != null) {
+                const smoothSpd = prevD.smoothSpeed == null ? spd : (prevD.smoothSpeed * 0.6 + spd * 0.4);
+                prevD.smoothSpeed = smoothSpd;
+                if (prevD.accelT == null) {
+                  prevD.accelT = nowMs;
+                  prevD.accelSpeed = smoothSpd;
+                  prevD.accelThrottle = thr ?? null;
+                } else {
+                  const dtAccel = (nowMs - prevD.accelT) / 1000.0;
+                  if (dtAccel >= 0.4 && dtAccel < 5.0) {
+                    const accelMs2 = ((smoothSpd - prevD.accelSpeed) / 3.6) / dtAccel;
+                    const thrRate = (thr != null && prevD.accelThrottle != null) ? (thr - prevD.accelThrottle) / dtAccel : 0;
+                    if ((accelMs2 > 2.8 || thrRate > 35) && nowMs - prevD.lastHarshTs >= 3000) {
+                      prevD.lastHarshTs = nowMs;
+                      harshAccelEvent = 1;
+                    }
+                    if (accelMs2 < -3.2 && nowMs - prevD.lastBrakeTs >= 3000) {
+                      prevD.lastBrakeTs = nowMs;
+                      hardBrakeEvent = 1;
+                    }
+                    prevD.accelT = nowMs;
+                    prevD.accelSpeed = smoothSpd;
+                    prevD.accelThrottle = thr ?? prevD.accelThrottle;
+                  } else if (dtAccel >= 5.0) {
+                    prevD.accelT = nowMs;
+                    prevD.accelSpeed = smoothSpd;
+                    prevD.accelThrottle = thr ?? null;
+                  }
                 }
               }
-              prevDriveRef.current = { t: nowMs, speed: spd ?? prevD.speed, throttle: thr ?? prevD.throttle };
 
-              // 0-60 / 0-100 km/h Performance Timer
+              if (dtStep > 0 || harshAccelEvent || hardBrakeEvent || highRpmEvent) {
+                setDriveScore((ds) => {
+                  let sm = ds.smoothnessRaw ?? ds.smoothness;
+                  let ec = ds.ecoRaw ?? ds.eco;
+                  if (harshAccelEvent) { sm -= 6; ec -= 4; }
+                  if (hardBrakeEvent) { sm -= 7; }
+                  if (isHighRpmNow) { ec -= 2.5 * dtStep; }
+                  if ((spd ?? 0) > 5 && !harshAccelEvent && !hardBrakeEvent && !isHighRpmNow) {
+                    sm = Math.min(100, sm + 0.4 * dtStep);
+                    ec = Math.min(100, ec + 0.4 * dtStep);
+                  }
+                  sm = Math.max(0, Math.min(100, sm));
+                  ec = Math.max(0, Math.min(100, ec));
+                  const smoothness = Math.round(sm);
+                  const eco = Math.round(ec);
+                  const score = Math.round(sm * 0.6 + ec * 0.4);
+                  return {
+                    score,
+                    smoothness,
+                    eco,
+                    smoothnessRaw: sm,
+                    ecoRaw: ec,
+                    harshAccel: ds.harshAccel + harshAccelEvent,
+                    hardBrake: ds.hardBrake + hardBrakeEvent,
+                    highRpm: ds.highRpm + highRpmEvent,
+                  };
+                });
+              }
+
+              // 0-60 / 0-100 km/h Performance Timer with linear interpolation & auto-abort
               if (spd != null) {
+                const interpCross = (pSpd, pTs, cSpd, cTs, target) => {
+                  if (pSpd != null && pTs != null && cSpd > pSpd && pSpd < target && cSpd >= target) {
+                    return pTs + ((target - pSpd) / (cSpd - pSpd)) * (cTs - pTs);
+                  }
+                  return cTs;
+                };
                 setPerfTimer((pt) => {
                   if (spd <= 1) {
-                    return pt.state === "armed" ? pt : { ...pt, state: "armed", startTs: null, t60: null, t100: null };
+                    if (pt.state === "armed") {
+                      return { ...pt, prevSpd: spd, prevTs: nowMs };
+                    }
+                    return {
+                      ...pt,
+                      state: "armed",
+                      startTs: null,
+                      t60: null,
+                      t100: null,
+                      lastT60: pt.t60 ?? pt.lastT60,
+                      lastT100: pt.t100 ?? pt.lastT100,
+                      prevSpd: spd,
+                      prevTs: nowMs,
+                      peakSpd: 0,
+                      progressPeakSpd: 0,
+                      lastProgressTs: null,
+                    };
                   }
                   if (spd > 1 && pt.state === "armed") {
-                    return { ...pt, state: "running", startTs: nowMs, t60: null, t100: null };
+                    const startTs = interpCross(pt.prevSpd, pt.prevTs, spd, nowMs, 1);
+                    return {
+                      ...pt,
+                      state: "running",
+                      startTs,
+                      t60: null,
+                      t100: null,
+                      prevSpd: spd,
+                      prevTs: nowMs,
+                      peakSpd: spd,
+                      progressPeakSpd: spd,
+                      lastProgressTs: nowMs,
+                    };
                   }
                   if (pt.state === "running" && pt.startTs != null) {
-                    const elapsed = Math.round(((nowMs - pt.startTs) / 1000.0) * 100) / 100;
-                    const t60 = (pt.t60 == null && spd >= 60) ? elapsed : pt.t60;
-                    const t100 = (pt.t100 == null && spd >= 100) ? elapsed : pt.t100;
+                    const nextPeak = Math.max(pt.peakSpd || 0, spd);
+                    const advanced = spd > (pt.progressPeakSpd || 0) + 1;
+                    const nextProgressPeak = advanced ? spd : (pt.progressPeakSpd || 0);
+                    const nextProgressTs = advanced ? nowMs : (pt.lastProgressTs || pt.startTs);
+                    const stalled = (nowMs - nextProgressTs) > 15000 || (nowMs - pt.startTs) > 45000;
+                    const dropped = spd < nextPeak - 10;
+                    if (stalled || dropped) {
+                      return {
+                        ...pt,
+                        state: "idle",
+                        startTs: null,
+                        t60: null,
+                        t100: null,
+                        lastT60: pt.t60 ?? pt.lastT60,
+                        lastT100: pt.t100 ?? pt.lastT100,
+                        prevSpd: spd,
+                        prevTs: nowMs,
+                        peakSpd: 0,
+                        progressPeakSpd: 0,
+                        lastProgressTs: null,
+                      };
+                    }
+                    let t60 = pt.t60;
+                    if (t60 == null && spd >= 60) {
+                      const c60 = interpCross(pt.prevSpd, pt.prevTs, spd, nowMs, 60);
+                      t60 = Math.round(((c60 - pt.startTs) / 1000.0) * 100) / 100;
+                    }
+                    let t100 = pt.t100;
+                    if (t100 == null && spd >= 100) {
+                      const c100 = interpCross(pt.prevSpd, pt.prevTs, spd, nowMs, 100);
+                      t100 = Math.round(((c100 - pt.startTs) / 1000.0) * 100) / 100;
+                    }
                     const best60 = t60 != null ? (pt.best60 == null ? t60 : Math.min(pt.best60, t60)) : pt.best60;
                     const best100 = t100 != null ? (pt.best100 == null ? t100 : Math.min(pt.best100, t100)) : pt.best100;
                     const nextState = t100 != null ? "done" : "running";
-                    return { ...pt, state: nextState, t60, t100, best60, best100 };
+                    return {
+                      ...pt,
+                      state: nextState,
+                      t60,
+                      t100,
+                      lastT60: t100 != null ? t60 : pt.lastT60,
+                      lastT100: t100 != null ? t100 : pt.lastT100,
+                      best60,
+                      best100,
+                      prevSpd: spd,
+                      prevTs: nowMs,
+                      peakSpd: nextPeak,
+                      progressPeakSpd: nextProgressPeak,
+                      lastProgressTs: nextProgressTs,
+                    };
                   }
-                  return pt;
+                  return { ...pt, prevSpd: spd, prevTs: nowMs };
                 });
               }
             }
@@ -561,6 +1147,24 @@
           if (!res.ok) throw new Error(data.detail || "Connection failed");
           setMetrics({});
           setStatus(data);
+          setDtcData(null);
+          dtcDataRef.current = null;
+          prevMilRef.current = false;
+          setStats({});
+          setHistory({ labels: [] });
+          setAnomalies([]);
+          anomalyCooldownRef.current = {};
+          setMode06Data(null);
+          setVin(data.vin || "");
+          setDebouncedAlerts([]);
+          setBackendAlerts(null);
+          ruleStreakRef.current = {};
+          prevBackendAlertIdsRef.current = new Set();
+          setClearArmed(false);
+          setClearAckChecked(false);
+          setClearTyped("");
+          resetDriveScoreState();
+          resetPerfRun();
           setMobileTab("live");
         } catch (e) {
           setErrorMsg("Connection error: " + e.message);
@@ -584,6 +1188,18 @@
           if (!res.ok) throw new Error(data.detail || "Disconnect failed");
           setStatus(data);
           setMetrics({});
+          setVin("");
+          setDtcData(null);
+          dtcDataRef.current = null;
+          setMode06Data(null);
+          setBackendAlerts(null);
+          setDebouncedAlerts([]);
+          ruleStreakRef.current = {};
+          prevBackendAlertIdsRef.current = new Set();
+          prevMilRef.current = false;
+          setClearArmed(false);
+          setClearAckChecked(false);
+          setClearTyped("");
         } catch (e) {
           setErrorMsg("Disconnect error: " + e.message);
         }
@@ -595,21 +1211,7 @@
           const res = await fetch("/api/dtcs");
           const d = await res.json();
           if (!res.ok) throw new Error(d.detail || "Failed to read DTCs");
-          setDtcData(d);
-          const allCodes = [...(d.dtcs || []), ...(d.pending_dtcs || []), ...(d.permanent_dtcs || [])];
-          if (allCodes.length > 0) {
-            const entry = {
-              ts: new Date().toLocaleString(),
-              vehicle,
-              codes: [...new Set(allCodes)],
-              dist: d.dist_since_clear_km ?? null,
-            };
-            setDtcHistory((prev) => {
-              const next = [entry, ...prev].slice(0, 20);
-              try { localStorage.setItem("obd_dtc_history", JSON.stringify(next)); } catch {}
-              return next;
-            });
-          }
+          applyDtcSnapshot(d, vehicle);
         } catch (e) {
           setErrorMsg(e.message);
         }
@@ -633,13 +1235,40 @@
         }
       };
 
+      const readMode06 = async () => {
+        setErrorMsg("");
+        setLoadingMode06(true);
+        try {
+          const res = await fetch("/api/mode06");
+          const d = await res.json();
+          if (!res.ok) throw new Error(d.detail || "Failed to read Mode 06 tests");
+          setMode06Data(d);
+        } catch (e) {
+          setErrorMsg(e.message);
+        } finally {
+          setLoadingMode06(false);
+        }
+      };
+
+      const readVin = async () => {
+        setErrorMsg("");
+        try {
+          const res = await fetch("/api/vin");
+          const d = await res.json();
+          if (!res.ok) throw new Error(d.detail || "Failed to read VIN");
+          setVin(d.vin || d.value || "");
+        } catch (e) {
+          setErrorMsg(e.message);
+        }
+      };
+
       const sendRaw = async (cmdToSend) => {
         const cmd = (cmdToSend || rawCmd).trim().toUpperCase();
         if (!cmd) return;
         const safeAT = new Set(["ATRV", "ATDP", "ATDPN", "ATI", "AT@1", "AT@2"]);
-        const safeHex = /^(01|02|03|07|09|0A|21|22)[0-9A-F]{2,8}$/.test(cmd);
+        const safeHex = /^(03|07|0A|(01|02|03|06|07|09|0A|21|22)[0-9A-F]{2,8})$/.test(cmd);
         if (!safeAT.has(cmd) && !safeHex) {
-          setErrorMsg("Console is strict read-only. Allowed: modes 01/02/03/07/09/0A/21/22 or read-only AT info (ATRV, ATDP, ATI).");
+          setErrorMsg("Console is strict read-only. Allowed: modes 01/02/03/06/07/09/0A/21/22 or read-only AT info (ATRV, ATDP, ATI).");
           return;
         }
         try {
@@ -672,28 +1301,55 @@
         setStats({});
         setHistory({ labels: [] });
         setAnomalies([]);
-        setDriveScore({ score: 100, smoothness: 100, eco: 100, harshAccel: 0, hardBrake: 0, highRpm: 0 });
-        prevDriveRef.current = { t: null, speed: null, throttle: null };
+        anomalyCooldownRef.current = {};
+        setDebouncedAlerts([]);
+        setBackendAlerts(null);
+        ruleStreakRef.current = {};
+        prevBackendAlertIdsRef.current = new Set();
+        resetDriveScoreState();
       };
 
       const resetPerfRun = () => {
-        setPerfTimer({ state: "idle", startTs: null, t60: null, t100: null, best60: null, best100: null });
+        setPerfTimer({
+          state: "idle",
+          startTs: null,
+          t60: null,
+          t100: null,
+          lastT60: null,
+          lastT100: null,
+          best60: null,
+          best100: null,
+          prevSpd: null,
+          prevTs: null,
+          peakSpd: 0,
+          progressPeakSpd: 0,
+          lastProgressTs: null,
+        });
       };
 
       const updatePetrolPrice = async (val) => {
-        const num = parseFloat(val);
-        setPetrolPrice(val);
-        if (!isNaN(num) && num > 0) {
-          try {
-            const res = await fetch("/api/fuel_config", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ petrol_price_inr: num }),
-            });
-            if (!res.ok) throw new Error("Failed to update petrol price");
-          } catch (e) {
-            setErrorMsg(e.message);
+        const trimmed = String(val ?? "").trim();
+        const num = parseFloat(trimmed);
+        if (trimmed === "" || !Number.isFinite(num) || num <= 0) {
+          setPetrolPrice(confirmedPetrolPrice);
+          return;
+        }
+        setPetrolPrice(num);
+        try {
+          const res = await fetch("/api/fuel_config", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ petrol_price_inr: num }),
+          });
+          if (!res.ok) throw new Error("Failed to update petrol price");
+          const d = await res.json();
+          if (d.petrol_price_inr != null) {
+            setConfirmedPetrolPrice(d.petrol_price_inr);
+            setPetrolPrice(d.petrol_price_inr);
           }
+        } catch (e) {
+          setErrorMsg(e.message);
+          setPetrolPrice(confirmedPetrolPrice);
         }
       };
 
@@ -702,150 +1358,43 @@
           const res = await fetch("/api/trip/reset", { method: "POST" });
           if (!res.ok) throw new Error("Failed to reset trip");
           setMetrics((prev) => ({ ...prev, trip_km: 0, trip_fuel_l: 0, trip_avg_kml: 0, trip_cost_inr: 0 }));
+          resetDriveScoreState();
         } catch (e) {
           setErrorMsg(e.message);
         }
       };
 
       const redFlags = useMemo(() => {
-        const flags = [];
-        const sp = activeProfile.specs || {};
-        const trimLimit = sp.fuel_trim_warn_pct ?? 10;
-        const coolantMax = sp.coolant_max ?? 102;
-        const coolantMin = sp.coolant_normal_min ?? 75;
-        const iatWarn = sp.iat_warn_c ?? (activeProfile.has_turbo ? 72 : 60);
-
-        if (metrics.ltft != null && Math.abs(metrics.ltft) > trimLimit) {
-          flags.push({
-            severity: "warn",
-            title: `Long Fuel Trim: ${metrics.ltft}% (normal ±${trimLimit}%)`,
-            description: metrics.ltft > 0
-              ? "ECU is adding extra fuel long-term (lean compensation). Check for vacuum/PCV leaks, fuel delivery, E20 blend, or O2 bias."
-              : "ECU is pulling fuel long-term (rich running). Check air filter, leaky injectors, or O2 sensor.",
-          });
-        }
-        if (metrics.stft != null && Math.abs(metrics.stft) > trimLimit) {
-          flags.push({
-            severity: "warn",
-            title: `Short Fuel Trim: ${metrics.stft}% (normal ±${trimLimit}%)`,
-            description: "ECU is making large real-time fuel corrections right now.",
-          });
-        }
-        if (metrics.coolant_temp != null && metrics.coolant_temp > coolantMax) {
-          flags.push({
-            severity: "error",
-            title: `High Coolant Temp: ${metrics.coolant_temp} °C (max ${coolantMax} °C)`,
-            description: "Engine is running hot. Check radiator fan operation, coolant level, and thermostat.",
-          });
-        } else if (metrics.run_time_s != null && metrics.run_time_s > 180 && metrics.coolant_temp != null && metrics.coolant_temp < coolantMin - 10) {
-          flags.push({
-            severity: "warn",
-            title: `Low Coolant Temp: ${metrics.coolant_temp} °C after 3+ min`,
-            description: "Engine is slow to warm up. Thermostat may be stuck open, hurting fuel economy and PUC.",
-          });
-        }
-        if (metrics.intake_temp != null && metrics.intake_temp > iatWarn) {
-          flags.push({
-            severity: "warn",
-            title: `High Intake Air Temp: ${metrics.intake_temp} °C (>${iatWarn} °C for ${sp.aspiration || "engine"})`,
-            description: activeProfile.has_turbo
-              ? "Post-intercooler air is hot (heat soak or intercooler inefficiency); check if it drops while cruising."
-              : "Engine-bay heat soak or restricted intake airflow; check if temp drops once moving.",
-          });
-        }
-        if (!activeProfile.has_turbo && metrics.map_kpa != null) {
-          const idleMapMax = sp.idle_map_max_kpa ?? 42;
-          if ((metrics.speed ?? 0) <= 2 && (metrics.rpm ?? 0) > 400 && (metrics.rpm ?? 0) < 1100 && metrics.map_kpa > idleMapMax) {
-            flags.push({
-              severity: "warn",
-              title: `High NA Idle MAP: ${metrics.map_kpa} kPa (normal ≤${idleMapMax} kPa)`,
-              description: "Weak idle vacuum on a naturally aspirated engine suggests a vacuum leak, misfire, or valve-timing issue.",
-            });
-          }
-          if (metrics.baro_kpa != null && metrics.map_kpa > metrics.baro_kpa + 8) {
-            flags.push({
-              severity: "error",
-              title: `MAP exceeds Baro on NA engine (${metrics.map_kpa} vs ${metrics.baro_kpa} kPa)`,
-              description: "Naturally aspirated engine cannot build boost; suspect a faulty MAP or Baro sensor.",
-            });
-          }
-        }
-        if (activeProfile.has_turbo && metrics.boost_psi != null && sp.max_boost_psi && metrics.boost_psi > sp.max_boost_psi) {
-          flags.push({
-            severity: "error",
-            title: `Turbo Overboost: ${metrics.boost_psi} psi (limit ${sp.max_boost_psi} psi)`,
-            description: "Boost exceeds stock limit; check wastegate actuator or boost control solenoid.",
-          });
-        }
-        if (sp.injection === "GDI" && metrics.rail_pressure_kpa != null && (metrics.rpm ?? 0) > 400) {
-          if (sp.rail_idle_min_kpa && metrics.rail_pressure_kpa < sp.rail_idle_min_kpa) {
-            flags.push({
-              severity: "error",
-              title: `Low GDI Fuel Rail Pressure: ${metrics.rail_pressure_kpa} kPa (<${sp.rail_idle_min_kpa} kPa)`,
-              description: "High-pressure fuel rail is below idle minimum; check HPFP, in-tank pump, or fuel filter.",
-            });
-          } else if (sp.rail_max_kpa && metrics.rail_pressure_kpa > sp.rail_max_kpa) {
-            flags.push({
-              severity: "error",
-              title: `High GDI Fuel Rail Pressure: ${metrics.rail_pressure_kpa} kPa (>${sp.rail_max_kpa} kPa)`,
-              description: "Rail pressure exceeds normal GDI ceiling; check rail pressure sensor or spill valve.",
-            });
-          }
-        }
-        if ((metrics.speed ?? 0) <= 1 && (metrics.coolant_temp ?? 0) >= 75 && metrics.rpm != null && sp.idle_rpm_min && sp.idle_rpm_max) {
-          if (metrics.rpm < sp.idle_rpm_min - 80 || metrics.rpm > sp.idle_rpm_max + 200) {
-            flags.push({
-              severity: "warn",
-              title: `Abnormal Warm Idle RPM: ${Math.round(metrics.rpm)} rpm (expected ${sp.idle_rpm_min}–${sp.idle_rpm_max})`,
-              description: "Warm idle speed is outside the preset range; check for vacuum leaks, throttle body dirt, or AC load.",
-            });
-          }
-        }
-        if (metrics.battery_v != null && (metrics.battery_v < 12.2 || metrics.battery_v > 14.8)) {
-          flags.push({
-            severity: "error",
-            title: `Battery Voltage: ${metrics.battery_v} V (normal running 13.5–14.5 V)`,
-            description: metrics.battery_v < 12.2
-              ? "Low voltage indicates a weak battery or alternator not charging."
-              : "High voltage indicates alternator overcharging.",
-          });
-        }
-        if (metrics.o2_b1s2 != null && metrics.o2_b1s2 >= 1.27) {
-          flags.push({
-            severity: "warn",
-            title: `Post-Cat O2 (0115): ${metrics.o2_b1s2} V (normal 0.1–0.9 V)`,
-            description: "No valid rear O2 signal (unplugged/faulty rear sensor, or single-O2 ECU calibration).",
-          });
-        }
-        if (metrics.speed != null && metrics.rpm != null && metrics.speed > 5 && metrics.rpm === 0) {
-          flags.push({
-            severity: "error",
-            title: `Sensor mismatch: ${metrics.speed} km/h at 0 rpm`,
-            description: "Vehicle speed is non-zero while engine RPM reads 0.",
-          });
-        }
-        if (dtcData?.dtcs?.length) {
-          flags.push({
-            severity: "error",
-            title: `Stored Fault Codes: ${dtcData.dtcs.join(", ")}`,
-            description: dtcData.dtcs.map((c) => `${c}: ${explainDTC(c)}`).join(" | "),
-          });
-        }
-        if (dtcData?.monitors?.some((m) => m.name === "Catalyst" && !m.ready)) {
-          flags.push({
-            severity: "info",
-            title: "Catalyst readiness monitor: Incomplete",
-            description: "ECU has not completed its catalytic converter check yet (relevant for PUC).",
-          });
-        }
-        return flags;
-      }, [metrics, dtcData, activeProfile]);
+        const metricFlags = backendAlerts != null
+          ? backendAlerts.map((a) => ({
+              severity: normalizeSeverity(a.severity || a.level || "warn"),
+              title: a.title || a.text || a.message || "Alert",
+              description: a.description || a.detail || "",
+            }))
+          : debouncedAlerts.map((r) => ({ ...r, severity: normalizeSeverity(r.severity) }));
+        const dtcFlags = evaluateMetricRules({}, activeProfile, dtcData);
+        return [...metricFlags, ...dtcFlags];
+      }, [backendAlerts, debouncedAlerts, dtcData, activeProfile]);
 
       const shareSnapshot = async () => {
         const rawPids = visiblePids.filter((p) => p.pid !== "CALC" && metrics[p.key] != null);
+        const computedKeys = [
+          { key: "boost_psi", label: "Turbo Boost", unit: "psi" },
+          { key: "fuel_lph", label: "Fuel Burn Rate", unit: "L/h" },
+          { key: "inst_kml", label: "Instant Fuel Economy", unit: "km/L" },
+          { key: "trip_km", label: "Trip Distance", unit: "km" },
+          { key: "trip_fuel_l", label: "Trip Fuel Used", unit: "L" },
+          { key: "trip_avg_kml", label: "Trip Avg Economy", unit: "km/L" },
+        ];
+        const computedLines = computedKeys
+          .filter((c) => metrics[c.key] != null)
+          .map((c) => `- ${c.label}: ${formatPidValue(c.key, metrics[c.key])} ${c.unit}`);
+        const mode06Tests = Array.isArray(mode06Data) ? mode06Data : (mode06Data?.tests || []);
+        const mode06Failed = mode06Tests.filter((t) => t.passed === false || t.pass === false || t.ok === false);
         const lines = [
           `# OBD2 Raw Telemetry Snapshot`,
           `- Vehicle: ${activeProfile.name} (${activeProfile.displacement_l || "?"} L)`,
+          ...(vin ? [`- VIN (0902): ${vin}`] : []),
           `- Timestamp: ${new Date().toISOString()}`,
           `- Connection: ${status.connected ? `${status.mode.toUpperCase()} | ${status.elm_version || "ELM327"} | ${status.protocol || "Auto"}` : "Disconnected"}`,
           `- Supported PIDs (${status.supported_pid_count || 0}): ${(status.supported_pids || []).join(", ") || "N/A"}`,
@@ -858,6 +1407,14 @@
                 return `- ${p.pid} ${p.label}: ${metrics[p.key]} ${p.unit}${rng}`;
               })
             : ["- No live readings captured yet."]),
+          ``,
+          `## Computed Metrics`,
+          ...(computedLines.length ? computedLines : ["- No computed metrics available yet."]),
+          ``,
+          `## Active Alerts & Red Flags`,
+          ...(redFlags.length
+            ? redFlags.map((f) => `- [${String(f.severity || "warn").toUpperCase()}] ${f.title}${f.description ? ` — ${f.description}` : ""}`)
+            : ["- No active red flags."]),
           ``,
           `## Faults & Readiness (Raw ECU)`,
         ];
@@ -877,6 +1434,12 @@
           }
         } else {
           lines.push(`- Fault codes not queried yet in this session.`);
+        }
+        if (mode06Data) {
+          lines.push(`- Mode 06 On-Board Tests: ${mode06Tests.length} total (${mode06Tests.length - mode06Failed.length} passed, ${mode06Failed.length} failed)`);
+          for (const t of mode06Failed) {
+            lines.push(`  - FAIL TID ${t.tid || t.test_id || "?"} ${t.component || t.name || ""}: val=${t.value ?? t.val ?? "?"} (min ${t.min ?? "?"}, max ${t.max ?? "?"})`);
+          }
         }
         const report = lines.join("\n");
 
@@ -902,10 +1465,12 @@
           showToast("Snapshot copied to clipboard");
         } catch {
           const blob = new Blob([report], { type: "text/markdown" });
+          const url = URL.createObjectURL(blob);
           const a = document.createElement("a");
-          a.href = URL.createObjectURL(blob);
+          a.href = url;
           a.download = `obd2_snapshot_${vehicle}.md`;
           a.click();
+          setTimeout(() => URL.revokeObjectURL(url), 1000);
           showToast("Downloaded snapshot .md");
         }
       };
@@ -940,6 +1505,20 @@
                   {metrics.hz != null ? metrics.hz.toFixed(1) : "--"} Hz
                 </span>
               )}
+              <button
+                onClick={() => setAlertSound((s) => !s)}
+                aria-pressed={alertSound}
+                title={alertSound ? "Alert sound ON" : "Alert sound OFF"}
+                aria-label={alertSound ? "Disable alert sound" : "Enable alert sound"}
+                className={`inline-flex items-center gap-1 px-2.5 h-10 rounded-lg text-[11px] font-medium border ${
+                  alertSound
+                    ? "bg-amber-950/60 border-amber-600/70 text-amber-200"
+                    : "bg-transparent border-transparent hover:bg-slate-800/60 text-slate-400 hover:text-slate-200"
+                }`}
+              >
+                <span aria-hidden="true">{alertSound ? "🔔" : "🔕"}</span>
+                <span className="hidden sm:inline">Alert sound</span>
+              </button>
               <button
                 onClick={shareSnapshot}
                 title="Share raw telemetry snapshot"
@@ -992,6 +1571,36 @@
               </button>
             ))}
           </nav>
+
+          {/* Persistent Compact Fault Banner (visible across all tabs when error alert / MIL / active DTC) */}
+          {(redFlags.some((f) => normalizeSeverity(f.severity) === "error") || dtcData?.mil_on || (dtcData?.dtcs?.length || 0) > 0 || (dtcData?.permanent_dtcs?.length || 0) > 0) && (() => {
+            const firstErr = redFlags.find((f) => normalizeSeverity(f.severity) === "error");
+            const dtcCount = (dtcData?.dtcs?.length || 0) + (dtcData?.permanent_dtcs?.length || 0);
+            return (
+              <div role="alert" className="bg-rose-950/80 border border-rose-600/80 text-rose-100 px-3 py-2 rounded-xl text-xs flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="w-2 h-2 rounded-full bg-rose-400 animate-pulse flex-shrink-0" />
+                  <span className="font-semibold truncate">
+                    {firstErr ? firstErr.title : (dtcData?.mil_on ? "Check Engine Light (MIL) ON" : `${dtcCount} Active Fault Code(s)`)}
+                  </span>
+                </div>
+                <div className="flex items-center gap-1.5 flex-shrink-0">
+                  <button
+                    onClick={() => { setMobileTab("debug"); setRightTab("anomalies"); }}
+                    className="px-2.5 py-1 rounded-md bg-rose-900/80 hover:bg-rose-800 border border-rose-600/70 text-[11px] font-medium"
+                  >
+                    Debug Alerts
+                  </button>
+                  <button
+                    onClick={() => setMobileTab("faults")}
+                    className="px-2.5 py-1 rounded-md bg-rose-900/80 hover:bg-rose-800 border border-rose-600/70 text-[11px] font-medium"
+                  >
+                    Faults
+                  </button>
+                </div>
+              </div>
+            );
+          })()}
 
           <main className="space-y-3 md:space-y-4">
           {/* Connection & Vehicle Setup (always visible on md+, dedicated Setup tab on mobile) */}
@@ -1129,11 +1738,12 @@
                 <div className="text-lg md:text-xl font-bold font-mono text-rose-400">
                   ₹ {metrics.trip_cost_inr != null ? metrics.trip_cost_inr.toFixed(2) : "0.00"}
                 </div>
-                <div className="text-[11px] font-mono text-slate-400">at ₹{petrolPrice}/L</div>
+                <div className="text-[11px] font-mono text-slate-400">at ₹{confirmedPetrolPrice}/L</div>
               </div>
               <div className="flex items-center gap-1.5 text-xs">
                 <label htmlFor="petrol-price" className="text-slate-400">₹/L</label>
                 <input
+                  ref={petrolInputRef}
                   id="petrol-price"
                   type="number"
                   min="1"
@@ -1193,14 +1803,18 @@
                     <div>
                       <div className="text-[11px] text-slate-400">0–60 km/h</div>
                       <div className="text-xl font-bold text-sky-400">
-                        {perfTimer.t60 != null ? `${perfTimer.t60.toFixed(2)}s` : (perfTimer.best60 != null ? `${perfTimer.best60.toFixed(2)}s` : "--")}
+                        {(perfTimer.t60 ?? (perfTimer.state === "running" ? null : perfTimer.lastT60)) != null
+                          ? `${(perfTimer.t60 ?? perfTimer.lastT60).toFixed(2)}s`
+                          : "--"}
                       </div>
                       {perfTimer.best60 != null && <div className="text-[10px] text-slate-400">Best {perfTimer.best60.toFixed(2)}s</div>}
                     </div>
                     <div>
                       <div className="text-[11px] text-slate-400">0–100 km/h</div>
                       <div className="text-xl font-bold text-emerald-400">
-                        {perfTimer.t100 != null ? `${perfTimer.t100.toFixed(2)}s` : (perfTimer.best100 != null ? `${perfTimer.best100.toFixed(2)}s` : "--")}
+                        {(perfTimer.t100 ?? (perfTimer.state === "running" ? null : perfTimer.lastT100)) != null
+                          ? `${(perfTimer.t100 ?? perfTimer.lastT100).toFixed(2)}s`
+                          : "--"}
                       </div>
                       {perfTimer.best100 != null && <div className="text-[10px] text-slate-400">Best {perfTimer.best100.toFixed(2)}s</div>}
                     </div>
@@ -1220,9 +1834,9 @@
 
             {/* Out-of-normal & Inconsistent Readings (shown at bottom of Live tab when detected) */}
             {redFlags.length > 0 && (
-              <div className={`bg-panel border rounded-xl p-3.5 space-y-2 ${redFlags.some((f) => f.severity === "error") ? "border-rose-700/70" : "border-amber-700/60"}`}>
+              <div className={`bg-panel border rounded-xl p-3.5 space-y-2 ${redFlags.some((f) => normalizeSeverity(f.severity) === "error") ? "border-rose-700/70" : "border-amber-700/60"}`}>
                 <div className="flex items-center justify-between">
-                  <span className={`text-xs font-semibold ${redFlags.some((f) => f.severity === "error") ? "text-rose-300" : "text-amber-300"}`}>
+                  <span className={`text-xs font-semibold ${redFlags.some((f) => normalizeSeverity(f.severity) === "error") ? "text-rose-300" : "text-amber-300"}`}>
                     Out-of-normal readings detected ({redFlags.length})
                   </span>
                 </div>
@@ -1230,7 +1844,7 @@
                   {redFlags.map((f, idx) => (
                     <div
                       key={idx}
-                      className={`rounded-lg p-2.5 border text-xs ${SEVERITY_STYLES[f.severity] || SEVERITY_STYLES.warn}`}
+                      className={`rounded-lg p-2.5 border text-xs ${SEVERITY_STYLES[normalizeSeverity(f.severity)] || SEVERITY_STYLES.warn}`}
                     >
                       <div className="font-semibold">{f.title}</div>
                       <div className="text-[11px] opacity-90 mt-0.5">{f.description}</div>
@@ -1391,7 +2005,7 @@
                     <div className="space-y-1.5">
                       <div className="text-amber-300 font-semibold">Active red flags</div>
                       {redFlags.map((f, idx) => (
-                        <div key={idx} className={`px-2.5 py-1.5 rounded-lg border ${SEVERITY_STYLES[f.severity] || SEVERITY_STYLES.warn}`}>
+                        <div key={idx} className={`px-2.5 py-1.5 rounded-lg border ${SEVERITY_STYLES[normalizeSeverity(f.severity)] || SEVERITY_STYLES.warn}`}>
                           <div className="font-semibold">{f.title}</div>
                           <div className="text-[11px] opacity-90">{f.description}</div>
                         </div>
@@ -1402,15 +2016,18 @@
                     <div className="text-slate-400">No red flags or alerts.</div>
                   ) : (
                     <div className="space-y-1 font-mono">
-                      {anomalies.map((a, idx) => (
-                        <div key={idx} className="px-2.5 py-1.5 rounded-lg bg-slatebg border border-borderc flex gap-2">
-                          <span className="text-slate-400">{a.ts}</span>
-                          <span className={a.level === "error" ? "text-rose-400" : a.level === "warn" ? "text-amber-400" : "text-sky-400"}>
-                            [{a.level.toUpperCase()}]
-                          </span>
-                          <span className="text-slate-200">{a.text}</span>
-                        </div>
-                      ))}
+                      {anomalies.map((a, idx) => {
+                        const lvl = normalizeSeverity(a.level);
+                        return (
+                          <div key={a.id || idx} className="px-2.5 py-1.5 rounded-lg bg-slatebg border border-borderc flex gap-2">
+                            <span className="text-slate-400">{a.ts}</span>
+                            <span className={lvl === "error" ? "text-rose-400" : lvl === "warn" ? "text-amber-400" : "text-sky-400"}>
+                              [{lvl.toUpperCase()}]
+                            </span>
+                            <span className="text-slate-200">{a.text}</span>
+                          </div>
+                        );
+                      })}
                     </div>
                   )}
                 </div>
@@ -1606,6 +2223,79 @@
             ) : (
               <div className="text-xs text-slate-400">No fault data yet. Connect and click Read codes (safe).</div>
             )}
+
+            {/* VIN (0902) & Mode 06 On-Board Monitoring Tests */}
+            <div className="border-t border-borderc pt-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="text-xs">
+                  <span className="text-slate-400">VIN (0902): </span>
+                  <span className="font-mono text-slate-100">{vin || "--"}</span>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    onClick={readVin}
+                    disabled={!status.connected}
+                    className="bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-200 px-3 py-1.5 rounded-lg text-xs min-h-[34px] disabled:opacity-40"
+                  >
+                    Read VIN (0902)
+                  </button>
+                  <button
+                    onClick={readMode06}
+                    disabled={!status.connected || loadingMode06}
+                    className="bg-sky-800 hover:bg-sky-700 text-white px-3 py-1.5 rounded-lg text-xs font-medium min-h-[34px] disabled:opacity-40"
+                  >
+                    {loadingMode06 ? "Reading Mode 06..." : "Mode 06 On-Board Tests"}
+                  </button>
+                </div>
+              </div>
+
+              {mode06Data && (() => {
+                const tests = Array.isArray(mode06Data) ? mode06Data : (mode06Data.tests || []);
+                return tests.length > 0 ? (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-xs font-mono">
+                      <thead className="text-slate-400 border-b border-borderc">
+                        <tr>
+                          <th className="text-left py-1.5 pr-2">MID / TID</th>
+                          <th className="text-left py-1.5 pr-2">Component</th>
+                          <th className="text-right py-1.5 pr-2">Value</th>
+                          <th className="text-right py-1.5 pr-2">Min / Max</th>
+                          <th className="text-right py-1.5">Status</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-800/70">
+                        {tests.map((t, idx) => {
+                          const passed = t.passed ?? t.pass ?? t.ok;
+                          const testId = t.mid ? `${t.mid} / ${t.tid || "--"}` : (t.tid || t.test_id || "--");
+                          const component = t.component || t.name || (t.uasid ? `UASID ${t.uasid}` : "--");
+                          return (
+                            <tr key={idx} className="hover:bg-slate-800/40">
+                              <td className="py-1.5 pr-2 text-slate-300">{testId}</td>
+                              <td className="py-1.5 pr-2 font-sans text-slate-200">{component}</td>
+                              <td className="py-1.5 pr-2 text-right text-sky-300">{t.value ?? t.val ?? "--"}</td>
+                              <td className="py-1.5 pr-2 text-right text-slate-400">{t.min ?? "--"} / {t.max ?? "--"}</td>
+                              <td className="py-1.5 text-right">
+                                <span className={`px-2 py-0.5 rounded text-[10px] font-semibold border ${
+                                  passed === false
+                                    ? "bg-rose-950 border-rose-700 text-rose-300"
+                                    : passed === true
+                                      ? "bg-emerald-950 border-emerald-700 text-emerald-300"
+                                      : "bg-slate-800 border-slate-600 text-slate-300"
+                                }`}>
+                                  {passed === false ? "FAIL" : passed === true ? "PASS" : "N/A"}
+                                </span>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : (
+                  <div className="text-xs text-slate-400">No Mode 06 test results returned by ECU.</div>
+                );
+              })()}
+            </div>
           </div>
           </main>
         </div>

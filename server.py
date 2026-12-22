@@ -1,6 +1,7 @@
 import asyncio
+from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Set
+from typing import Any, AsyncIterator, Dict, List, Optional, Set
 
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse
@@ -23,6 +24,21 @@ session = OBD2Session()
 ws_clients: Set[WebSocket] = set()
 poll_task: Optional[asyncio.Task] = None
 conn_lock = asyncio.Lock()
+_diag_lock = asyncio.Lock()
+_io_lock = asyncio.Lock()
+_poll_run = asyncio.Event()
+_poll_run.set()
+
+
+@asynccontextmanager
+async def _pause_polling() -> AsyncIterator[None]:
+    async with _diag_lock:
+        _poll_run.clear()
+        try:
+            async with _io_lock:
+                yield
+        finally:
+            _poll_run.set()
 
 
 class ConnectRequest(BaseModel):
@@ -56,10 +72,15 @@ async def _poll_loop() -> None:
 
     tick = 0
     last_t = time.monotonic()
+    last_mil_state: Optional[tuple[bool, int]] = None
     while session.is_connected:
         try:
-            fast_only = (tick % 6) != 0
-            metrics = await session.poll_live(fast_only=fast_only)
+            await _poll_run.wait()
+            if not session.is_connected:
+                break
+            async with _io_lock:
+                fast_only = (tick % 6) != 0
+                metrics = await session.poll_live(fast_only=fast_only)
             now = time.monotonic()
             dt = max(0.001, now - last_t)
             last_t = now
@@ -71,6 +92,20 @@ async def _poll_loop() -> None:
                     "metrics": metrics,
                 }
             )
+            if tick == 5 or (tick > 0 and tick % 60 == 0):
+                await _poll_run.wait()
+                if not session.is_connected:
+                    break
+                dtcs = None
+                async with _io_lock:
+                    mil_status = await session.read_mil_status()
+                    if mil_status is not None:
+                        cur_state = (bool(mil_status["mil_on"]), int(mil_status["dtc_count"]))
+                        if cur_state != last_mil_state:
+                            last_mil_state = cur_state
+                            dtcs = await session.read_dtcs()
+                if dtcs is not None:
+                    await _broadcast({"type": "dtcs", "data": dtcs})
             tick += 1
         except asyncio.CancelledError:
             break
@@ -174,7 +209,8 @@ async def disconnect_adapter() -> Dict[str, Any]:
 @app.get("/api/dtcs")
 async def get_dtcs() -> Dict[str, Any]:
     try:
-        return await session.read_dtcs()
+        async with _pause_polling():
+            return await session.read_dtcs()
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -182,8 +218,27 @@ async def get_dtcs() -> Dict[str, Any]:
 @app.post("/api/dtcs/clear")
 async def clear_dtcs() -> Dict[str, Any]:
     try:
-        raw = await session.clear_dtcs()
+        async with _pause_polling():
+            raw = await session.clear_dtcs()
         return {"cleared": True, "raw": raw}
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.get("/api/mode06")
+async def get_mode06() -> Dict[str, Any]:
+    try:
+        async with _pause_polling():
+            return await session.read_mode06()
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.get("/api/vin")
+async def get_vin() -> Dict[str, Any]:
+    try:
+        async with _pause_polling():
+            return await session.read_vin()
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -195,10 +250,12 @@ async def run_raw_command(req: RawCommandRequest) -> Dict[str, Any]:
 
     cmd = req.cmd.strip().upper()
     safe_at = {"ATRV", "ATDP", "ATDPN", "ATI", "AT@1", "AT@2"}
-    if cmd not in safe_at and not re.fullmatch(r"(01|02|03|07|09|0A|21|22)[0-9A-F]{2,8}", cmd):
+    if cmd not in safe_at and not re.fullmatch(
+        r"^(03|07|0A|(01|02|03|06|07|09|0A|21|22)[0-9A-F]{2,8})$", cmd
+    ):
         raise HTTPException(
             status_code=400,
-            detail="Console is strict read-only (allowed: 01/02/03/07/09/0A/21/22 or ATRV/ATDP/ATI).",
+            detail="Console is strict read-only (allowed: 01/02/03/06/07/09/0A/21/22 or ATRV/ATDP/ATI).",
         )
 
     t0 = time.monotonic()

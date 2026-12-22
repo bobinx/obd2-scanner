@@ -142,17 +142,19 @@ final class BLEOBDManager: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
     }
 
     func sendCommand(_ cmd: String, timeout: TimeInterval = 2.0) async throws -> String {
-        while isCmdInFlight {
+        if isCmdInFlight {
             await withCheckedContinuation { (waiter: CheckedContinuation<Void, Never>) in
                 cmdQueueWaiters.append(waiter)
             }
+        } else {
+            isCmdInFlight = true
         }
-        isCmdInFlight = true
         defer {
-            isCmdInFlight = false
             if !cmdQueueWaiters.isEmpty {
                 let next = cmdQueueWaiters.removeFirst()
                 next.resume()
+            } else {
+                isCmdInFlight = false
             }
         }
 
@@ -171,10 +173,11 @@ final class BLEOBDManager: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
             timer.schedule(deadline: .now() + timeout)
             timer.setEventHandler { [weak self] in
                 guard let self else { return }
-                let str = String(data: self.rxBuffer, encoding: .ascii)?
-                    .replacingOccurrences(of: ">", with: "")
-                    .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                self.finishCmd(with: .success(str))
+                let partial = Self.decodeRX(self.rxBuffer)
+                let msg = partial.isEmpty
+                    ? "OBD2 command '\(cmd)' timed out"
+                    : "OBD2 command '\(cmd)' timed out (partial: \(partial))"
+                self.finishCmd(with: .failure(NSError(domain: "BLEOBD", code: 11, userInfo: [NSLocalizedDescriptionKey: msg])))
             }
             self.cmdTimer = timer
             timer.resume()
@@ -182,6 +185,12 @@ final class BLEOBDManager: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
             let writeType: CBCharacteristicWriteType = wc.properties.contains(.write) ? .withResponse : .withoutResponse
             p.writeValue(payload, for: wc, type: writeType)
         }
+    }
+
+    private static func decodeRX(_ data: Data) -> String {
+        String(decoding: data.filter { $0 < 0x80 }, as: UTF8.self)
+            .replacingOccurrences(of: ">", with: "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     private func finishConnect(with result: Result<Void, Error>) {
@@ -318,9 +327,7 @@ final class BLEOBDManager: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
             guard peripheral == self.activePeripheral else { return }
             self.rxBuffer.append(data)
             if self.rxBuffer.contains(0x3E) { // '>'
-                let str = String(data: self.rxBuffer, encoding: .ascii)?
-                    .replacingOccurrences(of: ">", with: "")
-                    .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                let str = Self.decodeRX(self.rxBuffer)
                 self.finishCmd(with: .success(str))
             }
         }
