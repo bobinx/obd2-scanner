@@ -241,6 +241,9 @@
       const [dtcHistory, setDtcHistory] = useState(() => {
         try { return JSON.parse(localStorage.getItem("obd_dtc_history") || "[]"); } catch { return []; }
       });
+      const [clearArmed, setClearArmed] = useState(false);
+      const [clearAckChecked, setClearAckChecked] = useState(false);
+      const [clearTyped, setClearTyped] = useState("");
 
       const addAnomaly = (level, text) => {
         const ts = new Date().toLocaleTimeString();
@@ -406,10 +409,16 @@
       };
 
       const clearDTCs = async () => {
-        if (!confirm("Clear stored fault codes and reset MIL?")) return;
+        if (!clearAckChecked || clearTyped.trim().toUpperCase() !== "CLEAR") {
+          setErrorMsg("Check the acknowledgement box and type CLEAR to proceed.");
+          return;
+        }
         try {
           const res = await fetch("/api/dtcs/clear", { method: "POST" });
           if (!res.ok) throw new Error("Failed to clear DTCs");
+          setClearArmed(false);
+          setClearAckChecked(false);
+          setClearTyped("");
           await readDTCs();
         } catch (e) {
           setErrorMsg(e.message);
@@ -419,6 +428,10 @@
       const sendRaw = async (cmdToSend) => {
         const cmd = (cmdToSend || rawCmd).trim();
         if (!cmd) return;
+        if (cmd.toUpperCase().startsWith("04")) {
+          setErrorMsg("Mode 04 clears ECU codes. Use the dedicated Clear codes section with double confirmation.");
+          return;
+        }
         try {
           const res = await fetch("/api/raw", {
             method: "POST",
@@ -792,7 +805,6 @@
               <div className="flex flex-wrap gap-1.5 border-b border-borderc pb-2.5 mb-3">
                 {[
                   { id: "pids", label: "PIDs" },
-                  { id: "dtc", label: "Faults" },
                   { id: "anomalies", label: `Alerts (${redFlags.length + anomalies.length})` },
                   { id: "console", label: "Console" },
                 ].map((t) => (
@@ -856,82 +868,6 @@
                       })}
                     </tbody>
                   </table>
-                </div>
-              )}
-
-              {rightTab === "dtc" && (
-                <div className="space-y-3 text-xs">
-                  <div className="flex gap-2">
-                    <button onClick={readDTCs} className="bg-sky-700 hover:bg-sky-600 text-white px-3 py-1.5 rounded-md font-medium">
-                      Read codes
-                    </button>
-                    <button onClick={clearDTCs} className="bg-rose-900/70 hover:bg-rose-800 border border-rose-700 text-rose-100 px-3 py-1.5 rounded-md">
-                      Clear codes
-                    </button>
-                  </div>
-                  {dtcData ? (
-                    <div className="space-y-3 overflow-auto max-h-64">
-                      <div className="flex flex-wrap gap-2">
-                        <span className={`px-2 py-1 rounded border ${dtcData.mil_on ? "bg-rose-950 border-rose-700 text-rose-300" : "bg-emerald-950 border-emerald-700 text-emerald-300"}`}>
-                          MIL: {dtcData.mil_on ? "ON" : "OFF"}
-                        </span>
-                        <span className="px-2 py-1 rounded bg-slatebg border border-borderc">
-                          Stored: {dtcData.dtcs?.length || 0} | Pending: {dtcData.pending_dtcs?.length || 0} | Perm: {dtcData.permanent_dtcs?.length || 0}
-                        </span>
-                      </div>
-                      {(dtcData.dist_since_clear_km != null || dtcData.warmups_since_clear != null) && (
-                        <div className="px-2.5 py-1.5 rounded bg-slatebg border border-borderc text-slate-300">
-                          Last cleared: <strong>{dtcData.dist_since_clear_km ?? "?"} km</strong> ago ({dtcData.warmups_since_clear ?? "?"} warm-ups)
-                        </div>
-                      )}
-                      {[
-                        { title: "Stored codes (03)", list: dtcData.dtcs || [] },
-                        { title: "Pending codes (07)", list: dtcData.pending_dtcs || [] },
-                        { title: "Permanent codes (0A)", list: dtcData.permanent_dtcs || [] },
-                      ].map((grp) => grp.list.length > 0 && (
-                        <div key={grp.title}>
-                          <div className="text-slate-400 mb-1">{grp.title}:</div>
-                          <div className="space-y-1">
-                            {grp.list.map((c) => (
-                              <div key={c} className="px-2 py-1.5 rounded bg-rose-950/60 border border-rose-800/70">
-                                <span className="font-mono font-bold text-rose-200">{c}</span>
-                                <span className="text-slate-300 ml-2">{explainDTC(c)}</span>
-                              </div>
-                            ))}
-                          </div>
-                        </div>
-                      ))}
-                      {dtcData.monitors?.length > 0 && (
-                        <div>
-                          <div className="text-slate-400 mb-1">Readiness monitors (0101):</div>
-                          <div className="grid grid-cols-2 gap-1.5">
-                            {dtcData.monitors.map((m) => (
-                              <div key={m.name} className="flex justify-between px-2 py-1 rounded bg-slatebg border border-borderc">
-                                <span>{m.name}</span>
-                                <span className={m.ready ? "text-emerald-400" : "text-amber-400"}>
-                                  {m.ready ? "Ready" : "Incomplete"}
-                                </span>
-                              </div>
-                            ))}
-                          </div>
-                        </div>
-                      )}
-                      {dtcHistory.length > 0 && (
-                        <div>
-                          <div className="text-slate-400 mb-1">Local scan history:</div>
-                          <div className="space-y-1">
-                            {dtcHistory.slice(0, 5).map((h, i) => (
-                              <div key={i} className="px-2 py-1 rounded bg-slatebg border border-borderc text-[11px] text-slate-400">
-                                {h.ts} · {h.vehicle} · {h.codes.join(", ")}
-                              </div>
-                            ))}
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  ) : (
-                    <div className="text-slate-400">No fault data yet. Click Read codes to pull Mode 0101, 03, 07, and 0A.</div>
-                  )}
                 </div>
               )}
 
@@ -1007,6 +943,136 @@
                 </div>
               )}
             </div>
+          </div>
+
+          {/* Dedicated Fault Codes & ECU Write Section */}
+          <div className="bg-panel border border-borderc rounded-xl p-4 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-borderc pb-3">
+              <div>
+                <h2 className="text-sm font-semibold text-white">Fault codes &amp; readiness</h2>
+                <p className="text-xs text-slate-400">Read-only diagnostics (Mode 0101, 03, 07, 0A) and protected ECU clear (Mode 04).</p>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  onClick={readDTCs}
+                  disabled={!status.connected}
+                  className="bg-sky-700 hover:bg-sky-600 text-white px-3.5 py-2 rounded-lg text-xs font-medium min-h-[38px] disabled:opacity-40"
+                >
+                  Read codes (safe)
+                </button>
+                <button
+                  onClick={() => { setClearArmed(!clearArmed); setClearAckChecked(false); setClearTyped(""); }}
+                  disabled={!status.connected}
+                  className="bg-rose-950 hover:bg-rose-900 border border-rose-700 text-rose-200 px-3.5 py-2 rounded-lg text-xs font-medium min-h-[38px] disabled:opacity-40"
+                >
+                  {clearArmed ? "Cancel clear" : "Clear codes (ECU write)"}
+                </button>
+              </div>
+            </div>
+
+            {clearArmed && (
+              <div className="bg-rose-950/40 border border-rose-700/70 rounded-lg p-3.5 space-y-3 text-xs">
+                <div className="text-rose-200 font-semibold">
+                  Double confirmation required before writing to ECU (Mode 04)
+                </div>
+                <p className="text-slate-300">
+                  Clearing codes erases stored/pending DTCs, turns off the Check Engine Light, and resets all emissions readiness monitors (which can affect PUC until driven again).
+                </p>
+                <label className="flex items-center gap-2 text-slate-200 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={clearAckChecked}
+                    onChange={(e) => setClearAckChecked(e.target.checked)}
+                  />
+                  1. I understand this writes to the ECU and resets readiness monitors.
+                </label>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-slate-300">2. Type <strong>CLEAR</strong> to confirm:</span>
+                  <input
+                    value={clearTyped}
+                    onChange={(e) => setClearTyped(e.target.value)}
+                    placeholder="CLEAR"
+                    className="bg-slatebg border border-rose-700 rounded px-2.5 py-1.5 font-mono text-base sm:text-xs text-white w-32"
+                  />
+                  <button
+                    onClick={clearDTCs}
+                    disabled={!clearAckChecked || clearTyped.trim().toUpperCase() !== "CLEAR"}
+                    className="bg-rose-600 hover:bg-rose-500 text-white font-semibold px-3.5 py-1.5 rounded disabled:opacity-40"
+                  >
+                    Execute ECU Clear
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {dtcData ? (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+                <div className="space-y-3">
+                  <div className="flex flex-wrap gap-2">
+                    <span className={`px-2.5 py-1 rounded border ${dtcData.mil_on ? "bg-rose-950 border-rose-700 text-rose-300" : "bg-emerald-950 border-emerald-700 text-emerald-300"}`}>
+                      MIL: {dtcData.mil_on ? "ON" : "OFF"}
+                    </span>
+                    <span className="px-2.5 py-1 rounded bg-slatebg border border-borderc">
+                      Stored: {dtcData.dtcs?.length || 0} | Pending: {dtcData.pending_dtcs?.length || 0} | Perm: {dtcData.permanent_dtcs?.length || 0}
+                    </span>
+                  </div>
+                  {(dtcData.dist_since_clear_km != null || dtcData.warmups_since_clear != null) && (
+                    <div className="px-3 py-2 rounded bg-slatebg border border-borderc text-slate-300">
+                      Last cleared: <strong>{dtcData.dist_since_clear_km ?? "?"} km</strong> ago ({dtcData.warmups_since_clear ?? "?"} warm-ups)
+                    </div>
+                  )}
+                  {[
+                    { title: "Stored codes (03)", list: dtcData.dtcs || [] },
+                    { title: "Pending codes (07)", list: dtcData.pending_dtcs || [] },
+                    { title: "Permanent codes (0A)", list: dtcData.permanent_dtcs || [] },
+                  ].map((grp) => grp.list.length > 0 && (
+                    <div key={grp.title}>
+                      <div className="text-slate-400 mb-1">{grp.title}</div>
+                      <div className="space-y-1">
+                        {grp.list.map((c) => (
+                          <div key={c} className="px-2.5 py-1.5 rounded bg-rose-950/60 border border-rose-800/70">
+                            <span className="font-mono font-bold text-rose-200">{c}</span>
+                            <span className="text-slate-300 ml-2">{explainDTC(c)}</span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  ))}
+                  {dtcHistory.length > 0 && (
+                    <div>
+                      <div className="text-slate-400 mb-1">Local scan history</div>
+                      <div className="space-y-1">
+                        {dtcHistory.slice(0, 5).map((h, i) => (
+                          <div key={i} className="px-2.5 py-1 rounded bg-slatebg border border-borderc text-[11px] text-slate-400">
+                            {h.ts} · {h.vehicle} · {h.codes.join(", ")}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                <div>
+                  {dtcData.monitors?.length > 0 && (
+                    <div>
+                      <div className="text-slate-400 mb-1.5">Readiness monitors (0101)</div>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        {dtcData.monitors.map((m) => (
+                          <div key={m.name} className="flex justify-between px-2.5 py-1.5 rounded bg-slatebg border border-borderc">
+                            <span>{m.name}</span>
+                            <span className={m.ready ? "text-emerald-400" : "text-amber-400"}>
+                              {m.ready ? "Ready" : "Incomplete"}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
+            ) : (
+              <div className="text-xs text-slate-400">No fault data yet. Connect and click Read codes (safe).</div>
+            )}
           </div>
         </div>
       );
