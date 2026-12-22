@@ -1,6 +1,4 @@
 import asyncio
-import csv
-import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set
 
@@ -19,30 +17,12 @@ from obd_elm327 import (
 
 BASE_DIR = Path(__file__).resolve().parent
 STATIC_DIR = BASE_DIR / "static"
-LOGS_DIR = BASE_DIR / "logs"
-LOGS_DIR.mkdir(exist_ok=True)
 
 app = FastAPI(title="OBD2 Live Vehicle Monitor")
 session = OBD2Session()
 ws_clients: Set[WebSocket] = set()
 poll_task: Optional[asyncio.Task] = None
-
-logging_enabled = False
-log_file_path: Optional[Path] = None
-log_fieldnames = (
-    ["timestamp_iso"]
-    + [p.key for p in OBD_PIDS]
-    + [
-        "boost_psi",
-        "battery_v",
-        "fuel_lph",
-        "inst_kml",
-        "trip_km",
-        "trip_fuel_l",
-        "trip_avg_kml",
-        "trip_cost_inr",
-    ]
-)
+conn_lock = asyncio.Lock()
 
 
 class ConnectRequest(BaseModel):
@@ -52,36 +32,12 @@ class ConnectRequest(BaseModel):
     vehicle: str = "i20_turbo_dct"
 
 
-class LoggingRequest(BaseModel):
-    enabled: bool
-
-
 class RawCommandRequest(BaseModel):
     cmd: str
 
 
 class FuelConfigRequest(BaseModel):
     petrol_price_inr: float
-
-
-def _append_csv_row(metrics: Dict[str, Any]) -> None:
-    global log_file_path
-    if not logging_enabled:
-        return
-    if log_file_path is None:
-        stamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
-        log_file_path = LOGS_DIR / f"{session.vehicle}_obd2_{stamp}.csv"
-
-    file_exists = log_file_path.exists()
-    row = {"timestamp_iso": datetime.datetime.now().isoformat(timespec="milliseconds")}
-    for k in log_fieldnames[1:]:
-        row[k] = metrics.get(k, "")
-
-    with log_file_path.open("a", newline="") as f:
-        writer = csv.DictWriter(f, fieldnames=log_fieldnames)
-        if not file_exists:
-            writer.writeheader()
-        writer.writerow(row)
 
 
 async def _broadcast(payload: Dict[str, Any]) -> None:
@@ -108,18 +64,20 @@ async def _poll_loop() -> None:
             dt = max(0.001, now - last_t)
             last_t = now
             metrics["hz"] = round(1.0 / dt, 1)
-            _append_csv_row(metrics)
             await _broadcast(
                 {
                     "type": "telemetry",
                     "status": session.status(),
-                    "logging": logging_enabled,
-                    "log_file": log_file_path.name if log_file_path else None,
                     "metrics": metrics,
                 }
             )
             tick += 1
         except asyncio.CancelledError:
+            break
+        except ConnectionError as exc:
+            session.last_error = str(exc)
+            await session.disconnect()
+            await _broadcast({"type": "error", "message": str(exc), "status": session.status()})
             break
         except Exception as exc:
             session.last_error = str(exc)
@@ -174,45 +132,43 @@ async def get_devices(scan_ble: bool = True) -> Dict[str, Any]:
 
 @app.get("/api/status")
 async def get_status() -> Dict[str, Any]:
-    return {
-        **session.status(),
-        "logging": logging_enabled,
-        "log_file": log_file_path.name if log_file_path else None,
-    }
+    return session.status()
 
 
 @app.post("/api/connect")
 async def connect_adapter(req: ConnectRequest) -> Dict[str, Any]:
     global poll_task
-    if poll_task and not poll_task.done():
-        poll_task.cancel()
+    async with conn_lock:
+        if poll_task and not poll_task.done():
+            poll_task.cancel()
+            try:
+                await poll_task
+            except asyncio.CancelledError:
+                pass
+
         try:
-            await poll_task
-        except asyncio.CancelledError:
-            pass
+            status = await session.connect(
+                req.mode, req.address, req.baudrate, vehicle=req.vehicle
+            )
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    try:
-        status = await session.connect(
-            req.mode, req.address, req.baudrate, vehicle=req.vehicle
-        )
-    except Exception as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-    poll_task = asyncio.create_task(_poll_loop())
-    return status
+        poll_task = asyncio.create_task(_poll_loop())
+        return status
 
 
 @app.post("/api/disconnect")
 async def disconnect_adapter() -> Dict[str, Any]:
     global poll_task
-    if poll_task and not poll_task.done():
-        poll_task.cancel()
-        try:
-            await poll_task
-        except asyncio.CancelledError:
-            pass
-    await session.disconnect()
-    return session.status()
+    async with conn_lock:
+        if poll_task and not poll_task.done():
+            poll_task.cancel()
+            try:
+                await poll_task
+            except asyncio.CancelledError:
+                pass
+        await session.disconnect()
+        return session.status()
 
 
 @app.get("/api/dtcs")
@@ -248,15 +204,6 @@ async def run_raw_command(req: RawCommandRequest) -> Dict[str, Any]:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
-@app.post("/api/logging")
-async def toggle_logging(req: LoggingRequest) -> Dict[str, Any]:
-    global logging_enabled, log_file_path
-    logging_enabled = req.enabled
-    if not logging_enabled:
-        log_file_path = None
-    return {"logging": logging_enabled, "log_file": log_file_path.name if log_file_path else None}
-
-
 @app.post("/api/fuel_config")
 async def set_fuel_config(req: FuelConfigRequest) -> Dict[str, Any]:
     session.petrol_price_inr = max(1.0, float(req.petrol_price_inr))
@@ -273,18 +220,18 @@ async def reset_trip() -> Dict[str, Any]:
 async def websocket_live(ws: WebSocket) -> None:
     await ws.accept()
     ws_clients.add(ws)
-    await ws.send_json(
-        {
-            "type": "status",
-            "status": session.status(),
-            "logging": logging_enabled,
-            "log_file": log_file_path.name if log_file_path else None,
-        }
-    )
     try:
+        await ws.send_json(
+            {
+                "type": "status",
+                "status": session.status(),
+            }
+        )
         while True:
             await ws.receive_text()
-    except WebSocketDisconnect:
+    except (WebSocketDisconnect, Exception):
+        pass
+    finally:
         ws_clients.discard(ws)
 
 

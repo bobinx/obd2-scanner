@@ -202,6 +202,7 @@
           backgroundColor: s.color + "22",
           borderWidth: 2,
           pointRadius: 0,
+          spanGaps: true,
           tension: 0.2,
           yAxisID: s.yAxisID,
         }));
@@ -231,7 +232,6 @@
       const [chartPaused, setChartPaused] = useState(false);
       const [rightTab, setRightTab] = useState("pids");
       const [showUnsupported, setShowUnsupported] = useState(false);
-      const [logging, setLogging] = useState(false);
       const [errorMsg, setErrorMsg] = useState("");
       const [dtcData, setDtcData] = useState(null);
       const [anomalies, setAnomalies] = useState([]);
@@ -264,32 +264,52 @@
         best60: null,
         best100: null,
       });
-      const perfRef = useRef(perfTimer);
-      perfRef.current = perfTimer;
+      const anomalyCooldownRef = useRef({});
+      const toastTimerRef = useRef(null);
 
       const addAnomaly = (level, text) => {
+        const now = Date.now();
+        const last = anomalyCooldownRef.current[text] || 0;
+        if (now - last < 15000) return;
+        anomalyCooldownRef.current[text] = now;
         const ts = new Date().toLocaleTimeString();
         setAnomalies((prev) => [{ ts, level, text }, ...prev].slice(0, 50));
       };
 
       useEffect(() => {
         fetch("/api/vehicles")
-          .then((r) => r.json())
+          .then((r) => {
+            if (!r.ok) throw new Error(`Failed to load vehicles (${r.status})`);
+            return r.json();
+          })
           .then((d) => {
             setProfiles(d.profiles || {});
             setPidCatalog(d.pids || []);
-          });
+          })
+          .catch((e) => setErrorMsg(e.message));
         scanDevices();
 
         let ws;
         let retry;
+        let closed = false;
         const connectWS = () => {
+          if (closed) return;
           const proto = location.protocol === "https:" ? "wss" : "ws";
           ws = new WebSocket(`${proto}://${location.host}/ws/live`);
           ws.onmessage = (ev) => {
-            const msg = JSON.parse(ev.data);
-            if (msg.status) setStatus(msg.status);
-            if (msg.logging != null) setLogging(msg.logging);
+            let msg;
+            try {
+              msg = JSON.parse(ev.data);
+            } catch {
+              return;
+            }
+            if (msg.status) {
+              setStatus(msg.status);
+              if (msg.status.connected) {
+                if (msg.status.vehicle) setVehicle(msg.status.vehicle);
+                if (msg.status.petrol_price_inr != null) setPetrolPrice(msg.status.petrol_price_inr);
+              }
+            }
             if (msg.type === "error") {
               setErrorMsg(msg.message);
               addAnomaly("error", msg.message);
@@ -309,23 +329,29 @@
                 return next;
               });
 
-              // Append to chart history
+              // Append to chart history (pad missing keys with null to keep x-axis aligned)
               setHistory((prev) => {
                 const lbl = new Date().toLocaleTimeString([], { minute: "2-digit", second: "2-digit" });
                 const next = { ...prev, labels: [...(prev.labels || []), lbl].slice(-MAX_POINTS) };
+                const seen = new Set();
                 for (const [k, v] of Object.entries(m)) {
                   if (typeof v !== "number" || k === "timestamp") continue;
+                  seen.add(k);
                   next[k] = [...(prev[k] || []), v].slice(-MAX_POINTS);
+                }
+                for (const k of Object.keys(prev)) {
+                  if (k === "labels" || seen.has(k)) continue;
+                  next[k] = [...prev[k], null].slice(-MAX_POINTS);
                 }
                 return next;
               });
 
               // Anomaly / Red Flag checks
-              if (m.coolant_temp > 103) addAnomaly("warn", `High Coolant Temp: ${m.coolant_temp}°C`);
+              if (m.coolant_temp > 102) addAnomaly("warn", `High Coolant Temp: ${m.coolant_temp}°C`);
               if (m.intake_temp > 65) addAnomaly("warn", `High Intake Air Temp (heat soak): ${m.intake_temp}°C`);
               if (m.ltft != null && Math.abs(m.ltft) > 10) addAnomaly("warn", `LTFT out of ±10% range: ${m.ltft}%`);
               if (m.stft != null && Math.abs(m.stft) > 10) addAnomaly("warn", `STFT out of ±10% range: ${m.stft}%`);
-              if (m.battery_v != null && m.battery_v < 12.2) addAnomaly("warn", `Low Battery Voltage: ${m.battery_v}V`);
+              if (m.battery_v != null && (m.battery_v < 12.2 || m.battery_v > 14.8)) addAnomaly("warn", `Battery Voltage out of range: ${m.battery_v}V`);
               if (m.poll_ms > 1500) addAnomaly("info", `Slow poll cycle: ${m.poll_ms}ms`);
 
               // BeepBeep-style Driving Score update
@@ -358,8 +384,8 @@
               // 0-60 / 0-100 km/h Performance Timer
               if (spd != null) {
                 setPerfTimer((pt) => {
-                  if (spd <= 1 && (pt.state === "idle" || pt.state === "done")) {
-                    return { ...pt, state: "armed", startTs: null, t60: null, t100: null };
+                  if (spd <= 1) {
+                    return pt.state === "armed" ? pt : { ...pt, state: "armed", startTs: null, t60: null, t100: null };
                   }
                   if (spd > 1 && pt.state === "armed") {
                     return { ...pt, state: "running", startTs: nowMs, t60: null, t100: null };
@@ -379,12 +405,14 @@
             }
           };
           ws.onclose = () => {
-            retry = setTimeout(connectWS, 1500);
+            if (!closed) retry = setTimeout(connectWS, 1500);
           };
         };
         connectWS();
         return () => {
+          closed = true;
           clearTimeout(retry);
+          clearTimeout(toastTimerRef.current);
           ws?.close();
         };
       }, []);
@@ -422,6 +450,7 @@
           });
           const data = await res.json();
           if (!res.ok) throw new Error(data.detail || "Connection failed");
+          setMetrics({});
           setStatus(data);
           setSetupOpen(false);
         } catch (e) {
@@ -440,18 +469,15 @@
       const connectSim = () => doConnect({ mode: "sim", address: "", baudrate: 38400, vehicle });
 
       const disconnect = async () => {
-        const res = await fetch("/api/disconnect", { method: "POST" });
-        setStatus(await res.json());
-      };
-
-      const toggleLog = async () => {
-        const res = await fetch("/api/logging", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ enabled: !logging }),
-        });
-        const d = await res.json();
-        setLogging(d.logging);
+        try {
+          const res = await fetch("/api/disconnect", { method: "POST" });
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.detail || "Disconnect failed");
+          setStatus(data);
+          setMetrics({});
+        } catch (e) {
+          setErrorMsg("Disconnect error: " + e.message);
+        }
       };
 
       const readDTCs = async () => {
@@ -487,7 +513,8 @@
         }
         try {
           const res = await fetch("/api/dtcs/clear", { method: "POST" });
-          if (!res.ok) throw new Error("Failed to clear DTCs");
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.detail || "Failed to clear DTCs");
           setClearArmed(false);
           setClearAckChecked(false);
           setClearTyped("");
@@ -546,17 +573,27 @@
         const num = parseFloat(val);
         setPetrolPrice(val);
         if (!isNaN(num) && num > 0) {
-          await fetch("/api/fuel_config", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ petrol_price_inr: num }),
-          });
+          try {
+            const res = await fetch("/api/fuel_config", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ petrol_price_inr: num }),
+            });
+            if (!res.ok) throw new Error("Failed to update petrol price");
+          } catch (e) {
+            setErrorMsg(e.message);
+          }
         }
       };
 
       const resetTrip = async () => {
-        await fetch("/api/trip/reset", { method: "POST" });
-        setMetrics((prev) => ({ ...prev, trip_km: 0, trip_fuel_l: 0, trip_avg_kml: 0, trip_cost_inr: 0 }));
+        try {
+          const res = await fetch("/api/trip/reset", { method: "POST" });
+          if (!res.ok) throw new Error("Failed to reset trip");
+          setMetrics((prev) => ({ ...prev, trip_km: 0, trip_fuel_l: 0, trip_avg_kml: 0, trip_cost_inr: 0 }));
+        } catch (e) {
+          setErrorMsg(e.message);
+        }
       };
 
       const redFlags = useMemo(() => {
@@ -627,29 +664,34 @@
         }
         const report = lines.join("\n");
 
+        const showToast = (msg) => {
+          setShareToast(msg);
+          clearTimeout(toastTimerRef.current);
+          toastTimerRef.current = setTimeout(() => setShareToast(""), 2500);
+        };
+
         // Try native iOS share sheet if running inside WKWebView bridge
         if (window.webkit?.messageHandlers?.obdBridge) {
-          await fetch("/api/share", {
+          const res = await fetch("/api/share", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ text: report }),
           });
-          setShareToast("Opened iOS share sheet");
-          setTimeout(() => setShareToast(""), 2500);
+          if (res.ok) showToast("Opened iOS share sheet");
+          else setErrorMsg("Share failed");
           return;
         }
         try {
           await navigator.clipboard.writeText(report);
-          setShareToast("Snapshot copied to clipboard");
+          showToast("Snapshot copied to clipboard");
         } catch {
           const blob = new Blob([report], { type: "text/markdown" });
           const a = document.createElement("a");
           a.href = URL.createObjectURL(blob);
           a.download = `obd2_snapshot_${vehicle}.md`;
           a.click();
-          setShareToast("Downloaded snapshot .md");
+          showToast("Downloaded snapshot .md");
         }
-        setTimeout(() => setShareToast(""), 2500);
       };
 
       return (
@@ -712,12 +754,21 @@
           <div className={`${setupOpen ? "flex" : "hidden"} md:flex bg-panel border border-borderc rounded-xl p-3 flex-wrap gap-2 items-center`}>
             <select
               value={vehicle}
+              disabled={status.connected || connecting}
               onChange={(e) => setVehicle(e.target.value)}
-              className="bg-slatebg border border-slate-700 rounded-lg px-3 py-2 text-base sm:text-sm text-slate-100 w-full sm:w-auto"
+              className="bg-slatebg border border-slate-700 rounded-lg px-3 py-2 text-base sm:text-sm text-slate-100 w-full sm:w-auto disabled:opacity-60"
             >
-              <option value="i20_turbo_dct">Hyundai i20 Turbo DCT (1.0L T-GDi)</option>
-              <option value="alto800">Maruti Suzuki Alto 800 (0.8L F8D)</option>
-              <option value="generic">Generic OBD2 (Auto-Discover)</option>
+              {Object.keys(profiles).length > 0 ? (
+                Object.values(profiles).map((p) => (
+                  <option key={p.id} value={p.id}>{p.name}</option>
+                ))
+              ) : (
+                <>
+                  <option value="i20_turbo_dct">Hyundai i20 Turbo DCT (1.0L T-GDi)</option>
+                  <option value="alto800">Maruti Suzuki Alto 800 (0.8L F8D)</option>
+                  <option value="generic">Generic OBD2 (Auto-Discover)</option>
+                </>
+              )}
             </select>
 
             <button
@@ -757,17 +808,10 @@
             </button>
             <button
               onClick={connectSim}
-              className="bg-slate-800 hover:bg-slate-700 border border-slate-600 rounded-lg px-3 py-2 text-sm min-h-[38px]"
+              disabled={connecting}
+              className="bg-slate-800 hover:bg-slate-700 border border-slate-600 rounded-lg px-3 py-2 text-sm min-h-[38px] disabled:opacity-40"
             >
               Demo
-            </button>
-            <button
-              onClick={toggleLog}
-              className={`border rounded-lg px-3 py-2 text-sm min-h-[38px] ${
-                logging ? "bg-emerald-900/60 border-emerald-500 text-emerald-200" : "bg-slate-800 border-slate-600"
-              }`}
-            >
-              {logging ? "CSV: on" : "CSV: off"}
             </button>
             <button
               onClick={resetPeaks}

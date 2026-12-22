@@ -1,6 +1,6 @@
 import Foundation
 
-struct VehicleProfile: Codable {
+struct VehicleProfile {
     let id: String
     let name: String
     let displacement_l: Double
@@ -12,13 +12,14 @@ struct VehicleProfile: Codable {
     let preferred_keys: [String]
 }
 
-struct PIDCatalogItem: Codable {
+struct PIDCatalogItem {
     let pid: String
     let key: String
     let label: String
     let unit: String
 }
 
+@MainActor
 final class ELM327Session {
     static let profiles: [String: VehicleProfile] = [
         "alto800": VehicleProfile(
@@ -181,7 +182,7 @@ final class ELM327Session {
 
         do {
             let atz = try await sendCommand("ATZ", timeout: 2.5)
-            elmVersion = atz.components(separatedBy: .newlines).last ?? "ELM327"
+            elmVersion = atz.components(separatedBy: .newlines).last(where: { !$0.isEmpty }) ?? "ELM327"
             for cmd in ["ATE0", "ATL0", "ATS0", "ATH0", "ATAT2", "ATSP0"] {
                 _ = try await sendCommand(cmd, timeout: 1.5)
             }
@@ -478,6 +479,13 @@ final class ELM327Session {
         case "010F": return String(format: "410F%02X", Int(38 + 40) & 0xFF)
         case "010B": return String(format: "410B%02X", min(255, Int(mapKpa)) & 0xFF)
         case "0133": return isTurbo ? "41335C" : "NO DATA"
+        case "0110":
+            let maf = isTurbo ? (rpm * mapKpa / 14500.0) : 0.0
+            let v = Int(maf * 100.0)
+            return isTurbo ? String(format: "4110%02X%02X", (v >> 8) & 0xFF, v & 0xFF) : "NO DATA"
+        case "0121": return "41210000"
+        case "0130": return "41300C"
+        case "0131": return "413101F4"
         case "0123":
             let v = Int((3800.0 + pedal * 180.0) / 10.0)
             return isTurbo ? String(format: "4123%02X%02X", (v >> 8) & 0xFF, v & 0xFF) : "NO DATA"
@@ -485,10 +493,17 @@ final class ELM327Session {
         case "0106": return String(format: "4106%02X", Int((1.4 * sin(t * 0.8) * 128.0 / 100.0) + 128.0) & 0xFF)
         case "0107": return "410783"
         case "0114": return String(format: "4114%02XFF", Int((0.45 + 0.35 * sin(t * 2.5)) * 200) & 0xFF)
+        case "0144":
+            let eq = pedal > 65 ? 0.94 : 1.0
+            let v = Int(eq * 65536.0 / 2.0)
+            return isTurbo ? String(format: "4144%02X%02X", (v >> 8) & 0xFF, v & 0xFF) : "NO DATA"
         case "013C":
             let v = Int((460.0 + pedal * 2.0 + 40.0) * 10.0)
             return isTurbo ? String(format: "413C%02X%02X", (v >> 8) & 0xFF, v & 0xFF) : "NO DATA"
         case "0146": return isTurbo ? "41464C" : "NO DATA"
+        case "015C":
+            let oil = min(102.0, 94.0 + t * 0.1)
+            return isTurbo ? String(format: "415C%02X", Int(oil + 40.0) & 0xFF) : "NO DATA"
         default: return "NO DATA"
         }
     }

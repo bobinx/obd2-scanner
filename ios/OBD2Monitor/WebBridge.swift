@@ -2,10 +2,21 @@ import Foundation
 import UIKit
 import WebKit
 
+@MainActor
 final class WebBridge: NSObject, WKScriptMessageHandler {
     private let session = ELM327Session()
     private weak var webView: WKWebView?
     private var pollTask: Task<Void, Never>?
+
+    override init() {
+        super.init()
+        session.ble.onUnexpectedDisconnect = { [weak self] msg in
+            guard let self else { return }
+            self.stopPolling()
+            self.session.disconnect()
+            self.pushJS(payload: ["type": "error", "message": msg, "status": self.session.statusDict()])
+        }
+    }
 
     func attach(to webView: WKWebView) {
         self.webView = webView
@@ -145,7 +156,7 @@ final class WebBridge: NSObject, WKScriptMessageHandler {
             }
 
         case "/api/raw":
-            let cmd = body["cmd"] as? String ?? ""
+            let cmd = (body["cmd"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             let t0 = Date()
             do {
                 let raw = try await session.sendCommand(cmd, timeout: 3.0)
@@ -158,6 +169,9 @@ final class WebBridge: NSObject, WKScriptMessageHandler {
                 resolveJS(id: id, status: 400, data: ["detail": error.localizedDescription])
             }
 
+        case "/api/status":
+            resolveJS(id: id, status: 200, data: session.statusDict())
+
         case "/api/fuel_config":
             if let p = body["petrol_price_inr"] as? Double {
                 session.petrolPriceInr = max(1.0, p)
@@ -167,9 +181,6 @@ final class WebBridge: NSObject, WKScriptMessageHandler {
         case "/api/trip/reset":
             session.resetTrip()
             resolveJS(id: id, status: 200, data: ["reset": true])
-
-        case "/api/logging":
-            resolveJS(id: id, status: 200, data: ["logging": false])
 
         case "/api/share":
             let text = body["text"] as? String ?? ""

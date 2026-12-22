@@ -24,8 +24,6 @@
 	<true/>
 	<key>NSBluetoothAlwaysUsageDescription</key>
 	<string>Connect to your BLE OBD2 adapter (e.g. MODAXE OBDII) to read live vehicle telemetry and fault codes.</string>
-	<key>NSBluetoothPeripheralUsageDescription</key>
-	<string>Connect to your BLE OBD2 adapter to read live vehicle telemetry.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

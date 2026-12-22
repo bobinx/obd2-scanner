@@ -6,7 +6,7 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List
 
-from obd_elm327 import ALTO_PIDS, OBD2Session
+from obd_elm327 import OBD2Session, OBD_PIDS, VEHICLE_PROFILES
 
 BLE_ADDR = "CAEA8E71-30EC-77AD-FA8E-FEBD07AFF17D"
 DURATION_SEC = 35.0
@@ -17,22 +17,24 @@ LOGS_DIR.mkdir(exist_ok=True)
 async def main() -> None:
     session = OBD2Session()
     print(f"Connecting to MODAXE OBDII ({BLE_ADDR})...")
-    st = await session.connect("ble", BLE_ADDR)
+    st = await session.connect("ble", BLE_ADDR, vehicle="alto800")
     print("Connected:", st)
 
     # Check DTCs (stored & pending) and MIL
     dtc_info = await session.read_dtcs()
     print("Stored DTCs / MIL:", dtc_info)
-    pending_raw = await session.transport.send_command("07", timeout=2.5)
+    pending_raw = await session.send_raw("07")
     print("Pending DTCs raw (07):", pending_raw)
 
     # Check PID 0120 support too
-    p0120 = await session.transport.send_command("0120", timeout=2.0)
+    p0120 = await session.send_raw("0120")
     print("PID 0120 raw:", p0120)
 
     stamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
     csv_path = LOGS_DIR / f"monitor_{stamp}.csv"
-    fieldnames = ["elapsed_s", "poll_ms"] + [p.key for p in ALTO_PIDS] + ["battery_v"]
+    alto_keys = set(VEHICLE_PROFILES["alto800"]["preferred_keys"])
+    active_pids = [p for p in OBD_PIDS if p.key in alto_keys]
+    fieldnames = ["elapsed_s", "poll_ms"] + [p.key for p in active_pids] + ["battery_v"]
 
     samples: List[Dict[str, Any]] = []
     errors: List[str] = []

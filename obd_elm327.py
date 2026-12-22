@@ -151,15 +151,22 @@ async def scan_ble_devices(timeout: float = 4.0) -> List[Dict[str, Any]]:
 
 
 def parse_hex_bytes(raw: str, expected_prefix: str) -> Optional[List[int]]:
-    """Extract data bytes from an ELM327 hex response (spaces stripped or present)."""
-    cleaned = re.sub(r"[^0-9A-Fa-f]", "", raw).upper()
-    idx = cleaned.find(expected_prefix.upper())
-    if idx == -1:
-        return None
-    payload = cleaned[idx + len(expected_prefix) :]
-    if len(payload) < 2:
-        return None
-    return [int(payload[i : i + 2], 16) for i in range(0, len(payload) - (len(payload) % 2), 2)]
+    """Extract data bytes from an ELM327 hex response, ignoring non-hex/error lines."""
+    error_tokens = ("NO DATA", "ERROR", "UNABLE", "STOPPED", "SEARCHING", "BUSY", "?")
+    prefix_up = expected_prefix.upper()
+    for line in re.split(r"[\r\n]+", raw):
+        up = line.upper()
+        if any(tok in up for tok in error_tokens):
+            continue
+        cleaned = re.sub(r"[^0-9A-Fa-f]", "", up)
+        idx = cleaned.find(prefix_up)
+        if idx == -1:
+            continue
+        payload = cleaned[idx + len(prefix_up) :]
+        if len(payload) < 2:
+            continue
+        return [int(payload[i : i + 2], 16) for i in range(0, len(payload) - (len(payload) % 2), 2)]
+    return None
 
 
 def decode_dtc(b1: int, b2: int) -> Optional[str]:
@@ -179,6 +186,7 @@ class PIDDefinition:
     label: str
     unit: str
     decoder: Any
+    n_bytes: int = 1
 
 
 def _dec_rpm(b: List[int]) -> Optional[float]:
@@ -230,30 +238,30 @@ def _dec_u16(b: List[int]) -> Optional[float]:
 
 
 OBD_PIDS: List[PIDDefinition] = [
-    PIDDefinition("010C", "rpm", "Engine RPM", "rpm", _dec_rpm),
-    PIDDefinition("010D", "speed", "Vehicle Speed", "km/h", _dec_u8),
-    PIDDefinition("0105", "coolant_temp", "Coolant Temp", "°C", _dec_temp),
-    PIDDefinition("0111", "throttle", "Throttle Position", "%", _dec_pct),
-    PIDDefinition("0149", "accel_pedal", "Accelerator Pedal", "%", _dec_pct),
-    PIDDefinition("0104", "engine_load", "Engine Load", "%", _dec_pct),
-    PIDDefinition("010F", "intake_temp", "Intake Air Temp", "°C", _dec_temp),
-    PIDDefinition("010B", "map_kpa", "Manifold Pressure", "kPa", _dec_u8),
-    PIDDefinition("0133", "baro_kpa", "Barometric Pressure", "kPa", _dec_u8),
-    PIDDefinition("0110", "maf_gps", "Mass Air Flow", "g/s", _dec_maf),
-    PIDDefinition("0123", "rail_pressure_kpa", "Fuel Rail Pressure", "kPa", _dec_rail_kpa),
-    PIDDefinition("010E", "timing_adv", "Timing Advance", "°", _dec_timing),
-    PIDDefinition("0106", "stft", "Short Fuel Trim", "%", _dec_trim),
-    PIDDefinition("0107", "ltft", "Long Fuel Trim", "%", _dec_trim),
-    PIDDefinition("0114", "o2_b1s1", "O2 Sensor B1S1", "V", _dec_o2),
-    PIDDefinition("0115", "o2_b1s2", "O2 Sensor B1S2 (Post-Cat)", "V", _dec_o2),
-    PIDDefinition("0144", "equiv_ratio", "Cmd Lambda (Equiv)", "λ", _dec_equiv_ratio),
-    PIDDefinition("013C", "cat_temp_b1s1", "Catalyst Temp", "°C", _dec_cat_temp),
-    PIDDefinition("0146", "ambient_temp", "Ambient Air Temp", "°C", _dec_temp),
-    PIDDefinition("015C", "oil_temp", "Engine Oil Temp", "°C", _dec_temp),
-    PIDDefinition("011F", "run_time_s", "Engine Run Time", "s", _dec_u16),
-    PIDDefinition("0121", "mil_dist_km", "Distance With MIL", "km", _dec_u16),
-    PIDDefinition("0130", "warmups_since_clear", "Warm-ups Since Clear", "cnt", _dec_u8),
-    PIDDefinition("0131", "dist_since_clear_km", "Distance Since Clear", "km", _dec_u16),
+    PIDDefinition("010C", "rpm", "Engine RPM", "rpm", _dec_rpm, 2),
+    PIDDefinition("010D", "speed", "Vehicle Speed", "km/h", _dec_u8, 1),
+    PIDDefinition("0105", "coolant_temp", "Coolant Temp", "°C", _dec_temp, 1),
+    PIDDefinition("0111", "throttle", "Throttle Position", "%", _dec_pct, 1),
+    PIDDefinition("0149", "accel_pedal", "Accelerator Pedal", "%", _dec_pct, 1),
+    PIDDefinition("0104", "engine_load", "Engine Load", "%", _dec_pct, 1),
+    PIDDefinition("010F", "intake_temp", "Intake Air Temp", "°C", _dec_temp, 1),
+    PIDDefinition("010B", "map_kpa", "Manifold Pressure", "kPa", _dec_u8, 1),
+    PIDDefinition("0133", "baro_kpa", "Barometric Pressure", "kPa", _dec_u8, 1),
+    PIDDefinition("0110", "maf_gps", "Mass Air Flow", "g/s", _dec_maf, 2),
+    PIDDefinition("0123", "rail_pressure_kpa", "Fuel Rail Pressure", "kPa", _dec_rail_kpa, 2),
+    PIDDefinition("010E", "timing_adv", "Timing Advance", "°", _dec_timing, 1),
+    PIDDefinition("0106", "stft", "Short Fuel Trim", "%", _dec_trim, 1),
+    PIDDefinition("0107", "ltft", "Long Fuel Trim", "%", _dec_trim, 1),
+    PIDDefinition("0114", "o2_b1s1", "O2 Sensor B1S1", "V", _dec_o2, 1),
+    PIDDefinition("0115", "o2_b1s2", "O2 Sensor B1S2 (Post-Cat)", "V", _dec_o2, 1),
+    PIDDefinition("0144", "equiv_ratio", "Cmd Lambda (Equiv)", "λ", _dec_equiv_ratio, 2),
+    PIDDefinition("013C", "cat_temp_b1s1", "Catalyst Temp", "°C", _dec_cat_temp, 2),
+    PIDDefinition("0146", "ambient_temp", "Ambient Air Temp", "°C", _dec_temp, 1),
+    PIDDefinition("015C", "oil_temp", "Engine Oil Temp", "°C", _dec_temp, 1),
+    PIDDefinition("011F", "run_time_s", "Engine Run Time", "s", _dec_u16, 2),
+    PIDDefinition("0121", "mil_dist_km", "Distance With MIL", "km", _dec_u16, 2),
+    PIDDefinition("0130", "warmups_since_clear", "Warm-ups Since Clear", "cnt", _dec_u8, 1),
+    PIDDefinition("0131", "dist_since_clear_km", "Distance Since Clear", "km", _dec_u16, 2),
 ]
 
 
@@ -493,6 +501,12 @@ class SimulatedTransport(BaseTransport):
             return f"4107{int((ltft * 128 / 100) + 128) & 0xFF:02X}"
         if c == "0114":
             return f"4114{int(o2 * 200) & 0xFF:02X}FF"
+        if c == "0121":
+            return "41210000"
+        if c == "0130":
+            return "41300C"
+        if c == "0131":
+            return "413101F4"
         if c == "0144" and is_turbo:
             val = int(equiv * 65536 / 2)
             return f"4144{(val >> 8) & 0xFF:02X}{val & 0xFF:02X}"
@@ -530,7 +544,6 @@ class OBD2Session:
         self.trip_fuel_l: float = 0.0
         self._can_batch_supported: bool = False
         self._multi_ecu: bool = False
-        self._pid_by_code: Dict[str, PIDDefinition] = {p.pid: p for p in OBD_PIDS}
 
     def reset_trip(self) -> None:
         self.trip_km = 0.0
@@ -667,17 +680,14 @@ class OBD2Session:
         ]
 
         # Try CAN multi-PID batching (up to 4 PIDs per round-trip) when on fast_only
-        batched_ok = False
         if is_can_hw and fast_only and len(target_pids) > 1:
             batch_cmd = "01" + "".join(p.pid[2:] for p in target_pids[:4]) + ("1" if use_one_suffix else "")
             raw = await self.transport.send_command(batch_cmd, timeout=0.9)
             cleaned = re.sub(r"[^0-9A-Fa-f]", "", raw).upper()
-            if cleaned.startswith("41") and "NODATA" not in cleaned and "ERROR" not in cleaned:
+            if cleaned.startswith("41") and not any(tok in raw.upper() for tok in ("NO DATA", "ERROR", "UNABLE", "?")):
                 parsed = self._parse_multi_pid(cleaned[2:], target_pids[:4])
                 if parsed:
                     metrics.update(parsed)
-                    batched_ok = True
-                    # Poll any remaining fast PIDs individually
                     target_pids = target_pids[4:]
                 else:
                     self._can_batch_supported = False
@@ -756,7 +766,6 @@ class OBD2Session:
     def _parse_multi_pid(self, hex_body: str, pids: List[PIDDefinition]) -> Dict[str, Any]:
         """Parse concatenated 41 <pid1><data1><pid2><data2>... CAN multi-PID payload."""
         out: Dict[str, Any] = {}
-        two_byte_pids = {"010C", "0110", "0114", "0115", "0123", "013C", "0144"}
         idx = 0
         pid_set = {p.pid[2:].upper(): p for p in pids}
         while idx + 2 <= len(hex_body):
@@ -765,7 +774,7 @@ class OBD2Session:
             p = pid_set.get(code)
             if not p:
                 return {}
-            n_bytes = 2 if p.pid in two_byte_pids else 1
+            n_bytes = p.n_bytes
             if idx + n_bytes * 2 > len(hex_body):
                 break
             chunk = hex_body[idx : idx + n_bytes * 2]
