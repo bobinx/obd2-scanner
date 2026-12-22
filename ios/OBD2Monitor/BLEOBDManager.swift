@@ -24,6 +24,11 @@ final class BLEOBDManager: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
     private var activePeripheral: CBPeripheral?
     private var writeChar: CBCharacteristic?
     private var notifyChar: CBCharacteristic?
+    private var pendingServiceDiscoveries = 0
+    private var candidateWriteChar: CBCharacteristic?
+    private var candidateNotifyChar: CBCharacteristic?
+    private var fallbackWriteChar: CBCharacteristic?
+    private var fallbackNotifyChar: CBCharacteristic?
 
     private var connectCont: CheckedContinuation<Void, Error>?
     private var cmdCont: CheckedContinuation<String, Error>?
@@ -36,11 +41,13 @@ final class BLEOBDManager: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
     }
 
     func scanDevices(timeout: TimeInterval = 3.0) async -> ([DiscoveredBLEDevice], String?) {
-        if central.state != .poweredOn {
-            try? await Task.sleep(nanoseconds: 400_000_000)
+        // Wait up to 4s if iOS Bluetooth permission dialog is still resolving
+        for _ in 0..<40 {
+            if central.state != .unknown && central.state != .resetting { break }
+            try? await Task.sleep(nanoseconds: 100_000_000)
         }
         guard central.state == .poweredOn else {
-            return ([], "Bluetooth is not powered on (state: \(central.state.rawValue))")
+            return ([], "Bluetooth is not ready (state: \(central.state.rawValue)). Check Settings > Privacy > Bluetooth.")
         }
 
         peripherals.removeAll()
@@ -76,7 +83,7 @@ final class BLEOBDManager: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
     func connect(address: String) async throws {
         disconnect()
         guard central.state == .poweredOn else {
-            throw NSError(domain: "BLEOBD", code: 1, userInfo: [NSLocalizedDescriptionKey: "Bluetooth is off"])
+            throw NSError(domain: "BLEOBD", code: 1, userInfo: [NSLocalizedDescriptionKey: "Bluetooth is off or unauthorized"])
         }
 
         var target = peripherals[address]
@@ -84,11 +91,16 @@ final class BLEOBDManager: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
             target = central.retrievePeripherals(withIdentifiers: [uuid]).first
         }
         guard let peripheral = target else {
-            throw NSError(domain: "BLEOBD", code: 2, userInfo: [NSLocalizedDescriptionKey: "BLE device not found: \(address)"])
+            throw NSError(domain: "BLEOBD", code: 2, userInfo: [NSLocalizedDescriptionKey: "BLE device not found. Tap Scan first."])
         }
 
         activePeripheral = peripheral
         peripheral.delegate = self
+        pendingServiceDiscoveries = 0
+        candidateWriteChar = nil
+        candidateNotifyChar = nil
+        fallbackWriteChar = nil
+        fallbackNotifyChar = nil
 
         try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
             self.connectCont = cont
@@ -160,6 +172,10 @@ final class BLEOBDManager: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
     }
 
     func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
+        if let cont = connectCont {
+            connectCont = nil
+            cont.resume(throwing: error ?? NSError(domain: "BLEOBD", code: 5, userInfo: [NSLocalizedDescriptionKey: "BLE disconnected during setup"]))
+        }
         finishCmd(with: .failure(error ?? NSError(domain: "BLEOBD", code: 5, userInfo: [NSLocalizedDescriptionKey: "BLE disconnected"])))
     }
 
@@ -175,6 +191,7 @@ final class BLEOBDManager: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
             connectCont = nil
             return
         }
+        pendingServiceDiscoveries = services.count
         for s in services {
             peripheral.discoverCharacteristics(nil, for: s)
         }
@@ -183,16 +200,40 @@ final class BLEOBDManager: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
     func peripheral(_ peripheral: CBPeripheral, didDiscoverCharacteristicsFor service: CBService, error: Error?) {
         let svcMatch = Self.candidateServices.contains(service.uuid)
         for ch in service.characteristics ?? [] {
-            if (ch.properties.contains(.notify) || ch.properties.contains(.indicate)) && (svcMatch || notifyChar == nil) {
-                notifyChar = ch
-            }
-            if (ch.properties.contains(.write) || ch.properties.contains(.writeWithoutResponse)) && (svcMatch || writeChar == nil) {
-                writeChar = ch
+            let canNotify = ch.properties.contains(.notify) || ch.properties.contains(.indicate)
+            let canWrite = ch.properties.contains(.write) || ch.properties.contains(.writeWithoutResponse)
+            if svcMatch {
+                if canNotify && candidateNotifyChar == nil { candidateNotifyChar = ch }
+                if canWrite && candidateWriteChar == nil { candidateWriteChar = ch }
+            } else {
+                // Skip standard Battery (180F) and Tx Power (1804) services as fallbacks
+                let uuidStr = service.uuid.uuidString.uppercased()
+                if uuidStr != "180F" && uuidStr != "1804" {
+                    if canNotify && fallbackNotifyChar == nil { fallbackNotifyChar = ch }
+                    if canWrite && fallbackWriteChar == nil { fallbackWriteChar = ch }
+                }
             }
         }
-        if let nc = notifyChar, writeChar != nil, let cont = connectCont {
-            connectCont = nil
-            peripheral.setNotifyValue(true, for: nc)
+
+        pendingServiceDiscoveries -= 1
+        if pendingServiceDiscoveries <= 0 {
+            notifyChar = candidateNotifyChar ?? fallbackNotifyChar
+            writeChar = candidateWriteChar ?? fallbackWriteChar
+            if let nc = notifyChar, writeChar != nil {
+                peripheral.setNotifyValue(true, for: nc)
+            } else if let cont = connectCont {
+                connectCont = nil
+                cont.resume(throwing: NSError(domain: "BLEOBD", code: 7, userInfo: [NSLocalizedDescriptionKey: "Could not find OBD2 UART characteristics"]))
+            }
+        }
+    }
+
+    func peripheral(_ peripheral: CBPeripheral, didUpdateNotificationStateFor characteristic: CBCharacteristic, error: Error?) {
+        guard let cont = connectCont else { return }
+        connectCont = nil
+        if let error {
+            cont.resume(throwing: error)
+        } else {
             cont.resume()
         }
     }
