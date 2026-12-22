@@ -524,10 +524,12 @@
       };
 
       const sendRaw = async (cmdToSend) => {
-        const cmd = (cmdToSend || rawCmd).trim();
+        const cmd = (cmdToSend || rawCmd).trim().toUpperCase();
         if (!cmd) return;
-        if (cmd.toUpperCase().startsWith("04")) {
-          setErrorMsg("Mode 04 clears ECU codes. Use the dedicated Clear codes section with double confirmation.");
+        const safeAT = new Set(["ATRV", "ATDP", "ATDPN", "ATI", "AT@1", "AT@2"]);
+        const safeHex = /^(01|02|03|07|09|0A|21|22)[0-9A-F]{2,8}$/.test(cmd);
+        if (!safeAT.has(cmd) && !safeHex) {
+          setErrorMsg("Console is strict read-only. Allowed: modes 01/02/03/07/09/0A/21/22 or read-only AT info (ATRV, ATDP, ATI).");
           return;
         }
         try {
@@ -831,7 +833,7 @@
                 onClick={shareSnapshot}
                 title="Share raw telemetry snapshot"
                 aria-label="Share snapshot"
-                className="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-indigo-700 hover:bg-indigo-600 text-white"
+                className="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-transparent hover:bg-slate-800/60 text-slate-300 hover:text-white"
               >
                 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="w-4 h-4">
                   <path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/>

@@ -156,12 +156,18 @@ final class WebBridge: NSObject, WKScriptMessageHandler {
             }
 
         case "/api/raw":
-            let cmd = (body["cmd"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let cmd = (body["cmd"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+            let safeAT: Set<String> = ["ATRV", "ATDP", "ATDPN", "ATI", "AT@1", "AT@2"]
+            let isSafeHex = cmd.range(of: #"^(01|02|03|07|09|0A|21|22)[0-9A-F]{2,8}$"#, options: .regularExpression) != nil
+            guard safeAT.contains(cmd) || isSafeHex else {
+                resolveJS(id: id, status: 400, data: ["detail": "Console is strict read-only (allowed: 01/02/03/07/09/0A/21/22 or ATRV/ATDP/ATI)."])
+                return
+            }
             let t0 = Date()
             do {
                 let raw = try await session.sendCommand(cmd, timeout: 3.0)
                 resolveJS(id: id, status: 200, data: [
-                    "cmd": cmd.uppercased(),
+                    "cmd": cmd,
                     "response": raw,
                     "ms": round(Date().timeIntervalSince(t0) * 10000) / 10,
                 ])

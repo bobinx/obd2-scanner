@@ -190,13 +190,22 @@ async def clear_dtcs() -> Dict[str, Any]:
 
 @app.post("/api/raw")
 async def run_raw_command(req: RawCommandRequest) -> Dict[str, Any]:
+    import re
     import time
+
+    cmd = req.cmd.strip().upper()
+    safe_at = {"ATRV", "ATDP", "ATDPN", "ATI", "AT@1", "AT@2"}
+    if cmd not in safe_at and not re.fullmatch(r"(01|02|03|07|09|0A|21|22)[0-9A-F]{2,8}", cmd):
+        raise HTTPException(
+            status_code=400,
+            detail="Console is strict read-only (allowed: 01/02/03/07/09/0A/21/22 or ATRV/ATDP/ATI).",
+        )
 
     t0 = time.monotonic()
     try:
-        raw = await session.send_raw(req.cmd)
+        raw = await session.send_raw(cmd)
         return {
-            "cmd": req.cmd.strip().upper(),
+            "cmd": cmd,
             "response": raw,
             "ms": round((time.monotonic() - t0) * 1000.0, 1),
         }
