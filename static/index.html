@@ -25,6 +25,12 @@
   <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
   <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
+  <style>
+    button:focus-visible, select:focus-visible, input:focus-visible {
+      outline: 2px solid #38bdf8;
+      outline-offset: 2px;
+    }
+  </style>
 </head>
 <body class="bg-slatebg text-slate-100 antialiased min-h-screen">
   <div id="root"></div>
@@ -68,6 +74,23 @@
       trip_avg_kml: "Session average fuel economy (km/L).",
       trip_cost_inr: "Estimated fuel spend in ₹ for this session.",
     };
+
+    const SEVERITY_STYLES = {
+      error: "bg-rose-950/50 border-rose-700/70 text-rose-100",
+      warn: "bg-amber-950/40 border-amber-800/60 text-amber-100",
+      info: "bg-sky-950/40 border-sky-800/60 text-sky-100",
+    };
+
+    function formatPidValue(key, val) {
+      if (val == null) return "--";
+      if (["rpm", "speed", "coolant_temp", "intake_temp", "ambient_temp", "oil_temp", "map_kpa", "baro_kpa", "rail_pressure_kpa", "run_time_s", "mil_dist_km", "warmups_since_clear", "dist_since_clear_km"].includes(key)) {
+        return String(Math.round(val));
+      }
+      if (["o2_b1s1", "o2_b1s2", "equiv_ratio"].includes(key)) return Number(val).toFixed(3);
+      if (["fuel_lph", "trip_km", "trip_cost_inr"].includes(key)) return Number(val).toFixed(2);
+      if (key === "trip_fuel_l") return Number(val).toFixed(3);
+      return Number(val).toFixed(1);
+    }
 
     function getPidGuide(key, profile) {
       const sp = profile?.specs || {};
@@ -226,7 +249,7 @@
       },
     };
 
-    function TelemetryChart({ history, chartGroup, paused }) {
+    function TelemetryChart({ history, chartGroup, paused, label }) {
       const canvasRef = useRef(null);
       const chartRef = useRef(null);
 
@@ -247,7 +270,7 @@
             },
             scales: {
               x: {
-                ticks: { color: "#64748b", maxTicksLimit: 8, font: { size: 10 } },
+                ticks: { color: "#94a3b8", maxTicksLimit: 8, font: { size: 10 } },
                 grid: { color: "#1e293b" },
               },
               y: {
@@ -259,7 +282,7 @@
               y1: {
                 type: "linear",
                 position: "right",
-                ticks: { color: "#64748b", font: { size: 10 } },
+                ticks: { color: "#94a3b8", font: { size: 10 } },
                 grid: { drawOnChartArea: false },
               },
             },
@@ -290,7 +313,7 @@
 
       return (
         <div className="h-52 md:h-56 w-full">
-          <canvas ref={canvasRef} />
+          <canvas ref={canvasRef} role="img" aria-label={`${label || "Telemetry"} chart`} />
         </div>
       );
     }
@@ -789,7 +812,7 @@
         }
         if (metrics.o2_b1s2 != null && metrics.o2_b1s2 >= 1.27) {
           flags.push({
-            severity: "info",
+            severity: "warn",
             title: `Post-Cat O2 (0115): ${metrics.o2_b1s2} V (normal 0.1–0.9 V)`,
             description: "No valid rear O2 signal (unplugged/faulty rear sensor, or single-O2 ECU calibration).",
           });
@@ -889,14 +912,15 @@
 
       return (
         <div className="max-w-7xl mx-auto p-3 md:p-6 space-y-3 md:space-y-4 pb-8">
-          {/* Compact Sticky Header */}
-          <div className="flex items-center justify-between gap-2 border-b border-borderc pb-3">
+          {/* Header */}
+          <header className="flex items-center justify-between gap-2 border-b border-borderc pb-3">
             <div className="flex items-center gap-2.5 min-w-0 flex-1">
               <span
+                role="status"
                 title={status.connected ? `Connected (${status.mode.toUpperCase()})` : "Disconnected"}
-                aria-label={status.connected ? "Connected" : "Disconnected"}
                 className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-panel border border-borderc flex-shrink-0"
               >
+                <span className="sr-only">{status.connected ? "Connected" : "Disconnected"}</span>
                 <span className={`w-2.5 h-2.5 rounded-full ${status.connected ? "bg-emerald-400 animate-pulse" : "bg-rose-500"}`} />
               </span>
               <div className="min-w-0 flex-1">
@@ -913,67 +937,71 @@
             <div className="flex items-center gap-1.5 flex-shrink-0">
               {status.connected && (
                 <span className="px-2 py-1 rounded-full text-[11px] font-mono bg-sky-950/70 border border-sky-700/50 text-sky-300">
-                  {metrics.hz ?? "--"} Hz
+                  {metrics.hz != null ? metrics.hz.toFixed(1) : "--"} Hz
                 </span>
               )}
               <button
                 onClick={shareSnapshot}
                 title="Share raw telemetry snapshot"
-                aria-label="Share snapshot"
-                className="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-transparent hover:bg-slate-800/60 text-slate-300 hover:text-white"
+                aria-label="Share raw telemetry snapshot"
+                className="inline-flex items-center justify-center w-10 h-10 rounded-lg bg-transparent hover:bg-slate-800/60 text-slate-300 hover:text-white"
               >
-                <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="w-4 h-4">
+                <svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="w-4 h-4">
                   <path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/>
                   <polyline points="16 6 12 2 8 6"/>
                   <line x1="12" y1="2" x2="12" y2="15"/>
                 </svg>
               </button>
             </div>
-          </div>
+          </header>
 
           {errorMsg && (
-            <div className="bg-rose-950/60 border border-rose-700/60 text-rose-200 px-3 py-2 rounded-lg text-xs md:text-sm flex justify-between items-center">
+            <div role="alert" className="bg-rose-950/60 border border-rose-700/60 text-rose-200 px-3 py-2 rounded-lg text-xs md:text-sm flex justify-between items-center">
               <span>{errorMsg}</span>
-              <button onClick={() => setErrorMsg("")} className="text-xs underline ml-3">Dismiss</button>
+              <button onClick={() => setErrorMsg("")} aria-label="Dismiss error" className="text-xs underline ml-3 px-2 py-1 rounded">Dismiss</button>
             </div>
           )}
 
           {shareToast && (
-            <div className="bg-emerald-950/70 border border-emerald-700/60 text-emerald-200 px-3 py-2 rounded-lg text-xs md:text-sm">
+            <div role="status" aria-live="polite" className="bg-emerald-950/70 border border-emerald-700/60 text-emerald-200 px-3 py-2 rounded-lg text-xs md:text-sm">
               {shareToast}
             </div>
           )}
 
           {/* Mobile 5-Tab Navigation Bar */}
-          <div className="md:hidden grid grid-cols-5 gap-1 bg-panel border border-borderc rounded-xl p-1.5 sticky top-1 z-20">
+          <nav aria-label="Primary sections" role="tablist" className="md:hidden grid grid-cols-5 gap-1 bg-panel border border-borderc rounded-xl p-1.5 sticky top-0 z-20">
             {[
               { id: "live", label: "Live" },
               { id: "charts", label: "Charts" },
-              { id: "debug", label: `Debug${redFlags.length + anomalies.length > 0 ? ` (${redFlags.length + anomalies.length})` : ""}` },
+              { id: "debug", label: redFlags.length + anomalies.length > 0 ? `Debug·${redFlags.length + anomalies.length}` : "Debug" },
               { id: "faults", label: "Faults" },
               { id: "setup", label: "Setup" },
             ].map((tab) => (
               <button
                 key={tab.id}
+                role="tab"
+                aria-selected={mobileTab === tab.id}
                 onClick={() => setMobileTab(tab.id)}
-                className={`py-2 rounded-lg text-xs font-semibold transition ${
+                className={`min-h-[42px] rounded-lg text-xs font-semibold transition ${
                   mobileTab === tab.id
-                    ? "bg-sky-600 text-white"
+                    ? "bg-sky-700 text-white"
                     : "text-slate-400 hover:text-slate-200"
                 }`}
               >
                 {tab.label}
               </button>
             ))}
-          </div>
+          </nav>
 
+          <main className="space-y-3 md:space-y-4">
           {/* Connection & Vehicle Setup (always visible on md+, dedicated Setup tab on mobile) */}
           <div className={`${mobileTab === "setup" ? "flex" : "hidden"} md:flex bg-panel border border-borderc rounded-xl p-3 flex-wrap gap-2 items-center`}>
             <select
+              aria-label="Vehicle profile"
               value={vehicle}
               disabled={status.connected || connecting}
               onChange={(e) => setVehicle(e.target.value)}
-              className="bg-slatebg border border-slate-700 rounded-lg px-3 py-2 text-base sm:text-sm text-slate-100 w-full sm:w-auto disabled:opacity-60"
+              className="bg-slatebg border border-slate-700 rounded-lg px-3 py-2 text-base sm:text-sm text-slate-100 w-full sm:w-auto disabled:opacity-60 min-h-[38px]"
             >
               {Object.keys(profiles).length > 0 ? (
                 Object.values(profiles).map((p) => (
@@ -997,13 +1025,14 @@
             </button>
 
             <select
+              aria-label="OBD2 Bluetooth or serial adapter"
               value={selectedDevice}
               onChange={(e) => setSelectedDevice(e.target.value)}
-              className="bg-slatebg border border-slate-700 rounded-lg px-3 py-2 text-base sm:text-sm text-slate-100 min-w-[180px] flex-1 sm:flex-none"
+              className="bg-slatebg border border-slate-700 rounded-lg px-3 py-2 text-base sm:text-sm text-slate-100 min-w-[180px] flex-1 sm:flex-none min-h-[38px]"
             >
               <option value="">{devices.length === 0 ? "No adapters found" : "Select OBD2 adapter..."}</option>
-              {devices.map((d, idx) => (
-                <option key={idx} value={JSON.stringify({ mode: d.mode, address: d.address })}>
+              {devices.map((d) => (
+                <option key={`${d.mode}:${d.address}`} value={JSON.stringify({ mode: d.mode, address: d.address })}>
                   {d.name} [{d.mode.toUpperCase()}{d.rssi != null ? ` ${d.rssi} dBm` : ""}{d.likely_obd ? ", OBD" : ""}]
                 </option>
               ))}
@@ -1012,7 +1041,7 @@
             <button
               onClick={connectSelected}
               disabled={status.connected || connecting}
-              className="bg-sky-600 hover:bg-sky-500 text-white font-semibold rounded-lg px-3.5 py-2 text-sm min-h-[38px] disabled:opacity-40"
+              className="bg-sky-700 hover:bg-sky-600 text-white font-semibold rounded-lg px-3.5 py-2 text-sm min-h-[38px] disabled:opacity-40"
             >
               {connecting ? "Connecting..." : "Connect"}
             </button>
@@ -1034,7 +1063,7 @@
             )}
             <button
               onClick={resetPeaks}
-              className="ml-auto bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-lg px-3 py-2 text-xs text-slate-300 min-h-[38px]"
+              className="sm:ml-auto bg-slate-800 hover:bg-slate-700 border border-slate-600 rounded-lg px-3 py-2 text-sm text-slate-200 min-h-[38px]"
             >
               Reset stats
             </button>
@@ -1067,7 +1096,7 @@
                     <div className={`text-xl md:text-2xl font-bold font-mono mt-0.5 ${k.color}`}>
                       {val != null ? k.fmt(val) : "--"} <span className="text-[11px] font-normal text-slate-400">{k.unit}</span>
                     </div>
-                    <div className="text-[10px] font-mono text-slate-500 mt-0.5">
+                    <div className="text-[10px] font-mono text-slate-400 mt-0.5">
                       {st ? `min ${k.fmt(st.min)} / max ${k.fmt(st.max)}` : "min -- / max --"}
                     </div>
                   </div>
@@ -1082,7 +1111,7 @@
                 <div className="text-lg md:text-xl font-bold font-mono text-emerald-400">
                   {metrics.inst_kml != null ? metrics.inst_kml.toFixed(1) : "--"} <span className="text-xs font-normal text-slate-400">km/L</span>
                 </div>
-                <div className="text-[11px] font-mono text-slate-500">
+                <div className="text-[11px] font-mono text-slate-400">
                   avg {metrics.trip_avg_kml != null ? metrics.trip_avg_kml.toFixed(1) : "--"} km/L
                 </div>
               </div>
@@ -1091,8 +1120,8 @@
                 <div className="text-lg md:text-xl font-bold font-mono text-sky-400">
                   {metrics.trip_km != null ? metrics.trip_km.toFixed(2) : "0.00"} <span className="text-xs font-normal text-slate-400">km</span>
                 </div>
-                <div className="text-[11px] font-mono text-slate-500">
-                  used {metrics.trip_fuel_l != null ? metrics.trip_fuel_l.toFixed(4) : "0.0000"} L
+                <div className="text-[11px] font-mono text-slate-400">
+                  used {metrics.trip_fuel_l != null ? metrics.trip_fuel_l.toFixed(3) : "0.000"} L
                 </div>
               </div>
               <div>
@@ -1100,22 +1129,26 @@
                 <div className="text-lg md:text-xl font-bold font-mono text-rose-400">
                   ₹ {metrics.trip_cost_inr != null ? metrics.trip_cost_inr.toFixed(2) : "0.00"}
                 </div>
-                <div className="text-[11px] font-mono text-slate-500">at ₹{petrolPrice}/L</div>
+                <div className="text-[11px] font-mono text-slate-400">at ₹{petrolPrice}/L</div>
               </div>
               <div className="flex items-center gap-1.5 text-xs">
-                <span className="text-slate-400">₹/L</span>
+                <label htmlFor="petrol-price" className="text-slate-400">₹/L</label>
                 <input
+                  id="petrol-price"
                   type="number"
+                  min="1"
                   step="0.5"
                   value={petrolPrice}
-                  onChange={(e) => updatePetrolPrice(e.target.value)}
-                  className="w-20 bg-slatebg border border-slate-700 rounded px-2 py-1 font-mono text-slate-100 text-base sm:text-xs"
+                  onChange={(e) => setPetrolPrice(e.target.value)}
+                  onBlur={(e) => updatePetrolPrice(e.target.value)}
+                  onKeyDown={(e) => e.key === "Enter" && updatePetrolPrice(e.target.value)}
+                  className="w-20 bg-slatebg border border-slate-700 rounded-lg px-2 py-1.5 font-mono text-slate-100 text-base sm:text-xs min-h-[38px]"
                 />
               </div>
               <div className="col-span-2 md:col-span-1 flex justify-end">
                 <button
                   onClick={resetTrip}
-                  className="w-full md:w-auto bg-slate-800 hover:bg-slate-700 border border-slate-600 rounded px-3 py-1.5 text-xs text-slate-200"
+                  className="w-full md:w-auto bg-slate-800 hover:bg-slate-700 border border-slate-600 rounded-lg px-3 py-2 text-xs text-slate-200 min-h-[38px]"
                 >
                   Reset trip
                 </button>
@@ -1158,25 +1191,27 @@
                   <div className="text-xs text-slate-400">Acceleration timer</div>
                   <div className="flex gap-4 mt-1 font-mono">
                     <div>
-                      <div className="text-[11px] text-slate-500">0–60 km/h</div>
+                      <div className="text-[11px] text-slate-400">0–60 km/h</div>
                       <div className="text-xl font-bold text-sky-400">
                         {perfTimer.t60 != null ? `${perfTimer.t60.toFixed(2)}s` : (perfTimer.best60 != null ? `${perfTimer.best60.toFixed(2)}s` : "--")}
                       </div>
+                      {perfTimer.best60 != null && <div className="text-[10px] text-slate-400">Best {perfTimer.best60.toFixed(2)}s</div>}
                     </div>
                     <div>
-                      <div className="text-[11px] text-slate-500">0–100 km/h</div>
+                      <div className="text-[11px] text-slate-400">0–100 km/h</div>
                       <div className="text-xl font-bold text-emerald-400">
                         {perfTimer.t100 != null ? `${perfTimer.t100.toFixed(2)}s` : (perfTimer.best100 != null ? `${perfTimer.best100.toFixed(2)}s` : "--")}
                       </div>
+                      {perfTimer.best100 != null && <div className="text-[10px] text-slate-400">Best {perfTimer.best100.toFixed(2)}s</div>}
                     </div>
                   </div>
-                  <div className="text-[11px] font-mono text-slate-500 mt-1">
+                  <div className="text-[11px] font-mono text-slate-400 mt-1">
                     State: {perfTimer.state} (arms at 0 km/h)
                   </div>
                 </div>
                 <button
                   onClick={resetPerfRun}
-                  className="bg-slate-800 hover:bg-slate-700 border border-slate-600 rounded px-2.5 py-1.5 text-xs text-slate-200"
+                  className="bg-slate-800 hover:bg-slate-700 border border-slate-600 rounded-lg px-3 py-2 text-xs text-slate-200 min-h-[38px]"
                 >
                   Reset run
                 </button>
@@ -1185,9 +1220,9 @@
 
             {/* Out-of-normal & Inconsistent Readings (shown at bottom of Live tab when detected) */}
             {redFlags.length > 0 && (
-              <div className="bg-panel border border-amber-700/60 rounded-xl p-3.5 space-y-2">
+              <div className={`bg-panel border rounded-xl p-3.5 space-y-2 ${redFlags.some((f) => f.severity === "error") ? "border-rose-700/70" : "border-amber-700/60"}`}>
                 <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold text-amber-300">
+                  <span className={`text-xs font-semibold ${redFlags.some((f) => f.severity === "error") ? "text-rose-300" : "text-amber-300"}`}>
                     Out-of-normal readings detected ({redFlags.length})
                   </span>
                 </div>
@@ -1195,16 +1230,10 @@
                   {redFlags.map((f, idx) => (
                     <div
                       key={idx}
-                      className={`rounded-lg p-2.5 border text-xs ${
-                        f.severity === "error"
-                          ? "bg-rose-950/50 border-rose-700/70 text-rose-100"
-                          : f.severity === "warn"
-                            ? "bg-amber-950/40 border-amber-800/60 text-amber-100"
-                            : "bg-sky-950/40 border-sky-800/60 text-sky-100"
-                      }`}
+                      className={`rounded-lg p-2.5 border text-xs ${SEVERITY_STYLES[f.severity] || SEVERITY_STYLES.warn}`}
                     >
                       <div className="font-semibold">{f.title}</div>
-                      <div className="text-[11px] opacity-85 mt-0.5">{f.description}</div>
+                      <div className="text-[11px] opacity-90 mt-0.5">{f.description}</div>
                     </div>
                   ))}
                 </div>
@@ -1219,8 +1248,13 @@
               <div className="bg-panel border border-borderc rounded-xl p-3 flex items-center justify-between">
                 <span className="text-xs font-semibold text-slate-300">Live charts</span>
                 <button
+                  aria-pressed={chartPaused}
                   onClick={() => setChartPaused(!chartPaused)}
-                  className="px-2.5 py-1 rounded-md text-xs border border-slate-700 bg-slatebg text-slate-300"
+                  className={`px-3 py-1.5 rounded-lg text-xs border min-h-[38px] ${
+                    chartPaused
+                      ? "bg-amber-950/60 border-amber-600 text-amber-200"
+                      : "border-slate-700 bg-slatebg text-slate-300"
+                  }`}
                 >
                   {chartPaused ? "Resume" : "Pause"}
                 </button>
@@ -1235,7 +1269,7 @@
                   .map(([key, g]) => (
                     <div key={key} className="bg-panel border border-borderc rounded-xl p-3.5 space-y-2">
                       <div className="text-xs font-semibold text-slate-300">{g.label}</div>
-                      <TelemetryChart history={history} chartGroup={key} paused={chartPaused} />
+                      <TelemetryChart history={history} chartGroup={key} paused={chartPaused} label={g.label} />
                     </div>
                   ))
               )}
@@ -1243,7 +1277,7 @@
 
             {/* Right: Debug Workbench Tabs */}
             <div className={`${mobileTab === "debug" ? "flex" : "hidden"} md:flex lg:col-span-5 bg-panel border border-borderc rounded-xl p-3.5 md:p-4 flex-col`}>
-              <div className="flex flex-wrap gap-1.5 border-b border-borderc pb-2.5 mb-3">
+              <div role="tablist" aria-label="Debug views" className="flex flex-wrap gap-1.5 border-b border-borderc pb-2.5 mb-3">
                 {[
                   { id: "pids", label: "PIDs" },
                   { id: "anomalies", label: `Alerts (${redFlags.length + anomalies.length})` },
@@ -1251,8 +1285,10 @@
                 ].map((t) => (
                   <button
                     key={t.id}
+                    role="tab"
+                    aria-selected={rightTab === t.id}
                     onClick={() => setRightTab(t.id)}
-                    className={`px-2.5 py-1 rounded-md text-xs font-medium border ${
+                    className={`px-3 py-1.5 rounded-lg text-xs font-medium border min-h-[36px] ${
                       rightTab === t.id
                         ? "bg-sky-900/60 border-sky-500 text-sky-200"
                         : "bg-slatebg border-slate-700 text-slate-400"
@@ -1267,11 +1303,12 @@
                 <div className="flex-1 md:overflow-auto md:max-h-72">
                   <div className="flex justify-between items-center mb-2 text-xs text-slate-400">
                     <span>Showing {visiblePids.length} PIDs</span>
-                    <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                    <label className="inline-flex items-center gap-2 py-1 cursor-pointer">
                       <input
                         type="checkbox"
                         checked={showUnsupported}
                         onChange={(e) => setShowUnsupported(e.target.checked)}
+                        className="w-4 h-4 accent-sky-500"
                       />
                       Show unsupported
                     </label>
@@ -1289,18 +1326,18 @@
                         <div key={p.key} className="bg-slatebg border border-borderc rounded-lg p-2.5">
                           <div className="flex justify-between items-baseline gap-2">
                             <div className="text-xs font-semibold text-slate-100">
-                              {p.label} <span className="font-mono text-[10px] text-slate-500">{p.pid}</span>
+                              {p.label} <span className="font-mono text-[10px] text-slate-400">{p.pid}</span>
                             </div>
                             <div className={`font-mono text-sm font-bold whitespace-nowrap ${valColor}`}>
-                              {v != null ? `${v} ${p.unit}` : "--"}
+                              {v != null ? `${formatPidValue(p.key, v)} ${p.unit}` : "--"}
                             </div>
                           </div>
                           <div className="flex justify-between items-baseline gap-2 mt-1">
-                            <div className="text-[11px] text-slate-500 leading-tight">
+                            <div className="text-[11px] text-slate-400 leading-tight">
                               {guide}
                             </div>
                             <div className="font-mono text-[10px] text-slate-400 whitespace-nowrap">
-                              {st ? `${st.min}/${st.max}` : "--"}
+                              {st ? `${formatPidValue(p.key, st.min)} / ${formatPidValue(p.key, st.max)}` : "--"}
                             </div>
                           </div>
                         </div>
@@ -1327,18 +1364,18 @@
                         const guide = getPidGuide(p.key, activeProfile);
                         return (
                           <tr key={p.key} className="hover:bg-slate-800/40 align-top">
-                            <td className="py-1.5 text-slate-500">{p.pid}</td>
+                            <td className="py-1.5 text-slate-400">{p.pid}</td>
                             <td className="py-1.5 font-sans text-slate-200 pr-2">
                               <div>{p.label}</div>
                               {guide && (
-                                <div className="text-[11px] text-slate-500 leading-tight">{guide}</div>
+                                <div className="text-[11px] text-slate-400 leading-tight">{guide}</div>
                               )}
                             </td>
                             <td className={`py-1.5 text-right font-semibold whitespace-nowrap ${valColor}`}>
-                              {v != null ? `${v} ${p.unit}` : "--"}
+                              {v != null ? `${formatPidValue(p.key, v)} ${p.unit}` : "--"}
                             </td>
                             <td className="py-1.5 text-right text-slate-400 whitespace-nowrap">
-                              {st ? `${st.min} / ${st.max}` : "--"}
+                              {st ? `${formatPidValue(p.key, st.min)} / ${formatPidValue(p.key, st.max)}` : "--"}
                             </td>
                           </tr>
                         );
@@ -1349,14 +1386,14 @@
               )}
 
               {rightTab === "anomalies" && (
-                <div className="flex-1 overflow-auto max-h-72 space-y-2 text-xs">
+                <div className="flex-1 md:overflow-auto md:max-h-72 space-y-2 text-xs">
                   {redFlags.length > 0 && (
                     <div className="space-y-1.5">
                       <div className="text-amber-300 font-semibold">Active red flags</div>
                       {redFlags.map((f, idx) => (
-                        <div key={idx} className="px-2.5 py-1.5 rounded bg-amber-950/40 border border-amber-800/60 text-amber-100">
+                        <div key={idx} className={`px-2.5 py-1.5 rounded-lg border ${SEVERITY_STYLES[f.severity] || SEVERITY_STYLES.warn}`}>
                           <div className="font-semibold">{f.title}</div>
-                          <div className="text-[11px] opacity-85">{f.description}</div>
+                          <div className="text-[11px] opacity-90">{f.description}</div>
                         </div>
                       ))}
                     </div>
@@ -1366,8 +1403,8 @@
                   ) : (
                     <div className="space-y-1 font-mono">
                       {anomalies.map((a, idx) => (
-                        <div key={idx} className="px-2.5 py-1.5 rounded bg-slatebg border border-borderc flex gap-2">
-                          <span className="text-slate-500">{a.ts}</span>
+                        <div key={idx} className="px-2.5 py-1.5 rounded-lg bg-slatebg border border-borderc flex gap-2">
+                          <span className="text-slate-400">{a.ts}</span>
                           <span className={a.level === "error" ? "text-rose-400" : a.level === "warn" ? "text-amber-400" : "text-sky-400"}>
                             [{a.level.toUpperCase()}]
                           </span>
@@ -1386,7 +1423,7 @@
                       <button
                         key={c}
                         onClick={() => { setRawCmd(c); sendRaw(c); }}
-                        className="px-2 py-0.5 rounded bg-slatebg border border-slate-700 font-mono text-slate-300 hover:border-sky-500"
+                        className="px-2.5 py-1.5 rounded-md bg-slatebg border border-slate-700 font-mono text-slate-300 hover:border-sky-500 min-h-[34px]"
                       >
                         {c}
                       </button>
@@ -1394,25 +1431,26 @@
                   </div>
                   <div className="flex gap-2">
                     <input
+                      aria-label="Raw AT or OBD hex command"
                       value={rawCmd}
                       onChange={(e) => setRawCmd(e.target.value)}
                       onKeyDown={(e) => e.key === "Enter" && sendRaw()}
                       placeholder="AT or OBD hex (e.g. 010C, 2101)"
-                      className="flex-1 bg-slatebg border border-slate-700 rounded-md px-2.5 py-1.5 font-mono text-slate-100"
+                      className="flex-1 bg-slatebg border border-slate-700 rounded-lg px-2.5 py-1.5 font-mono text-base sm:text-xs text-slate-100 min-h-[38px]"
                     />
-                    <button onClick={() => sendRaw()} className="bg-sky-600 hover:bg-sky-500 text-white px-3 py-1.5 rounded-md font-medium">
+                    <button onClick={() => sendRaw()} className="bg-sky-700 hover:bg-sky-600 text-white px-3.5 py-1.5 rounded-lg font-medium min-h-[38px]">
                       Send
                     </button>
                   </div>
-                  <div className="overflow-auto max-h-48 space-y-1 font-mono bg-slatebg border border-borderc rounded-lg p-2">
+                  <div className="md:overflow-auto md:max-h-48 space-y-1 font-mono bg-slatebg border border-borderc rounded-lg p-2">
                     {rawLog.length === 0 ? (
-                      <div className="text-slate-500">Type an AT or OBD hex command (e.g. ATRV, 010C, 2101).</div>
+                      <div className="text-slate-400">Type a read-only AT or OBD hex command (e.g. ATRV, 010C, 2101).</div>
                     ) : (
                       rawLog.map((item, idx) => (
                         <div key={idx} className="border-b border-slate-800/60 pb-1">
-                          <span className="text-slate-500">{item.ts}</span>{" "}
+                          <span className="text-slate-400">{item.ts}</span>{" "}
                           <span className="text-sky-400">&gt; {item.cmd}</span>{" "}
-                          <span className="text-slate-500">({item.ms}ms)</span>
+                          <span className="text-slate-400">({item.ms}ms)</span>
                           <div className="text-emerald-300 break-all">{item.response || "(empty)"}</div>
                         </div>
                       ))
@@ -1456,26 +1494,28 @@
                 <p className="text-slate-300">
                   Clearing codes erases stored/pending DTCs, turns off the Check Engine Light, and resets all emissions readiness monitors (which can affect PUC until driven again).
                 </p>
-                <label className="flex items-center gap-2 text-slate-200 cursor-pointer">
+                <label className="flex items-center gap-2 text-slate-200 cursor-pointer py-1">
                   <input
                     type="checkbox"
                     checked={clearAckChecked}
                     onChange={(e) => setClearAckChecked(e.target.checked)}
+                    className="w-4 h-4 accent-rose-500"
                   />
                   1. I understand this writes to the ECU and resets readiness monitors.
                 </label>
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-slate-300">2. Type <strong>CLEAR</strong> to confirm:</span>
+                  <label htmlFor="clear-confirm-input" className="text-slate-300">2. Type <strong>CLEAR</strong> to confirm:</label>
                   <input
+                    id="clear-confirm-input"
                     value={clearTyped}
                     onChange={(e) => setClearTyped(e.target.value)}
                     placeholder="CLEAR"
-                    className="bg-slatebg border border-rose-700 rounded px-2.5 py-1.5 font-mono text-base sm:text-xs text-white w-32"
+                    className="bg-slatebg border border-rose-700 rounded-lg px-2.5 py-1.5 font-mono text-base sm:text-xs text-white w-32 min-h-[38px]"
                   />
                   <button
                     onClick={clearDTCs}
                     disabled={!clearAckChecked || clearTyped.trim().toUpperCase() !== "CLEAR"}
-                    className="bg-rose-600 hover:bg-rose-500 text-white font-semibold px-3.5 py-1.5 rounded disabled:opacity-40"
+                    className="bg-rose-600 hover:bg-rose-500 text-white font-semibold px-3.5 py-2 rounded-lg min-h-[38px] disabled:opacity-40"
                   >
                     Execute ECU Clear
                   </button>
@@ -1500,16 +1540,16 @@
                     </div>
                   )}
                   {[
-                    { title: "Stored codes (03)", list: dtcData.dtcs || [] },
-                    { title: "Pending codes (07)", list: dtcData.pending_dtcs || [] },
-                    { title: "Permanent codes (0A)", list: dtcData.permanent_dtcs || [] },
+                    { title: "Stored codes (03)", list: dtcData.dtcs || [], style: "bg-rose-950/60 border-rose-800/70 text-rose-200" },
+                    { title: "Pending codes (07)", list: dtcData.pending_dtcs || [], style: "bg-amber-950/40 border-amber-800/60 text-amber-200" },
+                    { title: "Permanent codes (0A)", list: dtcData.permanent_dtcs || [], style: "bg-rose-950/60 border-rose-800/70 text-rose-200" },
                   ].map((grp) => grp.list.length > 0 && (
                     <div key={grp.title}>
                       <div className="text-slate-400 mb-1">{grp.title}</div>
                       <div className="space-y-1">
                         {grp.list.map((c) => (
-                          <div key={c} className="px-2.5 py-1.5 rounded bg-rose-950/60 border border-rose-800/70">
-                            <span className="font-mono font-bold text-rose-200">{c}</span>
+                          <div key={c} className={`px-2.5 py-1.5 rounded-lg border ${grp.style}`}>
+                            <span className="font-mono font-bold">{c}</span>
                             <span className="text-slate-300 ml-2">{explainDTC(c)}</span>
                           </div>
                         ))}
@@ -1567,6 +1607,7 @@
               <div className="text-xs text-slate-400">No fault data yet. Connect and click Read codes (safe).</div>
             )}
           </div>
+          </main>
         </div>
       );
     }
