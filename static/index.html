@@ -1725,7 +1725,7 @@
               </span>
               <div className="min-w-0 flex-1">
                 <h1 className="text-base md:text-xl font-bold tracking-tight text-white truncate">
-                  {activeProfile.name}
+                  {status.connected ? activeProfile.name : "OBD2 Monitor"}
                 </h1>
                 <p className="text-[11px] md:text-xs text-slate-400 mt-0.5 truncate">
                   {status.connected
@@ -1951,30 +1951,6 @@
               </div>
             </div>
 
-            {/* Fuel Price (moved from Live strip into Setup) */}
-            <div className="pt-3 border-t border-slate-800/80 flex items-center justify-between lg:justify-start gap-3">
-              <label htmlFor="petrol-price" className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
-                Fuel Price (₹/L)
-              </label>
-              <div className="flex items-center gap-2">
-                <input
-                  ref={petrolInputRef}
-                  id="petrol-price"
-                  type="number"
-                  min="1"
-                  step="0.5"
-                  value={petrolPrice}
-                  onChange={(e) => setPetrolPrice(e.target.value)}
-                  onBlur={(e) => updatePetrolPrice(e.target.value)}
-                  onKeyDown={(e) => e.key === "Enter" && updatePetrolPrice(e.target.value)}
-                  className="w-24 bg-slatebg border border-slate-700 rounded-lg px-2.5 py-1.5 font-mono text-slate-100 text-base sm:text-sm min-h-[40px] lg:min-h-[36px]"
-                />
-                <span className="text-[11px] font-mono text-slate-400">
-                  Active: ₹{confirmedPetrolPrice}/L
-                </span>
-              </div>
-            </div>
-
             {/* Engine Spec Chips */}
             {activeProfile.specs && (
               <div className="pt-3 border-t border-slate-800/80 space-y-1.5 lg:space-y-0 lg:flex lg:items-center lg:gap-2">
@@ -2003,6 +1979,30 @@
                 </div>
               </div>
             )}
+
+            {/* Fuel Price (below Engine Specs) */}
+            <div className="pt-3 border-t border-slate-800/80 flex items-center justify-between lg:justify-start gap-3">
+              <label htmlFor="petrol-price" className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+                Fuel Price (₹/L)
+              </label>
+              <div className="flex items-center gap-2">
+                <input
+                  ref={petrolInputRef}
+                  id="petrol-price"
+                  type="number"
+                  min="1"
+                  step="0.5"
+                  value={petrolPrice}
+                  onChange={(e) => setPetrolPrice(e.target.value)}
+                  onBlur={(e) => updatePetrolPrice(e.target.value)}
+                  onKeyDown={(e) => e.key === "Enter" && updatePetrolPrice(e.target.value)}
+                  className="w-24 bg-slatebg border border-slate-700 rounded-lg px-2.5 py-1.5 font-mono text-slate-100 text-base sm:text-sm min-h-[40px] lg:min-h-[36px]"
+                />
+                <span className="text-[11px] font-mono text-slate-400">
+                  Active: ₹{confirmedPetrolPrice}/L
+                </span>
+              </div>
+            </div>
             {/* Detected from ECU / Safe Masked VIN */}
             {status.connected && (status.vin_info?.make || status.capabilities?.ignition || status.capabilities?.fuel_type || status.capabilities?.direct_injection || status.capabilities?.turbo_detected) && (
               <div className="pt-2.5 border-t border-slate-800/70 flex flex-wrap items-center gap-1.5 text-[11px] font-mono">
