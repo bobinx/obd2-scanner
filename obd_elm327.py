@@ -861,9 +861,43 @@ class OBD2Session:
             "permanent_dtcs": permanent_dtcs,
             "dist_since_clear_km": dist_since_clear,
             "warmups_since_clear": warmups_since_clear,
+            "freeze_frame": await self._read_freeze_frame(),
             "monitors": monitors,
             "raw": raw_03,
         }
+
+    async def _read_freeze_frame(self) -> Dict[str, Any]:
+        if not self.transport:
+            return {}
+        ff: Dict[str, Any] = {}
+        r0202 = await self.transport.send_command("020200", timeout=1.5)
+        b0202 = parse_hex_bytes(r0202, "420200")
+        if b0202 and len(b0202) >= 2:
+            code = decode_dtc(b0202[0], b0202[1])
+            if code:
+                ff["dtc"] = code
+            else:
+                return {}
+        else:
+            return {}
+
+        ff_pids = [
+            ("020C00", "420C00", "rpm", lambda b: round(((b[0] * 256) + b[1]) / 4.0, 1) if len(b) >= 2 else None),
+            ("020D00", "420D00", "speed", _dec_u8),
+            ("020500", "420500", "coolant_temp", _dec_temp),
+            ("020400", "420400", "engine_load", _dec_pct),
+            ("020B00", "420B00", "map_kpa", _dec_u8),
+            ("020600", "420600", "stft", _dec_trim),
+            ("020700", "420700", "ltft", _dec_trim),
+        ]
+        for cmd, prefix, key, dec in ff_pids:
+            raw = await self.transport.send_command(cmd, timeout=1.2)
+            data = parse_hex_bytes(raw, prefix)
+            if data:
+                val = dec(data)
+                if val is not None:
+                    ff[key] = val
+        return ff
 
     async def clear_dtcs(self) -> str:
         if not self.transport:

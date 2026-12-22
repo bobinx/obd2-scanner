@@ -358,12 +358,41 @@ final class ELM327Session {
             "dtcs": dtcs,
             "pending_dtcs": pending,
             "permanent_dtcs": permanent,
+            "freeze_frame": await readFreezeFrame(),
             "monitors": monitors,
             "raw": r03,
         ]
         if let d = distSinceClear { result["dist_since_clear_km"] = d }
         if let w = warmupsSinceClear { result["warmups_since_clear"] = w }
         return result
+    }
+
+    private func readFreezeFrame() async -> [String: Any] {
+        guard let r0202 = try? await sendCommand("020200", timeout: 1.5),
+              let b0202 = parseHexBytes(r0202, prefix: "420200"),
+              b0202.count >= 2 else { return [:] }
+        let prefixes = ["P", "C", "B", "U"]
+        let b1 = b0202[0], b2 = b0202[1]
+        if b1 == 0 && b2 == 0 { return [:] }
+        let code = "\(prefixes[(b1 >> 6) & 3])\((b1 >> 4) & 3)" + String(format: "%X%02X", b1 & 0x0F, b2)
+        var ff: [String: Any] = ["dtc": code]
+        let specs: [(String, String, String)] = [
+            ("020C00", "420C00", "rpm"),
+            ("020D00", "420D00", "speed"),
+            ("020500", "420500", "coolant_temp"),
+            ("020400", "420400", "engine_load"),
+            ("020B00", "420B00", "map_kpa"),
+            ("020600", "420600", "stft"),
+            ("020700", "420700", "ltft"),
+        ]
+        for (cmd, prefix, key) in specs {
+            if let raw = try? await sendCommand(cmd, timeout: 1.2),
+               let data = parseHexBytes(raw, prefix: prefix),
+               let val = decodePID(key, bytes: data) {
+                ff[key] = val
+            }
+        }
+        return ff
     }
 
     private func extractDTCs(from raw: String, prefix: String) -> [String] {
