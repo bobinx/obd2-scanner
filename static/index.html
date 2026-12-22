@@ -287,10 +287,7 @@
           ws = new WebSocket(`${proto}://${location.host}/ws/live`);
           ws.onmessage = (ev) => {
             const msg = JSON.parse(ev.data);
-            if (msg.status) {
-              setStatus(msg.status);
-              if (msg.status.connected) setSetupOpen(false);
-            }
+            if (msg.status) setStatus(msg.status);
             if (msg.logging != null) setLogging(msg.logging);
             if (msg.type === "error") {
               setErrorMsg(msg.message);
