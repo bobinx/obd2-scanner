@@ -193,8 +193,9 @@
         if (paused || !chartRef.current) return;
         const grp = CHART_GROUPS[chartGroup] || CHART_GROUPS.drive;
         const labels = history.labels || [];
+        const activeSeries = grp.series.filter((s) => (history[s.key]?.length || 0) > 0);
         chartRef.current.data.labels = labels;
-        chartRef.current.data.datasets = grp.series.map((s) => ({
+        chartRef.current.data.datasets = activeSeries.map((s) => ({
           label: s.label,
           data: history[s.key] || [],
           borderColor: s.color,
@@ -208,7 +209,7 @@
       }, [history, chartGroup, paused]);
 
       return (
-        <div className="h-64 w-full">
+        <div className="h-52 md:h-56 w-full">
           <canvas ref={canvasRef} />
         </div>
       );
@@ -939,24 +940,10 @@
 
           {/* CHARTS & DEBUG GRID (split by mobileTab on < md, side-by-side on md+) */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-            {/* Left: Multi-Series Chart */}
-            <div className={`${mobileTab === "charts" ? "block" : "hidden"} md:block lg:col-span-7 bg-panel border border-borderc rounded-xl p-3.5 md:p-4 space-y-3`}>
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex flex-wrap gap-1.5">
-                  {Object.entries(CHART_GROUPS).map(([key, g]) => (
-                    <button
-                      key={key}
-                      onClick={() => setChartGroup(key)}
-                      className={`px-2.5 py-1 rounded-md text-xs font-medium border ${
-                        chartGroup === key
-                          ? "bg-sky-900/60 border-sky-500 text-sky-200"
-                          : "bg-slatebg border-slate-700 text-slate-400 hover:text-slate-200"
-                      }`}
-                    >
-                      {g.label}
-                    </button>
-                  ))}
-                </div>
+            {/* Left: Vertical List of Active Charts (only groups with read metrics) */}
+            <div className={`${mobileTab === "charts" ? "block" : "hidden"} md:block lg:col-span-7 space-y-3`}>
+              <div className="bg-panel border border-borderc rounded-xl p-3 flex items-center justify-between">
+                <span className="text-xs font-semibold text-slate-300">Live charts</span>
                 <button
                   onClick={() => setChartPaused(!chartPaused)}
                   className="px-2.5 py-1 rounded-md text-xs border border-slate-700 bg-slatebg text-slate-300"
@@ -964,7 +951,20 @@
                   {chartPaused ? "Resume" : "Pause"}
                 </button>
               </div>
-              <TelemetryChart history={history} chartGroup={chartGroup} paused={chartPaused} />
+              {Object.entries(CHART_GROUPS).filter(([, g]) => g.series.some((s) => (history[s.key]?.length || 0) > 0)).length === 0 ? (
+                <div className="bg-panel border border-borderc rounded-xl p-4 text-xs text-slate-400">
+                  No chart data yet. Connect and start polling to plot active metrics.
+                </div>
+              ) : (
+                Object.entries(CHART_GROUPS)
+                  .filter(([, g]) => g.series.some((s) => (history[s.key]?.length || 0) > 0))
+                  .map(([key, g]) => (
+                    <div key={key} className="bg-panel border border-borderc rounded-xl p-3.5 space-y-2">
+                      <div className="text-xs font-semibold text-slate-300">{g.label}</div>
+                      <TelemetryChart history={history} chartGroup={key} paused={chartPaused} />
+                    </div>
+                  ))
+              )}
             </div>
 
             {/* Right: Debug Workbench Tabs */}
