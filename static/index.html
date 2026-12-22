@@ -1994,10 +1994,10 @@
                   ].map((s) => (
                     <div
                       key={s.k}
-                      className="bg-slatebg/80 border border-slate-800 rounded-lg px-2.5 py-1.5 lg:px-3 lg:py-1 text-[11px] font-mono flex items-center justify-between lg:flex-1 lg:whitespace-nowrap gap-2"
+                      className="min-w-0 bg-slatebg/80 border border-slate-800 rounded-lg px-2.5 py-1.5 lg:px-3 lg:py-1 font-mono flex flex-col items-start gap-0.5 lg:flex-row lg:items-center lg:justify-between lg:flex-1 lg:whitespace-nowrap lg:gap-2"
                     >
-                      <span className="text-slate-400">{s.k}</span>
-                      <span className="text-slate-200 font-medium">{s.v}</span>
+                      <span className="text-[10px] lg:text-[11px] font-sans lg:font-mono text-slate-400 leading-none">{s.k}</span>
+                      <span className="text-[11px] text-slate-200 font-medium leading-tight tabular-nums">{s.v}</span>
                     </div>
                   ))}
                 </div>
