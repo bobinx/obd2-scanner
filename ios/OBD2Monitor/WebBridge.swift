@@ -1,10 +1,6 @@
 import Foundation
-import WebKit
-#if os(iOS)
 import UIKit
-#elseif os(macOS)
-import AppKit
-#endif
+import WebKit
 
 final class WebBridge: NSObject, WKScriptMessageHandler {
     private let session = ELM327Session()
@@ -187,7 +183,6 @@ final class WebBridge: NSObject, WKScriptMessageHandler {
 
     @MainActor
     private func presentShareSheet(text: String) {
-        #if os(iOS)
         guard let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene,
               let root = scene.windows.first(where: { $0.isKeyWindow })?.rootViewController else { return }
         let vc = UIActivityViewController(activityItems: [text], applicationActivities: nil)
@@ -196,22 +191,11 @@ final class WebBridge: NSObject, WKScriptMessageHandler {
             pop.sourceRect = CGRect(x: root.view.bounds.midX, y: 80, width: 0, height: 0)
         }
         root.present(vc, animated: true)
-        #elseif os(macOS)
-        let pb = NSPasteboard.general
-        pb.clearContents()
-        pb.setString(text, forType: .string)
-        if let view = webView {
-            let picker = NSSharingServicePicker(items: [text])
-            picker.show(relativeTo: NSRect(x: view.bounds.midX, y: view.bounds.maxY - 40, width: 1, height: 1), of: view, preferredEdge: .minY)
-        }
-        #endif
     }
 
     private func startPolling() {
         stopPolling()
-        #if os(iOS)
         UIApplication.shared.isIdleTimerDisabled = true
-        #endif
         pollTask = Task { @MainActor in
             var tick = 0
             var lastT = Date()
@@ -234,9 +218,7 @@ final class WebBridge: NSObject, WKScriptMessageHandler {
     }
 
     private func stopPolling() {
-        #if os(iOS)
         UIApplication.shared.isIdleTimerDisabled = false
-        #endif
         pollTask?.cancel()
         pollTask = nil
     }
