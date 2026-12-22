@@ -26,6 +26,9 @@
   <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
   <style>
+    html {
+      color-scheme: dark;
+    }
     button:focus-visible, select:focus-visible, input:focus-visible {
       outline: 2px solid #38bdf8;
       outline-offset: 2px;
@@ -1495,7 +1498,7 @@
                 <p className="text-[11px] md:text-xs text-slate-400 mt-0.5 truncate">
                   {status.connected
                     ? `${status.elm_version} · ${status.protocol} · ${status.supported_pid_count} PIDs`
-                    : "Disconnected. Use Setup tab to connect."}
+                    : "Disconnected. Select an adapter to connect."}
                 </p>
               </div>
             </div>
@@ -1513,7 +1516,7 @@
                 className={`inline-flex items-center gap-1 px-2.5 h-10 rounded-lg text-[11px] font-medium border ${
                   alertSound
                     ? "bg-amber-950/60 border-amber-600/70 text-amber-200"
-                    : "bg-transparent border-transparent hover:bg-slate-800/60 text-slate-400 hover:text-slate-200"
+                    : "bg-transparent border-transparent md:border-slate-700/80 hover:bg-slate-800/60 text-slate-400 hover:text-slate-200"
                 }`}
               >
                 <span aria-hidden="true">{alertSound ? "🔔" : "🔕"}</span>
@@ -1637,7 +1640,7 @@
 
               {/* OBD2 Adapter Selection */}
               <div className="space-y-1.5 pt-3 border-t border-slate-800/80 md:pt-0 md:border-t-0">
-                <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center justify-between md:justify-start gap-2">
                   <label htmlFor="adapter-select" className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
                     OBD2 Adapter
                   </label>
@@ -1670,50 +1673,59 @@
               </div>
 
               {/* Connection Actions & Utilities */}
-              <div className="space-y-2 pt-3 border-t border-slate-800/80 md:pt-0 md:border-t-0 md:space-y-0 md:flex md:items-center md:gap-2">
-                <div className="grid grid-cols-2 gap-2 md:flex md:gap-2">
-                  <button
-                    onClick={connectSelected}
-                    disabled={status.connected || connecting}
-                    className="bg-sky-700 hover:bg-sky-600 text-white font-semibold rounded-lg px-4 py-2 text-sm min-h-[42px] md:min-h-[38px] disabled:opacity-40"
-                  >
-                    {connecting ? "Connecting..." : "Connect"}
-                  </button>
-                  <button
-                    onClick={disconnect}
-                    disabled={!status.connected}
-                    className="bg-slate-800 hover:bg-slate-700 border border-slate-600 rounded-lg px-3.5 py-2 text-sm text-slate-100 min-h-[42px] md:min-h-[38px] disabled:opacity-40"
-                  >
-                    Disconnect
-                  </button>
+              <div className="space-y-2 md:space-y-1.5 pt-3 border-t border-slate-800/80 md:pt-0 md:border-t-0">
+                <div className="hidden md:block text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+                  Actions
                 </div>
-                <div className={`grid ${!window.webkit?.messageHandlers?.obdBridge ? "grid-cols-2" : "grid-cols-1"} gap-2 md:flex md:gap-2`}>
-                  {!window.webkit?.messageHandlers?.obdBridge && (
+                <div className="space-y-2 md:space-y-0 md:flex md:items-center md:gap-2">
+                  <div className="grid grid-cols-2 gap-2 md:flex md:gap-2">
                     <button
-                      onClick={connectSim}
-                      disabled={connecting}
-                      className="bg-slate-800/70 hover:bg-slate-700 border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-200 min-h-[40px] md:min-h-[38px] disabled:opacity-40"
+                      onClick={connectSelected}
+                      disabled={status.connected || connecting}
+                      className="bg-sky-700 hover:bg-sky-600 text-white font-semibold rounded-lg px-4 py-2 text-sm min-h-[42px] md:min-h-[38px] disabled:opacity-40"
                     >
-                      Demo
+                      {connecting ? "Connecting..." : "Connect"}
                     </button>
-                  )}
-                  <button
-                    onClick={resetPeaks}
-                    className="bg-slate-800/70 hover:bg-slate-700 border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-200 min-h-[40px] md:min-h-[38px]"
-                  >
-                    Reset stats
-                  </button>
+                    <button
+                      onClick={disconnect}
+                      disabled={!status.connected}
+                      className="bg-slate-800 hover:bg-slate-700 border border-slate-600 rounded-lg px-3.5 py-2 text-sm text-slate-100 min-h-[42px] md:min-h-[38px] disabled:opacity-40"
+                    >
+                      Disconnect
+                    </button>
+                  </div>
+                  <div className={`grid ${!window.webkit?.messageHandlers?.obdBridge ? "grid-cols-2" : "grid-cols-1"} gap-2 md:flex md:gap-2`}>
+                    {!window.webkit?.messageHandlers?.obdBridge && (
+                      <button
+                        onClick={connectSim}
+                        disabled={connecting}
+                        className={`border rounded-lg px-3 py-2 text-sm min-h-[40px] md:min-h-[38px] disabled:opacity-40 ${
+                          status.connected && status.mode === "sim"
+                            ? "bg-emerald-950/70 border-emerald-600/70 text-emerald-200"
+                            : "bg-slate-800/70 hover:bg-slate-700 border-slate-700 text-slate-200"
+                        }`}
+                      >
+                        {status.connected && status.mode === "sim" ? "Demo (ON)" : "Demo"}
+                      </button>
+                    )}
+                    <button
+                      onClick={resetPeaks}
+                      className="bg-slate-800/70 hover:bg-slate-700 border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-200 min-h-[40px] md:min-h-[38px]"
+                    >
+                      Reset stats
+                    </button>
+                  </div>
                 </div>
               </div>
             </div>
 
             {/* Engine Spec Chips */}
             {activeProfile.specs && (
-              <div className="pt-3 border-t border-slate-800/80 space-y-1.5 md:space-y-0 md:flex md:items-center md:gap-2 md:flex-wrap">
-                <span className="block md:inline text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+              <div className="pt-3 border-t border-slate-800/80 space-y-1.5 md:space-y-0 md:flex md:items-center md:gap-2">
+                <span className="block md:inline text-[10px] font-semibold uppercase tracking-wide text-slate-400 shrink-0">
                   Engine Specs
                 </span>
-                <div className="grid grid-cols-2 gap-1.5 md:flex md:flex-wrap md:gap-1.5">
+                <div className="grid grid-cols-2 gap-1.5 md:flex-1 md:flex md:flex-wrap md:gap-2">
                   {[
                     { k: "Engine", v: `${activeProfile.specs.cylinders}-cyl · ${activeProfile.displacement_l}L` },
                     { k: "Setup", v: `${activeProfile.specs.aspiration} ${activeProfile.specs.injection}` },
@@ -1726,7 +1738,7 @@
                   ].map((s) => (
                     <div
                       key={s.k}
-                      className="bg-slatebg/80 border border-slate-800 rounded-lg px-2.5 py-1.5 md:py-1 text-[11px] font-mono flex items-center justify-between md:justify-start gap-1.5"
+                      className="bg-slatebg/80 border border-slate-800 rounded-lg px-2.5 py-1.5 md:px-3 md:py-1 text-[11px] font-mono flex items-center justify-between md:flex-1 md:whitespace-nowrap gap-2"
                     >
                       <span className="text-slate-400">{s.k}</span>
                       <span className="text-slate-200 font-medium">{s.v}</span>
@@ -1768,7 +1780,7 @@
             </div>
 
             {/* Fuel Efficiency & Trip Cost Strip */}
-            <div className="bg-panel border border-borderc rounded-xl p-3 grid grid-cols-2 md:grid-cols-5 gap-2.5 items-center">
+            <div className="bg-panel border border-borderc rounded-xl p-3.5 grid grid-cols-2 md:flex md:items-center md:justify-between gap-3 md:gap-6 items-center">
               <div>
                 <div className="text-[11px] text-slate-400">Fuel economy</div>
                 <div className="text-lg md:text-xl font-bold font-mono text-emerald-400">
@@ -1794,25 +1806,25 @@
                 </div>
                 <div className="text-[11px] font-mono text-slate-400">at ₹{confirmedPetrolPrice}/L</div>
               </div>
-              <div className="flex items-center gap-1.5 text-xs">
-                <label htmlFor="petrol-price" className="text-slate-400">₹/L</label>
-                <input
-                  ref={petrolInputRef}
-                  id="petrol-price"
-                  type="number"
-                  min="1"
-                  step="0.5"
-                  value={petrolPrice}
-                  onChange={(e) => setPetrolPrice(e.target.value)}
-                  onBlur={(e) => updatePetrolPrice(e.target.value)}
-                  onKeyDown={(e) => e.key === "Enter" && updatePetrolPrice(e.target.value)}
-                  className="w-20 bg-slatebg border border-slate-700 rounded-lg px-2 py-1.5 font-mono text-slate-100 text-base sm:text-xs min-h-[38px]"
-                />
-              </div>
-              <div className="col-span-2 md:col-span-1 flex justify-end">
+              <div className="col-span-2 md:col-span-1 flex items-center justify-between md:justify-end gap-2.5">
+                <div className="flex items-center gap-1.5 text-xs">
+                  <label htmlFor="petrol-price" className="text-slate-400">₹/L</label>
+                  <input
+                    ref={petrolInputRef}
+                    id="petrol-price"
+                    type="number"
+                    min="1"
+                    step="0.5"
+                    value={petrolPrice}
+                    onChange={(e) => setPetrolPrice(e.target.value)}
+                    onBlur={(e) => updatePetrolPrice(e.target.value)}
+                    onKeyDown={(e) => e.key === "Enter" && updatePetrolPrice(e.target.value)}
+                    className="w-20 bg-slatebg border border-slate-700 rounded-lg px-2 py-1.5 font-mono text-slate-100 text-base sm:text-xs min-h-[38px]"
+                  />
+                </div>
                 <button
                   onClick={resetTrip}
-                  className="w-full md:w-auto bg-slate-800 hover:bg-slate-700 border border-slate-600 rounded-lg px-3 py-2 text-xs text-slate-200 min-h-[38px]"
+                  className="flex-1 md:flex-none bg-slate-800 hover:bg-slate-700 border border-slate-600 rounded-lg px-3.5 py-2 text-xs text-slate-200 min-h-[38px]"
                 >
                   Reset trip
                 </button>
@@ -1853,7 +1865,7 @@
               <div className="bg-panel border border-borderc rounded-xl p-3.5 flex items-center justify-between gap-3">
                 <div>
                   <div className="text-xs text-slate-400">Acceleration timer</div>
-                  <div className="flex gap-4 mt-1 font-mono">
+                  <div className="flex gap-6 mt-1 font-mono">
                     <div>
                       <div className="text-[11px] text-slate-400">0–60 km/h</div>
                       <div className="text-xl font-bold text-sky-400">
@@ -1910,15 +1922,15 @@
           </div>
 
           {/* CHARTS & DEBUG GRID (split by mobileTab on < md, side-by-side on md+) */}
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
             {/* Left: Vertical List of Active Charts (only groups with read metrics) */}
             <div className={`${mobileTab === "charts" ? "block" : "hidden"} md:block lg:col-span-7 space-y-3`}>
-              <div className="bg-panel border border-borderc rounded-xl p-3 flex items-center justify-between">
-                <span className="text-xs font-semibold text-slate-300">Live charts</span>
+              <div className="bg-panel border border-borderc rounded-xl px-3.5 py-2.5 flex items-center justify-between">
+                <span className="text-xs font-semibold text-slate-200">Live charts</span>
                 <button
                   aria-pressed={chartPaused}
                   onClick={() => setChartPaused(!chartPaused)}
-                  className={`px-3 py-1.5 rounded-lg text-xs border min-h-[38px] ${
+                  className={`px-3 py-1.5 rounded-lg text-xs border min-h-[36px] ${
                     chartPaused
                       ? "bg-amber-950/60 border-amber-600 text-amber-200"
                       : "border-slate-700 bg-slatebg text-slate-300"
@@ -1944,7 +1956,7 @@
             </div>
 
             {/* Right: Debug Workbench Tabs */}
-            <div className={`${mobileTab === "debug" ? "flex" : "hidden"} md:flex lg:col-span-5 bg-panel border border-borderc rounded-xl p-3.5 md:p-4 flex-col`}>
+            <div className={`${mobileTab === "debug" ? "flex" : "hidden"} md:flex lg:col-span-5 lg:sticky lg:top-4 bg-panel border border-borderc rounded-xl p-3.5 md:p-4 flex-col`}>
               <div role="tablist" aria-label="Debug views" className="flex flex-wrap gap-1.5 border-b border-borderc pb-2.5 mb-3">
                 {[
                   { id: "pids", label: "PIDs" },
@@ -1968,7 +1980,7 @@
               </div>
 
               {rightTab === "pids" && (
-                <div className="flex-1 md:overflow-auto md:max-h-72">
+                <div className="flex-1 md:overflow-auto md:max-h-[calc(100vh-12rem)]">
                   <div className="flex justify-between items-center mb-2 text-xs text-slate-400">
                     <span>Showing {visiblePids.length} PIDs</span>
                     <label className="inline-flex items-center gap-2 py-1 cursor-pointer">
@@ -2017,10 +2029,10 @@
                   <table className="hidden md:table w-full text-xs font-mono">
                     <thead className="text-slate-400 border-b border-borderc">
                       <tr>
-                        <th className="text-left py-1.5">PID</th>
-                        <th className="text-left py-1.5">Metric</th>
-                        <th className="text-right py-1.5">Val</th>
-                        <th className="text-right py-1.5">Min / Max</th>
+                        <th className="text-left py-1.5 pr-3 whitespace-nowrap">PID</th>
+                        <th className="text-left py-1.5 pr-2">Metric</th>
+                        <th className="text-right py-1.5 pl-3 whitespace-nowrap">Val</th>
+                        <th className="text-right py-1.5 pl-3 whitespace-nowrap">Min / Max</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-800/70">
@@ -2032,17 +2044,17 @@
                         const guide = getPidGuide(p.key, activeProfile);
                         return (
                           <tr key={p.key} className="hover:bg-slate-800/40 align-top">
-                            <td className="py-1.5 text-slate-400">{p.pid}</td>
-                            <td className="py-1.5 font-sans text-slate-200 pr-2">
+                            <td className="py-2 pr-3 text-slate-400 whitespace-nowrap">{p.pid}</td>
+                            <td className="py-2 font-sans text-slate-200 pr-2">
                               <div>{p.label}</div>
                               {guide && (
                                 <div className="text-[11px] text-slate-400 leading-tight">{guide}</div>
                               )}
                             </td>
-                            <td className={`py-1.5 text-right font-semibold whitespace-nowrap ${valColor}`}>
+                            <td className={`py-2 pl-3 text-right font-semibold whitespace-nowrap ${valColor}`}>
                               {v != null ? `${formatPidValue(p.key, v)} ${p.unit}` : "--"}
                             </td>
-                            <td className="py-1.5 text-right text-slate-400 whitespace-nowrap">
+                            <td className="py-2 pl-3 text-right text-slate-400 whitespace-nowrap">
                               {st ? `${formatPidValue(p.key, st.min)} / ${formatPidValue(p.key, st.max)}` : "--"}
                             </td>
                           </tr>
@@ -2054,7 +2066,7 @@
               )}
 
               {rightTab === "anomalies" && (
-                <div className="flex-1 md:overflow-auto md:max-h-72 space-y-2 text-xs">
+                <div className="flex-1 md:overflow-auto md:max-h-[calc(100vh-12rem)] space-y-2 text-xs">
                   {redFlags.length > 0 && (
                     <div className="space-y-1.5">
                       <div className="text-amber-300 font-semibold">Active red flags</div>
@@ -2113,7 +2125,7 @@
                       Send
                     </button>
                   </div>
-                  <div className="md:overflow-auto md:max-h-48 space-y-1 font-mono bg-slatebg border border-borderc rounded-lg p-2">
+                  <div className="md:overflow-auto md:max-h-[calc(100vh-18rem)] space-y-1 font-mono bg-slatebg border border-borderc rounded-lg p-2">
                     {rawLog.length === 0 ? (
                       <div className="text-slate-400">Type a read-only AT or OBD hex command (e.g. ATRV, 010C, 2101).</div>
                     ) : (
@@ -2289,14 +2301,14 @@
                   <button
                     onClick={readVin}
                     disabled={!status.connected}
-                    className="bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-200 px-3 py-1.5 rounded-lg text-xs min-h-[34px] disabled:opacity-40"
+                    className="bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-200 px-3.5 py-2 rounded-lg text-xs min-h-[38px] disabled:opacity-40"
                   >
                     Read VIN (0902)
                   </button>
                   <button
                     onClick={readMode06}
                     disabled={!status.connected || loadingMode06}
-                    className="bg-sky-800 hover:bg-sky-700 text-white px-3 py-1.5 rounded-lg text-xs font-medium min-h-[34px] disabled:opacity-40"
+                    className="bg-sky-800 hover:bg-sky-700 text-white px-3.5 py-2 rounded-lg text-xs font-medium min-h-[38px] disabled:opacity-40"
                   >
                     {loadingMode06 ? "Reading Mode 06..." : "Mode 06 On-Board Tests"}
                   </button>
