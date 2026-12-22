@@ -245,8 +245,7 @@
       const [clearArmed, setClearArmed] = useState(false);
       const [clearAckChecked, setClearAckChecked] = useState(false);
       const [clearTyped, setClearTyped] = useState("");
-      const [setupOpen, setSetupOpen] = useState(true);
-      const [mobileTab, setMobileTab] = useState("live"); // live | charts | debug | faults
+      const [mobileTab, setMobileTab] = useState("setup"); // live | charts | debug | faults | setup
       const [driveScore, setDriveScore] = useState({
         score: 100,
         smoothness: 100,
@@ -452,7 +451,7 @@
           if (!res.ok) throw new Error(data.detail || "Connection failed");
           setMetrics({});
           setStatus(data);
-          setSetupOpen(false);
+          setMobileTab("live");
         } catch (e) {
           setErrorMsg("Connection error: " + e.message);
         } finally {
@@ -705,7 +704,7 @@
               <p className="text-[11px] md:text-xs text-slate-400 mt-0.5 truncate">
                 {status.connected
                   ? `${status.elm_version} · ${status.protocol} · ${status.supported_pid_count} PIDs`
-                  : "Disconnected. Open Setup to connect."}
+                  : "Disconnected. Use Setup tab to connect."}
               </p>
             </div>
             <div className="flex items-center gap-1.5 flex-shrink-0">
@@ -728,12 +727,6 @@
               >
                 Share
               </button>
-              <button
-                onClick={() => setSetupOpen(!setupOpen)}
-                className="md:hidden bg-slate-800 border border-slate-600 text-slate-200 rounded-lg px-2.5 py-1 text-xs"
-              >
-                {setupOpen ? "Hide" : "Setup"}
-              </button>
             </div>
           </div>
 
@@ -750,8 +743,31 @@
             </div>
           )}
 
-          {/* Setup Drawer (always visible on md+, collapsible on mobile) */}
-          <div className={`${setupOpen ? "flex" : "hidden"} md:flex bg-panel border border-borderc rounded-xl p-3 flex-wrap gap-2 items-center`}>
+          {/* Mobile 5-Tab Navigation Bar */}
+          <div className="md:hidden grid grid-cols-5 gap-1 bg-panel border border-borderc rounded-xl p-1.5 sticky top-1 z-20">
+            {[
+              { id: "live", label: "Live" },
+              { id: "charts", label: "Charts" },
+              { id: "debug", label: `Debug${redFlags.length + anomalies.length > 0 ? ` (${redFlags.length + anomalies.length})` : ""}` },
+              { id: "faults", label: "Faults" },
+              { id: "setup", label: "Setup" },
+            ].map((tab) => (
+              <button
+                key={tab.id}
+                onClick={() => setMobileTab(tab.id)}
+                className={`py-2 rounded-lg text-xs font-semibold transition ${
+                  mobileTab === tab.id
+                    ? "bg-sky-600 text-white"
+                    : "text-slate-400 hover:text-slate-200"
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+
+          {/* Connection & Vehicle Setup (always visible on md+, dedicated Setup tab on mobile) */}
+          <div className={`${mobileTab === "setup" ? "flex" : "hidden"} md:flex bg-panel border border-borderc rounded-xl p-3 flex-wrap gap-2 items-center`}>
             <select
               value={vehicle}
               disabled={status.connected || connecting}
@@ -819,28 +835,6 @@
             >
               Reset stats
             </button>
-          </div>
-
-          {/* Mobile 4-Tab Navigation Bar */}
-          <div className="md:hidden grid grid-cols-4 gap-1.5 bg-panel border border-borderc rounded-xl p-1.5 sticky top-1 z-20">
-            {[
-              { id: "live", label: "Live" },
-              { id: "charts", label: "Charts" },
-              { id: "debug", label: `Debug${redFlags.length + anomalies.length > 0 ? ` (${redFlags.length + anomalies.length})` : ""}` },
-              { id: "faults", label: "Faults" },
-            ].map((tab) => (
-              <button
-                key={tab.id}
-                onClick={() => setMobileTab(tab.id)}
-                className={`py-2 rounded-lg text-xs font-semibold transition ${
-                  mobileTab === tab.id
-                    ? "bg-sky-600 text-white"
-                    : "text-slate-400 hover:text-slate-200"
-                }`}
-              >
-                {tab.label}
-              </button>
-            ))}
           </div>
 
           {/* LIVE VIEW (always visible on md+, or when mobileTab === 'live') */}
