@@ -69,6 +69,85 @@
       trip_cost_inr: "Estimated fuel spend in ₹ for this session.",
     };
 
+    function getPidGuide(key, profile) {
+      const sp = profile?.specs || {};
+      if (key === "rpm" && sp.idle_rpm_min && sp.idle_rpm_max) {
+        return `Engine speed. Warm idle ${sp.idle_rpm_min}–${sp.idle_rpm_max} rpm; redline ${profile.redline_rpm || 6000} rpm.`;
+      }
+      if (key === "coolant_temp" && sp.coolant_max) {
+        return `Engine coolant temp. Normal warm ${sp.coolant_normal_min || 85}–${sp.coolant_max} °C; >${sp.coolant_max} °C is overheating.`;
+      }
+      if (key === "intake_temp" && sp.iat_warn_c) {
+        return `Air temp entering intake. Warn >${sp.iat_warn_c} °C (${sp.aspiration || "engine"} limit).`;
+      }
+      if (key === "map_kpa") {
+        return profile?.has_turbo
+          ? `Manifold pressure. Turbo idle ≤${sp.idle_map_max_kpa || 50} kPa; >baro indicates boost.`
+          : `Manifold pressure. NA idle ≤${sp.idle_map_max_kpa || 42} kPa; higher suggests vacuum leak.`;
+      }
+      if (key === "boost_psi" && sp.max_boost_psi) {
+        return `Turbo boost above atmospheric pressure. Stock max ~${sp.max_boost_psi} psi.`;
+      }
+      if (key === "rail_pressure_kpa" && sp.rail_idle_min_kpa) {
+        return `GDI high-pressure fuel rail. Normal ${sp.rail_idle_min_kpa.toLocaleString()}–${sp.rail_max_kpa.toLocaleString()} kPa.`;
+      }
+      if (key === "stft" || key === "ltft") {
+        const lim = sp.fuel_trim_warn_pct ?? 10;
+        return key === "stft"
+          ? `Short-term fuel correction. Normal within ±${lim}%.`
+          : `Long-term learned fuel correction. Warn >±${lim}%.`;
+      }
+      return PID_GUIDE[key] || "";
+    }
+
+    function getPidSeverity(key, val, metrics, profile) {
+      if (val == null) return null;
+      const sp = profile?.specs || {};
+      const trimLim = sp.fuel_trim_warn_pct ?? 10;
+      const coolantMax = sp.coolant_max ?? 102;
+      const coolantMin = sp.coolant_normal_min ?? 75;
+      const iatWarn = sp.iat_warn_c ?? (profile?.has_turbo ? 72 : 60);
+
+      switch (key) {
+        case "rpm":
+          if (profile?.redline_rpm && val > profile.redline_rpm) return "error";
+          if ((metrics.speed ?? 0) <= 1 && (metrics.coolant_temp ?? 0) >= 75 && sp.idle_rpm_min && sp.idle_rpm_max) {
+            if (val < sp.idle_rpm_min - 80 || val > sp.idle_rpm_max + 200) return "warn";
+          }
+          return null;
+        case "coolant_temp":
+          if (val > coolantMax) return "error";
+          if ((metrics.run_time_s ?? 0) > 180 && val < coolantMin - 10) return "warn";
+          return null;
+        case "intake_temp":
+          return val > iatWarn ? "warn" : null;
+        case "map_kpa":
+          if (!profile?.has_turbo) {
+            if (metrics.baro_kpa != null && val > metrics.baro_kpa + 8) return "error";
+            if ((metrics.speed ?? 0) <= 2 && (metrics.rpm ?? 0) > 400 && (metrics.rpm ?? 0) < 1100 && val > (sp.idle_map_max_kpa ?? 42)) return "warn";
+          }
+          return null;
+        case "boost_psi":
+          return (profile?.has_turbo && sp.max_boost_psi && val > sp.max_boost_psi) ? "error" : null;
+        case "rail_pressure_kpa":
+          if (sp.injection === "GDI" && (metrics.rpm ?? 0) > 400) {
+            if ((sp.rail_idle_min_kpa && val < sp.rail_idle_min_kpa) || (sp.rail_max_kpa && val > sp.rail_max_kpa)) return "error";
+          }
+          return null;
+        case "stft":
+        case "ltft":
+          if (Math.abs(val) > 20) return "error";
+          if (Math.abs(val) > trimLim) return "warn";
+          return null;
+        case "battery_v":
+          return (val < 12.2 || val > 14.8) ? "error" : null;
+        case "o2_b1s2":
+          return val >= 1.27 ? "warn" : null;
+        default:
+          return null;
+      }
+    }
+
     const DTC_DICT = {
       C0300: "Rear speed sensor / chassis speed signal circuit fault (check ABS/wheel speed sensor).",
       P0171: "System too lean (Bank 1). Check vacuum/PCV leaks, fuel pressure, or O2 sensor.",
@@ -345,12 +424,20 @@
                 return next;
               });
 
-              // Anomaly / Red Flag checks
-              if (m.coolant_temp > 102) addAnomaly("warn", `High Coolant Temp: ${m.coolant_temp}°C`);
-              if (m.intake_temp > 65) addAnomaly("warn", `High Intake Air Temp (heat soak): ${m.intake_temp}°C`);
-              if (m.ltft != null && Math.abs(m.ltft) > 10) addAnomaly("warn", `LTFT out of ±10% range: ${m.ltft}%`);
-              if (m.stft != null && Math.abs(m.stft) > 10) addAnomaly("warn", `STFT out of ±10% range: ${m.stft}%`);
-              if (m.battery_v != null && (m.battery_v < 12.2 || m.battery_v > 14.8)) addAnomaly("warn", `Battery Voltage out of range: ${m.battery_v}V`);
+              // Anomaly / Red Flag checks (using active preset specs)
+              const profNow = profiles[msg.status?.vehicle || vehicle] || {};
+              const spNow = profNow.specs || {};
+              const cMax = spNow.coolant_max ?? 102;
+              const iMax = spNow.iat_warn_c ?? (profNow.has_turbo ? 72 : 60);
+              const tLim = spNow.fuel_trim_warn_pct ?? 10;
+              if (m.coolant_temp > cMax) addAnomaly("error", `High Coolant Temp: ${m.coolant_temp}°C (>${cMax}°C)`);
+              if (m.intake_temp > iMax) addAnomaly("warn", `High Intake Air Temp: ${m.intake_temp}°C (>${iMax}°C)`);
+              if (m.ltft != null && Math.abs(m.ltft) > tLim) addAnomaly("warn", `LTFT out of ±${tLim}% range: ${m.ltft}%`);
+              if (m.stft != null && Math.abs(m.stft) > tLim) addAnomaly("warn", `STFT out of ±${tLim}% range: ${m.stft}%`);
+              if (profNow.has_turbo && m.boost_psi != null && spNow.max_boost_psi && m.boost_psi > spNow.max_boost_psi) {
+                addAnomaly("error", `Turbo Overboost: ${m.boost_psi} psi (>${spNow.max_boost_psi} psi)`);
+              }
+              if (m.battery_v != null && (m.battery_v < 12.2 || m.battery_v > 14.8)) addAnomaly("error", `Battery Voltage out of range: ${m.battery_v}V`);
               if (m.poll_ms > 1500) addAnomaly("info", `Slow poll cycle: ${m.poll_ms}ms`);
 
               // BeepBeep-style Driving Score update
@@ -1193,19 +1280,22 @@
                     {visiblePids.map((p) => {
                       const v = metrics[p.key];
                       const st = stats[p.key];
+                      const sev = getPidSeverity(p.key, v, metrics, activeProfile);
+                      const valColor = sev === "error" ? "text-rose-400" : sev === "warn" ? "text-amber-400" : "text-sky-300";
+                      const guide = getPidGuide(p.key, activeProfile);
                       return (
                         <div key={p.key} className="bg-slatebg border border-borderc rounded-lg p-2.5">
                           <div className="flex justify-between items-baseline gap-2">
                             <div className="text-xs font-semibold text-slate-100">
                               {p.label} <span className="font-mono text-[10px] text-slate-500">{p.pid}</span>
                             </div>
-                            <div className="font-mono text-sm font-bold text-sky-300 whitespace-nowrap">
+                            <div className={`font-mono text-sm font-bold whitespace-nowrap ${valColor}`}>
                               {v != null ? `${v} ${p.unit}` : "--"}
                             </div>
                           </div>
                           <div className="flex justify-between items-baseline gap-2 mt-1">
                             <div className="text-[11px] text-slate-500 leading-tight">
-                              {PID_GUIDE[p.key] || ""}
+                              {guide}
                             </div>
                             <div className="font-mono text-[10px] text-slate-400 whitespace-nowrap">
                               {st ? `${st.min}/${st.max}` : "--"}
@@ -1230,16 +1320,19 @@
                       {visiblePids.map((p) => {
                         const v = metrics[p.key];
                         const st = stats[p.key];
+                        const sev = getPidSeverity(p.key, v, metrics, activeProfile);
+                        const valColor = sev === "error" ? "text-rose-400" : sev === "warn" ? "text-amber-400" : "text-sky-300";
+                        const guide = getPidGuide(p.key, activeProfile);
                         return (
                           <tr key={p.key} className="hover:bg-slate-800/40 align-top">
                             <td className="py-1.5 text-slate-500">{p.pid}</td>
                             <td className="py-1.5 font-sans text-slate-200 pr-2">
                               <div>{p.label}</div>
-                              {PID_GUIDE[p.key] && (
-                                <div className="text-[11px] text-slate-500 leading-tight">{PID_GUIDE[p.key]}</div>
+                              {guide && (
+                                <div className="text-[11px] text-slate-500 leading-tight">{guide}</div>
                               )}
                             </td>
-                            <td className="py-1.5 text-right text-sky-300 font-semibold whitespace-nowrap">
+                            <td className={`py-1.5 text-right font-semibold whitespace-nowrap ${valColor}`}>
                               {v != null ? `${v} ${p.unit}` : "--"}
                             </td>
                             <td className="py-1.5 text-right text-slate-400 whitespace-nowrap">
