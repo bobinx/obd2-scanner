@@ -409,6 +409,7 @@ final class ELM327Session {
         PIDCatalogItem(pid: "0144", key: "equiv_ratio", label: "Cmd Lambda (Equiv)", unit: "λ"),
         PIDCatalogItem(pid: "013C", key: "cat_temp_b1s1", label: "Catalyst Temp", unit: "°C"),
         PIDCatalogItem(pid: "0146", key: "ambient_temp", label: "Ambient Air Temp", unit: "°C"),
+        PIDCatalogItem(pid: "0151", key: "fuel_type", label: "Fuel Type", unit: ""),
         PIDCatalogItem(pid: "015C", key: "oil_temp", label: "Engine Oil Temp", unit: "°C"),
         PIDCatalogItem(pid: "011F", key: "run_time_s", label: "Engine Run Time", unit: "s"),
         PIDCatalogItem(pid: "0121", key: "mil_dist_km", label: "Distance With MIL", unit: "km"),
@@ -432,7 +433,82 @@ final class ELM327Session {
     private(set) var vehicle = "i20_turbo_dct"
     private(set) var elmVersion = ""
     private(set) var protoName = ""
+    private static let wmiMakeMap: [String: String] = [
+        "MA1": "Mahindra (India)",
+        "MA3": "Maruti Suzuki (India)",
+        "MAJ": "Ford (India)",
+        "MAK": "Honda (India)",
+        "MAL": "Hyundai (India)",
+        "MAT": "Tata (India)",
+        "MBH": "Maruti Suzuki (India)",
+        "MBJ": "Toyota (India)",
+        "MCA": "Fiat / Jeep (India)",
+        "MDH": "Nissan (India)",
+        "MEE": "Renault (India)",
+        "MEX": "Skoda / Volkswagen (India)",
+        "MZ7": "MG (India)",
+        "MZB": "Kia (India)",
+    ]
+
+    // Add exact verified WMI+VDS (chars 1-8) -> profile ID mappings here (no guesswork).
+    private static let vinPrefixMap: [String: String] = [:]
+
+    private static let vinYearMap: [Character: Int] = [
+        "A": 2010, "B": 2011, "C": 2012, "D": 2013, "E": 2014,
+        "F": 2015, "G": 2016, "H": 2017, "J": 2018, "K": 2019,
+        "L": 2020, "M": 2021, "N": 2022, "P": 2023, "R": 2024,
+        "S": 2025, "T": 2026, "V": 2027, "W": 2028, "X": 2029, "Y": 2030,
+    ]
+
+    private static let fuelTypeMap: [Int: String] = [
+        1: "Petrol", 2: "Methanol", 3: "Ethanol", 4: "Diesel", 5: "LPG", 6: "CNG",
+        7: "Propane", 8: "Electric", 9: "Bifuel Petrol", 10: "Bifuel Methanol",
+        11: "Bifuel Ethanol", 12: "Bifuel LPG", 13: "Bifuel CNG", 14: "Bifuel Propane",
+        15: "Bifuel Electric", 16: "Bifuel Gas/Elec", 17: "Hybrid Petrol",
+        18: "Hybrid Ethanol", 19: "Hybrid Diesel", 20: "Hybrid Electric",
+        21: "Hybrid Comb", 22: "Hybrid Regen", 23: "Bifuel Diesel",
+    ]
+
+    static func maskVin(_ rawVin: String) -> String {
+        let allowed = Set("ABCDEFGHJKLMNPRSTUVWXYZ0123456789")
+        let clean = String(rawVin.uppercased().filter { allowed.contains($0) })
+        guard clean.count >= 8 else { return "" }
+        let chars = Array(clean)
+        let prefix = String(chars[0..<8])
+        if chars.count >= 10 {
+            return "\(prefix)*\(chars[9])*******"
+        }
+        return "\(prefix)*********"
+    }
+
+    static func lookupVinInfo(_ rawVin: String) -> [String: Any] {
+        let allowed = Set("ABCDEFGHJKLMNPRSTUVWXYZ0123456789")
+        let clean = String(rawVin.uppercased().filter { allowed.contains($0) })
+        let masked = maskVin(clean)
+        guard !masked.isEmpty else {
+            return ["masked_vin": "", "wmi": NSNull(), "make": NSNull(), "model_year_est": NSNull(), "matched_profile": NSNull()]
+        }
+        let chars = Array(clean)
+        let wmi = String(chars[0..<3])
+        let vdsPrefix = String(chars[0..<8])
+        let yearEst: Any = chars.count >= 10 ? (vinYearMap[chars[9]] ?? NSNull()) : NSNull()
+        var matched: String? = vinPrefixMap[vdsPrefix]
+        if let m = matched, profiles[m] == nil { matched = nil }
+        return [
+            "masked_vin": masked,
+            "wmi": wmi,
+            "make": wmiMakeMap[wmi] ?? NSNull(),
+            "model_year_est": yearEst,
+            "matched_profile": matched ?? NSNull(),
+        ]
+    }
+
     private(set) var vin = ""
+    private(set) var vinInfo: [String: Any] = [:]
+    private var capIgnition: String?
+    private var capFuelType: String?
+    private var capDirectInjection: Bool?
+    private var capTurboDetected: Bool?
     private(set) var supportedPids: Set<String> = []
     var lastError: String?
     var petrolPriceInr: Double = 115.0
@@ -463,6 +539,20 @@ final class ELM327Session {
         lastFuelTime = nil
     }
 
+    private func capabilitiesDict() -> [String: Any] {
+        return [
+            "ignition": capIgnition ?? NSNull(),
+            "fuel_type": capFuelType ?? NSNull(),
+            "direct_injection": capDirectInjection ?? NSNull(),
+            "turbo_detected": capTurboDetected ?? NSNull(),
+            "has_maf": supportedPids.contains("0110"),
+            "has_baro": supportedPids.contains("0133"),
+            "has_rail_pressure": supportedPids.contains("0123"),
+            "has_o2_b1s2": supportedPids.contains("0115"),
+            "has_vin": !vin.isEmpty,
+        ]
+    }
+
     func statusDict() -> [String: Any] {
         let prof = Self.profiles[vehicle] ?? Self.profiles["generic"]!
         return [
@@ -485,6 +575,8 @@ final class ELM327Session {
             "elm_version": elmVersion,
             "protocol": protoName,
             "vin": vin,
+            "vin_info": vinInfo.isEmpty ? NSNull() : vinInfo,
+            "capabilities": capabilitiesDict(),
             "supported_pids": supportedPids.sorted(),
             "supported_pid_count": supportedPids.count,
             "petrol_price_inr": petrolPriceInr,
@@ -546,6 +638,11 @@ final class ELM327Session {
         elmVersion = ""
         protoName = ""
         vin = ""
+        vinInfo = [:]
+        capIgnition = nil
+        capFuelType = nil
+        capDirectInjection = nil
+        capTurboDetected = nil
         lastFuelStatus = nil
         isMultiEcu = false
         cachedDistSinceClear = nil
@@ -652,9 +749,15 @@ final class ELM327Session {
         if let s = metrics["stft"] as? Double { lastStft = s }
         if let l = metrics["ltft"] as? Double { lastLtft = l }
         if let fs = metrics["fuel_status"] as? String { lastFuelStatus = fs }
+        if let ft = metrics["fuel_type"] as? String { capFuelType = ft }
+        if let rp = metrics["rail_pressure_kpa"] as? Double, rp > 2000.0 { capDirectInjection = true }
         let totalTrimPct = lastStft + lastLtft
-        if let mk = metrics["map_kpa"] as? Double, prof.has_turbo {
-            metrics["boost_psi"] = round(((mk - lastBaroKpa) * 0.145038) * 100) / 100
+        if let mk = metrics["map_kpa"] as? Double {
+            let boostKpa = mk - lastBaroKpa
+            if boostKpa > 15.0 { capTurboDetected = true }
+            if prof.has_turbo {
+                metrics["boost_psi"] = round((boostKpa * 0.145038) * 100) / 100
+            }
         }
 
         let specs = prof.specs
@@ -773,6 +876,7 @@ final class ELM327Session {
                     monitors.append(["name": name, "ready": (b[1] & (1 << (i + 4))) == 0])
                 }
                 let isDiesel = (b[1] & 0x08) != 0
+                capIgnition = isDiesel ? "compression" : "spark"
                 let nonCont: [(Int, String)] = isDiesel
                     ? [(0, "NMHC Cat"), (1, "NOx/SCR"), (3, "Boost Pres"), (5, "Exhaust Gas"), (6, "PM Filter"), (7, "EGR/VVT")]
                     : [(0, "Catalyst"), (1, "Heated Catalyst"), (2, "Evap System"), (3, "Secondary Air"), (5, "O2 Sensor"), (6, "O2 Heater"), (7, "EGR/VVT")]
@@ -1174,11 +1278,21 @@ final class ELM327Session {
             parsedVin = String(chars).trimmingCharacters(in: .whitespacesAndNewlines)
         }
         if !parsedVin.isEmpty {
-            vin = parsedVin
+            let info = Self.lookupVinInfo(parsedVin)
+            if let masked = info["masked_vin"] as? String, !masked.isEmpty {
+                // Store ONLY masked VIN and non-identifying metadata (never chars 11-17 serial).
+                vin = masked
+                vinInfo = info
+                if vehicle == "generic", let matched = info["matched_profile"] as? String {
+                    vehicle = matched
+                }
+            }
         }
         return [
             "vin": vin.isEmpty ? NSNull() : vin,
-            "raw": raw,
+            "vin_info": vinInfo.isEmpty ? NSNull() : vinInfo,
+            "matched_profile": vinInfo["matched_profile"] ?? NSNull(),
+            "capabilities": capabilitiesDict(),
         ]
     }
 
@@ -1435,6 +1549,9 @@ final class ELM327Session {
 
     private func decodePIDValue(_ key: String, bytes b: [Int]) -> Any? {
         guard !b.isEmpty else { return nil }
+        if key == "fuel_type" {
+            return Self.fuelTypeMap[b[0]]
+        }
         if key == "fuel_status" {
             let flags: [(Int, String)] = [
                 (0x01, "OL-Cold"),

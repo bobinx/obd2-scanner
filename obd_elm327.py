@@ -748,6 +748,84 @@ def _dec_fuel_status(b: List[int]) -> Optional[str]:
     return None
 
 
+# Non-identifying VIN WMI (chars 1-3) -> manufacturer lookup (make ONLY; no guessed engine specs).
+WMI_MAKE_MAP: Dict[str, str] = {
+    "MA1": "Mahindra (India)",
+    "MA3": "Maruti Suzuki (India)",
+    "MAJ": "Ford (India)",
+    "MAK": "Honda (India)",
+    "MAL": "Hyundai (India)",
+    "MAT": "Tata (India)",
+    "MBH": "Maruti Suzuki (India)",
+    "MBJ": "Toyota (India)",
+    "MCA": "Fiat / Jeep (India)",
+    "MDH": "Nissan (India)",
+    "MEE": "Renault (India)",
+    "MEX": "Skoda / Volkswagen (India)",
+    "MZ7": "MG (India)",
+    "MZB": "Kia (India)",
+}
+
+# Verified exact WMI+VDS (chars 1-8) -> VEHICLE_PROFILES key.
+# Add entries ONLY once verified against the real vehicle's masked VIN prefix (no guesswork).
+VIN_PREFIX_MAP: Dict[str, str] = {}
+
+# Standard ISO 3779 position-10 model year codes (2010-2030 cycle).
+VIN_YEAR_MAP: Dict[str, int] = {
+    "A": 2010, "B": 2011, "C": 2012, "D": 2013, "E": 2014,
+    "F": 2015, "G": 2016, "H": 2017, "J": 2018, "K": 2019,
+    "L": 2020, "M": 2021, "N": 2022, "P": 2023, "R": 2024,
+    "S": 2025, "T": 2026, "V": 2027, "W": 2028, "X": 2029, "Y": 2030,
+}
+
+# SAE J1979 Service $01 PID 0x51 fuel type coding.
+FUEL_TYPE_MAP: Dict[int, str] = {
+    1: "Petrol", 2: "Methanol", 3: "Ethanol", 4: "Diesel", 5: "LPG", 6: "CNG",
+    7: "Propane", 8: "Electric", 9: "Bifuel Petrol", 10: "Bifuel Methanol",
+    11: "Bifuel Ethanol", 12: "Bifuel LPG", 13: "Bifuel CNG", 14: "Bifuel Propane",
+    15: "Bifuel Electric", 16: "Bifuel Gas/Elec", 17: "Hybrid Petrol",
+    18: "Hybrid Ethanol", 19: "Hybrid Diesel", 20: "Hybrid Electric",
+    21: "Hybrid Comb", 22: "Hybrid Regen", 23: "Bifuel Diesel",
+}
+
+
+def mask_vin(raw_vin: str) -> str:
+    """Keep only non-identifying VIN chars 1-8 (WMI+VDS) and 10 (model year); mask 9 and 11-17."""
+    clean = re.sub(r"[^A-HJ-NPR-Z0-9]", "", (raw_vin or "").upper())
+    if len(clean) < 8:
+        return ""
+    if len(clean) >= 10:
+        return f"{clean[:8]}*{clean[9]}{'*' * 7}"
+    return f"{clean[:8]}{'*' * 9}"
+
+
+def lookup_vin_info(raw_vin: str) -> Dict[str, Any]:
+    """Derive privacy-safe vehicle metadata from chars 1-8 and 10 ONLY (serial never stored)."""
+    clean = re.sub(r"[^A-HJ-NPR-Z0-9]", "", (raw_vin or "").upper())
+    masked = mask_vin(clean)
+    if not masked:
+        return {"masked_vin": "", "wmi": None, "make": None, "model_year_est": None, "matched_profile": None}
+    wmi = clean[:3]
+    vds_prefix = clean[:8]
+    year_est = VIN_YEAR_MAP.get(clean[9]) if len(clean) >= 10 else None
+    matched = VIN_PREFIX_MAP.get(vds_prefix)
+    if matched and matched not in VEHICLE_PROFILES:
+        matched = None
+    return {
+        "masked_vin": masked,
+        "wmi": wmi,
+        "make": WMI_MAKE_MAP.get(wmi),
+        "model_year_est": year_est,
+        "matched_profile": matched,
+    }
+
+
+def _dec_fuel_type(b: List[int]) -> Optional[str]:
+    if not b:
+        return None
+    return FUEL_TYPE_MAP.get(b[0])
+
+
 def _dec_ctrl_mod_v(b: List[int]) -> Optional[float]:
     return round(((b[0] * 256) + b[1]) / 1000.0, 3) if len(b) >= 2 else None
 
@@ -774,6 +852,7 @@ OBD_PIDS: List[PIDDefinition] = [
     PIDDefinition("0144", "equiv_ratio", "Cmd Lambda (Equiv)", "λ", _dec_equiv_ratio, 2),
     PIDDefinition("013C", "cat_temp_b1s1", "Catalyst Temp", "°C", _dec_cat_temp, 2),
     PIDDefinition("0146", "ambient_temp", "Ambient Air Temp", "°C", _dec_temp, 1),
+    PIDDefinition("0151", "fuel_type", "Fuel Type", "", _dec_fuel_type, 1),
     PIDDefinition("015C", "oil_temp", "Engine Oil Temp", "°C", _dec_temp, 1),
     PIDDefinition("011F", "run_time_s", "Engine Run Time", "s", _dec_u16, 2),
     PIDDefinition("0121", "mil_dist_km", "Distance With MIL", "km", _dec_u16, 2),
@@ -1373,6 +1452,11 @@ class OBD2Session:
         self._cached_warmups_ecu: Optional[str] = None
         self._cached_warmups_by_ecu: Dict[str, int] = {}
         self.vin: str = ""
+        self.vin_info: Dict[str, Any] = {}
+        self._cap_ignition: Optional[str] = None
+        self._cap_fuel_type: Optional[str] = None
+        self._cap_direct_injection: Optional[bool] = None
+        self._cap_turbo_detected: Optional[bool] = None
         self.fault_evaluator = FaultEvaluator()
 
     def reset_trip(self) -> None:
@@ -1409,6 +1493,11 @@ class OBD2Session:
         self._cached_warmups_ecu = None
         self._cached_warmups_by_ecu = {}
         self.vin = ""
+        self.vin_info = {}
+        self._cap_ignition = None
+        self._cap_fuel_type = None
+        self._cap_direct_injection = None
+        self._cap_turbo_detected = None
         self.fault_evaluator.reset()
         self.reset_trip()
 
@@ -1484,6 +1573,11 @@ class OBD2Session:
         self.elm_version = ""
         self.protocol = ""
         self.vin = ""
+        self.vin_info = {}
+        self._cap_ignition = None
+        self._cap_fuel_type = None
+        self._cap_direct_injection = None
+        self._cap_turbo_detected = None
         self._last_stft = 0.0
         self._last_ltft = 0.0
         self._last_trim_pct = 0.0
@@ -1496,6 +1590,19 @@ class OBD2Session:
         self._cached_warmups_by_ecu = {}
         self.supported_pids.clear()
         self.fault_evaluator.reset()
+
+    def _capabilities_dict(self) -> Dict[str, Any]:
+        return {
+            "ignition": self._cap_ignition,
+            "fuel_type": self._cap_fuel_type,
+            "direct_injection": self._cap_direct_injection,
+            "turbo_detected": self._cap_turbo_detected,
+            "has_maf": "0110" in self.supported_pids,
+            "has_baro": "0133" in self.supported_pids,
+            "has_rail_pressure": "0123" in self.supported_pids,
+            "has_o2_b1s2": "0115" in self.supported_pids,
+            "has_vin": bool(self.vin),
+        }
 
     def status(self) -> Dict[str, Any]:
         raw_profile = VEHICLE_PROFILES.get(self.vehicle, VEHICLE_PROFILES["generic"])
@@ -1512,6 +1619,8 @@ class OBD2Session:
             "elm_version": self.elm_version,
             "protocol": self.protocol,
             "vin": self.vin,
+            "vin_info": self.vin_info or None,
+            "capabilities": self._capabilities_dict(),
             "supported_pids": sorted(self.supported_pids),
             "supported_pid_count": len(self.supported_pids),
             "petrol_price_inr": self.petrol_price_inr,
@@ -1599,10 +1708,17 @@ class OBD2Session:
             self._last_trim_pct = self._last_stft + self._last_ltft
         if "fuel_status" in metrics:
             self._last_fuel_status = str(metrics["fuel_status"])
+        if "fuel_type" in metrics:
+            self._cap_fuel_type = str(metrics["fuel_type"])
+        if "rail_pressure_kpa" in metrics and float(metrics["rail_pressure_kpa"]) > 2000.0:
+            self._cap_direct_injection = True
 
-        if "map_kpa" in metrics and profile.get("has_turbo"):
+        if "map_kpa" in metrics:
             boost_kpa = float(metrics["map_kpa"]) - self._last_baro_kpa
-            metrics["boost_psi"] = round(boost_kpa * 0.145038, 2)
+            if boost_kpa > 15.0:
+                self._cap_turbo_detected = True
+            if profile.get("has_turbo"):
+                metrics["boost_psi"] = round(boost_kpa * 0.145038, 2)
 
         # Fuel flow (L/h), instant efficiency (km/L), and trip cost (INR)
         specs = profile.get("specs", {})
@@ -1757,6 +1873,7 @@ class OBD2Session:
                     if b0101[1] & (1 << i):
                         monitors.append({"name": name, "ready": not bool(b0101[1] & (1 << (i + 4)))})
                 is_diesel = bool(b0101[1] & 0x08)
+                self._cap_ignition = "compression" if is_diesel else "spark"
                 if is_diesel:
                     monitor_names = [
                         (0, "NMHC Cat"),
@@ -2000,14 +2117,25 @@ class OBD2Session:
             if headers_on:
                 await self._set_headers_mode(False)
         data = parse_hex_bytes(raw, "4902", protocol=self.protocol)
-        vin = ""
+        raw_vin = ""
         if data:
             payload = data[1:] if (len(data) >= 18 and data[0] < 0x20) else data
             chars = [chr(b) for b in payload if 0x20 <= b <= 0x7E]
-            vin = "".join(chars).strip()
-        if vin:
-            self.vin = vin
-        return {"vin": self.vin or None, "raw": raw}
+            raw_vin = "".join(chars).strip()
+        if raw_vin:
+            info = lookup_vin_info(raw_vin)
+            if info["masked_vin"]:
+                # Store ONLY the masked VIN and non-identifying metadata (never chars 11-17 serial).
+                self.vin = info["masked_vin"]
+                self.vin_info = info
+                if self.vehicle == "generic" and info.get("matched_profile"):
+                    self.vehicle = info["matched_profile"]
+        return {
+            "vin": self.vin or None,
+            "vin_info": self.vin_info or None,
+            "matched_profile": self.vin_info.get("matched_profile") if self.vin_info else None,
+            "capabilities": self._capabilities_dict(),
+        }
 
     async def clear_dtcs(self) -> str:
         if not self.transport:
