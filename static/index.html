@@ -598,28 +598,77 @@
       const redFlags = useMemo(() => {
         const flags = [];
         if (metrics.ltft != null && Math.abs(metrics.ltft) > 10) {
-          flags.push(`Long Fuel Trim is ${metrics.ltft}% (expected within ±10%; indicates lean/rich compensation).`);
+          flags.push({
+            severity: "warn",
+            title: `Long Fuel Trim: ${metrics.ltft}% (normal ±10%)`,
+            description: metrics.ltft > 0
+              ? "ECU is adding extra fuel long-term (lean compensation). Check for vacuum/PCV leaks, fuel delivery, or O2 bias."
+              : "ECU is pulling fuel long-term (rich running). Check air filter, leaky injectors, or O2 sensor.",
+          });
         }
         if (metrics.stft != null && Math.abs(metrics.stft) > 10) {
-          flags.push(`Short Fuel Trim is ${metrics.stft}% (expected within ±10%).`);
+          flags.push({
+            severity: "warn",
+            title: `Short Fuel Trim: ${metrics.stft}% (normal ±10%)`,
+            description: "ECU is making large real-time fuel corrections right now.",
+          });
         }
         if (metrics.coolant_temp != null && metrics.coolant_temp > 102) {
-          flags.push(`Coolant temp is high (${metrics.coolant_temp} °C).`);
+          flags.push({
+            severity: "error",
+            title: `High Coolant Temp: ${metrics.coolant_temp} °C (normal 85–98 °C)`,
+            description: "Engine is running hot. Check radiator fan operation, coolant level, and thermostat.",
+          });
+        } else if (metrics.run_time_s != null && metrics.run_time_s > 180 && metrics.coolant_temp != null && metrics.coolant_temp < 70) {
+          flags.push({
+            severity: "warn",
+            title: `Low Coolant Temp: ${metrics.coolant_temp} °C after 3+ min`,
+            description: "Engine is slow to warm up. Thermostat may be stuck open, increasing fuel use and emissions.",
+          });
         }
         if (metrics.intake_temp != null && metrics.intake_temp > 65) {
-          flags.push(`Intake air temp is elevated (${metrics.intake_temp} °C, heat soak).`);
+          flags.push({
+            severity: "warn",
+            title: `High Intake Air Temp: ${metrics.intake_temp} °C (>65 °C)`,
+            description: "Engine-bay heat soak or restricted intake airflow; check if temp drops once moving.",
+          });
         }
         if (metrics.battery_v != null && (metrics.battery_v < 12.2 || metrics.battery_v > 14.8)) {
-          flags.push(`Battery/charging voltage out of normal range (${metrics.battery_v} V).`);
+          flags.push({
+            severity: "error",
+            title: `Battery Voltage: ${metrics.battery_v} V (normal running 13.5–14.5 V)`,
+            description: metrics.battery_v < 12.2
+              ? "Low voltage indicates a weak battery or alternator not charging."
+              : "High voltage indicates alternator overcharging.",
+          });
         }
         if (metrics.o2_b1s2 != null && metrics.o2_b1s2 >= 1.27) {
-          flags.push(`Post-cat O2 (0115) is ${metrics.o2_b1s2} V (no valid rear O2 signal).`);
+          flags.push({
+            severity: "info",
+            title: `Post-Cat O2 (0115): ${metrics.o2_b1s2} V (normal 0.1–0.9 V)`,
+            description: "No valid rear O2 signal (unplugged/faulty rear sensor, or single-O2 ECU calibration).",
+          });
+        }
+        if (metrics.speed != null && metrics.rpm != null && metrics.speed > 5 && metrics.rpm === 0) {
+          flags.push({
+            severity: "error",
+            title: `Sensor mismatch: ${metrics.speed} km/h at 0 rpm`,
+            description: "Vehicle speed is non-zero while engine RPM reads 0.",
+          });
         }
         if (dtcData?.dtcs?.length) {
-          flags.push(`Stored fault codes: ${dtcData.dtcs.join(", ")}.`);
+          flags.push({
+            severity: "error",
+            title: `Stored Fault Codes: ${dtcData.dtcs.join(", ")}`,
+            description: dtcData.dtcs.map((c) => `${c}: ${explainDTC(c)}`).join(" | "),
+          });
         }
         if (dtcData?.monitors?.some((m) => m.name === "Catalyst" && !m.ready)) {
-          flags.push("Catalyst readiness monitor is Incomplete (relevant for PUC).");
+          flags.push({
+            severity: "info",
+            title: "Catalyst readiness monitor: Incomplete",
+            description: "ECU has not completed its catalytic converter check yet (relevant for PUC).",
+          });
         }
         return flags;
       }, [metrics, dtcData]);
@@ -979,6 +1028,34 @@
                 </button>
               </div>
             </div>
+
+            {/* Out-of-normal & Inconsistent Readings (shown at bottom of Live tab when detected) */}
+            {redFlags.length > 0 && (
+              <div className="bg-panel border border-amber-700/60 rounded-xl p-3.5 space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-semibold text-amber-300">
+                    Out-of-normal readings detected ({redFlags.length})
+                  </span>
+                </div>
+                <div className="space-y-2">
+                  {redFlags.map((f, idx) => (
+                    <div
+                      key={idx}
+                      className={`rounded-lg p-2.5 border text-xs ${
+                        f.severity === "error"
+                          ? "bg-rose-950/50 border-rose-700/70 text-rose-100"
+                          : f.severity === "warn"
+                            ? "bg-amber-950/40 border-amber-800/60 text-amber-100"
+                            : "bg-sky-950/40 border-sky-800/60 text-sky-100"
+                      }`}
+                    >
+                      <div className="font-semibold">{f.title}</div>
+                      <div className="text-[11px] opacity-85 mt-0.5">{f.description}</div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
 
           {/* CHARTS & DEBUG GRID (split by mobileTab on < md, side-by-side on md+) */}
@@ -1114,11 +1191,12 @@
               {rightTab === "anomalies" && (
                 <div className="flex-1 overflow-auto max-h-72 space-y-2 text-xs">
                   {redFlags.length > 0 && (
-                    <div className="space-y-1">
+                    <div className="space-y-1.5">
                       <div className="text-amber-300 font-semibold">Active red flags</div>
                       {redFlags.map((f, idx) => (
                         <div key={idx} className="px-2.5 py-1.5 rounded bg-amber-950/40 border border-amber-800/60 text-amber-100">
-                          {f}
+                          <div className="font-semibold">{f.title}</div>
+                          <div className="text-[11px] opacity-85">{f.description}</div>
                         </div>
                       ))}
                     </div>
