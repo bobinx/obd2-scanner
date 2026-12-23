@@ -815,7 +815,11 @@
       const [clearArmed, setClearArmed] = useState(false);
       const [clearAckChecked, setClearAckChecked] = useState(false);
       const [clearTyped, setClearTyped] = useState("");
-      const [mobileTab, setMobileTab] = useState("setup"); // live | charts | debug | faults | setup
+      const [mobileTab, setMobileTab] = useState("setup"); // live | charts | debug | faults | sessions | setup
+      const [sessions, setSessions] = useState([]);
+      const [sessionsLoading, setSessionsLoading] = useState(false);
+      const [sessionsError, setSessionsError] = useState(null);
+      const [pendingDeleteId, setPendingDeleteId] = useState(null);
       const [driveScore, setDriveScore] = useState({
         score: 100,
         smoothness: 100,
@@ -1545,6 +1549,94 @@
         return [...metricFlags, ...dtcFlags];
       }, [backendAlerts, debouncedAlerts, dtcData, activeProfile]);
 
+      const showToast = (msg) => {
+        setShareToast(msg);
+        clearTimeout(toastTimerRef.current);
+        toastTimerRef.current = setTimeout(() => setShareToast(""), 2500);
+      };
+
+      const formatDuration = (sec) => {
+        if (sec == null || !Number.isFinite(Number(sec)) || Number(sec) < 0) return "--";
+        const total = Math.floor(Number(sec));
+        const h = Math.floor(total / 3600);
+        const m = Math.floor((total % 3600) / 60);
+        const s = total % 60;
+        if (h > 0) return `${h}h ${m}m ${s}s`;
+        if (m > 0) return `${m}m ${s}s`;
+        return `${s}s`;
+      };
+
+      const fetchSessions = async () => {
+        setSessionsLoading(true);
+        setSessionsError(null);
+        try {
+          const res = await fetch("/api/sessions");
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.detail || `Failed to load sessions (${res.status})`);
+          setSessions(Array.isArray(data) ? data : (data.sessions || []));
+        } catch (e) {
+          setSessionsError(e.message || "Failed to load sessions");
+        } finally {
+          setSessionsLoading(false);
+        }
+      };
+
+      useEffect(() => {
+        fetchSessions();
+      }, [status.connected]);
+
+      useEffect(() => {
+        if (mobileTab === "sessions") fetchSessions();
+      }, [mobileTab]);
+
+      const exportSession = async (s) => {
+        if (!s || s.sample_count === 0) return;
+        const url = `/api/sessions/${s.id}/export`;
+        if (window.webkit?.messageHandlers?.obdBridge) {
+          try {
+            const res = await fetch(url);
+            if (!res.ok) {
+              let detail = `Export failed (${res.status})`;
+              try {
+                const err = await res.json();
+                if (err?.detail) detail = err.detail;
+              } catch {}
+              throw new Error(detail);
+            }
+            showToast("Opened iOS share sheet");
+          } catch (e) {
+            setErrorMsg(e.message || "Export failed");
+          }
+          return;
+        }
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = "";
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+      };
+
+      const deleteSession = async (id) => {
+        try {
+          const res = await fetch(`/api/sessions/${id}`, { method: "DELETE" });
+          if (!res.ok) {
+            let detail = `Delete failed (${res.status})`;
+            try {
+              const err = await res.json();
+              if (err?.detail) detail = err.detail;
+            } catch {}
+            throw new Error(detail);
+          }
+          setPendingDeleteId(null);
+          await fetchSessions();
+          showToast("Session deleted");
+        } catch (e) {
+          setPendingDeleteId(null);
+          setErrorMsg(e.message || "Delete failed");
+        }
+      };
+
       const shareSnapshot = async () => {
         const rawPids = visiblePids.filter((p) => p.pid !== "CALC" && p.key !== "dist_since_clear_km" && p.key !== "warmups_since_clear" && metrics[p.key] != null);
         const computedKeys = [
@@ -1653,12 +1745,6 @@
         }
         const report = lines.join("\n");
 
-        const showToast = (msg) => {
-          setShareToast(msg);
-          clearTimeout(toastTimerRef.current);
-          toastTimerRef.current = setTimeout(() => setShareToast(""), 2500);
-        };
-
         // Try native iOS share sheet if running inside WKWebView bridge
         if (window.webkit?.messageHandlers?.obdBridge) {
           const res = await fetch("/api/share", {
@@ -1757,13 +1843,14 @@
             </div>
           )}
 
-          {/* Mobile 5-Tab Navigation Bar */}
-          <nav aria-label="Primary sections" role="tablist" className="md:hidden grid grid-cols-5 gap-1 bg-panel border border-borderc rounded-xl p-1.5 sticky top-0 z-20">
+          {/* Mobile 6-Tab Navigation Bar */}
+          <nav aria-label="Primary sections" role="tablist" className="md:hidden grid grid-cols-6 gap-1 bg-panel border border-borderc rounded-xl p-1.5 sticky top-0 z-20">
             {[
               { id: "live", label: "Live" },
               { id: "charts", label: "Charts" },
               { id: "debug", label: redFlags.length + anomalies.length > 0 ? `Debug·${redFlags.length + anomalies.length}` : "Debug" },
               { id: "faults", label: "Faults" },
+              { id: "sessions", label: "Sessions" },
               { id: "setup", label: "Setup" },
             ].map((tab) => (
               <button
@@ -1771,7 +1858,7 @@
                 role="tab"
                 aria-selected={mobileTab === tab.id}
                 onClick={() => setMobileTab(tab.id)}
-                className={`min-h-[42px] rounded-lg text-xs font-semibold transition ${
+                className={`min-h-[42px] rounded-lg text-[11px] sm:text-xs font-semibold transition ${
                   mobileTab === tab.id
                     ? "bg-sky-700 text-white"
                     : "text-slate-400 hover:text-slate-200"
@@ -2756,6 +2843,130 @@
               })()}
             </div>
           </div>
+
+          {/* Recorded Sessions Section */}
+          <section
+            aria-label="Recorded sessions"
+            className={`${mobileTab === "sessions" ? "block" : "hidden"} md:block bg-panel border border-borderc rounded-xl p-3.5 md:p-4 space-y-3`}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-borderc pb-3">
+              <div>
+                <h2 className="text-sm font-semibold text-white">Recorded Sessions</h2>
+                <p className="text-xs text-slate-400">Saved drive logs with CSV export and session management.</p>
+              </div>
+              <button
+                onClick={fetchSessions}
+                disabled={sessionsLoading}
+                aria-label="Refresh recorded sessions"
+                className="bg-slate-800 hover:bg-slate-700 border border-borderc text-slate-200 px-3 py-1.5 rounded-lg text-xs font-medium min-h-[36px] disabled:opacity-40"
+              >
+                {sessionsLoading ? "Refreshing..." : "Refresh"}
+              </button>
+            </div>
+
+            {sessionsError && (
+              <div role="alert" className="bg-rose-950/60 border border-rose-700/70 text-rose-200 px-3 py-2 rounded-lg text-xs flex items-center justify-between gap-2">
+                <span>{sessionsError}</span>
+                <button
+                  onClick={() => setSessionsError(null)}
+                  aria-label="Dismiss sessions error"
+                  className="text-xs underline px-1.5 py-0.5 rounded"
+                >
+                  Dismiss
+                </button>
+              </div>
+            )}
+
+            {sessionsLoading && sessions.length === 0 ? (
+              <div className="text-xs text-slate-400 py-2">Loading recorded sessions...</div>
+            ) : sessions.length === 0 ? (
+              <div className="text-xs text-slate-400 py-2">No recorded sessions yet. Connect to a vehicle or simulator to record a drive.</div>
+            ) : (
+              <div className="space-y-2">
+                {sessions.map((s) => {
+                  const startedLabel = s.started_at
+                    ? new Date(s.started_at * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })
+                    : "--";
+                  const vehicleLabel = s.vehicle_name || s.vehicle || "Unknown vehicle";
+                  const modeLabel = s.mode === "sim" ? "DEMO" : String(s.mode || "--").toUpperCase();
+                  const statusBadge =
+                    s.status === "recording"
+                      ? { label: "RECORDING", cls: "bg-emerald-950/80 border-emerald-700 text-emerald-300", pulse: true }
+                      : s.status === "interrupted"
+                        ? { label: "INTERRUPTED", cls: "bg-amber-950/70 border-amber-700 text-amber-300", pulse: false }
+                        : s.status === "completed"
+                          ? { label: "COMPLETED", cls: "bg-slate-800 border-slate-600 text-slate-300", pulse: false }
+                          : { label: String(s.status || "UNKNOWN").toUpperCase(), cls: "bg-slate-800 border-slate-600 text-slate-300", pulse: false };
+                  const isRecording = s.status === "recording";
+                  const isConfirmingDelete = pendingDeleteId === s.id;
+                  const sampleCount = s.sample_count ?? 0;
+
+                  return (
+                    <div
+                      key={s.id}
+                      className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 bg-slate-900/60 border border-borderc rounded-lg p-3"
+                    >
+                      <div className="min-w-0 space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-xs font-semibold text-slate-200">{startedLabel}</span>
+                          <span className="text-xs text-slate-300 truncate">{vehicleLabel}</span>
+                          <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-slate-800 border border-slate-700 text-slate-300">
+                            {modeLabel}
+                          </span>
+                          <span className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-[10px] font-semibold border ${statusBadge.cls}`}>
+                            {statusBadge.pulse && <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />}
+                            {statusBadge.label}
+                          </span>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-400 font-mono">
+                          <span>{formatDuration(s.duration_s)}</span>
+                          <span>{sampleCount} samples</span>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2 flex-shrink-0">
+                        <button
+                          onClick={() => exportSession(s)}
+                          disabled={sampleCount === 0}
+                          aria-label={`Export CSV for session ${s.id}`}
+                          className="bg-sky-800 hover:bg-sky-700 text-white px-3 py-1.5 rounded-lg text-xs font-medium min-h-[34px] disabled:opacity-40"
+                        >
+                          Export CSV
+                        </button>
+                        {isConfirmingDelete ? (
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              onClick={() => deleteSession(s.id)}
+                              aria-label={`Confirm delete session ${s.id}`}
+                              className="bg-rose-700 hover:bg-rose-600 text-white px-3 py-1.5 rounded-lg text-xs font-semibold min-h-[34px]"
+                            >
+                              Confirm
+                            </button>
+                            <button
+                              onClick={() => setPendingDeleteId(null)}
+                              aria-label={`Cancel delete session ${s.id}`}
+                              className="bg-slate-800 hover:bg-slate-700 border border-borderc text-slate-200 px-2.5 py-1.5 rounded-lg text-xs font-medium min-h-[34px]"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            onClick={() => setPendingDeleteId(s.id)}
+                            disabled={isRecording}
+                            aria-label={`Delete session ${s.id}`}
+                            className="bg-rose-950 hover:bg-rose-900 border border-rose-700 text-rose-200 px-3 py-1.5 rounded-lg text-xs font-medium min-h-[34px] disabled:opacity-40"
+                          >
+                            Delete
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
           </main>
         </div>
       );

@@ -4,7 +4,7 @@ from pathlib import Path
 from typing import Any, AsyncIterator, Dict, List, Optional, Set
 
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -15,19 +15,36 @@ from obd_elm327 import (
     list_serial_ports,
     scan_ble_devices,
 )
+from session_store import SessionStore
 
 BASE_DIR = Path(__file__).resolve().parent
 STATIC_DIR = BASE_DIR / "static"
 
-app = FastAPI(title="OBD2 Live Vehicle Monitor")
+store = SessionStore(BASE_DIR / "logs" / "obd2_sessions.db")
 session = OBD2Session()
 ws_clients: Set[WebSocket] = set()
 poll_task: Optional[asyncio.Task] = None
+active_session_id: Optional[int] = None
 conn_lock = asyncio.Lock()
 _diag_lock = asyncio.Lock()
 _io_lock = asyncio.Lock()
 _poll_run = asyncio.Event()
 _poll_run.set()
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+    global active_session_id
+    try:
+        yield
+    finally:
+        if active_session_id is not None:
+            store.end_session(active_session_id, status="interrupted")
+            active_session_id = None
+        store.close()
+
+
+app = FastAPI(title="OBD2 Live Vehicle Monitor", lifespan=lifespan)
 
 
 @asynccontextmanager
@@ -69,6 +86,7 @@ async def _broadcast(payload: Dict[str, Any]) -> None:
 
 async def _poll_loop() -> None:
     import time
+    global active_session_id
 
     tick = 0
     last_t = time.monotonic()
@@ -85,6 +103,8 @@ async def _poll_loop() -> None:
             dt = max(0.001, now - last_t)
             last_t = now
             metrics["hz"] = round(1.0 / dt, 1)
+            if active_session_id is not None:
+                store.record_sample(active_session_id, metrics)
             await _broadcast(
                 {
                     "type": "telemetry",
@@ -110,6 +130,9 @@ async def _poll_loop() -> None:
         except asyncio.CancelledError:
             break
         except ConnectionError as exc:
+            if active_session_id is not None:
+                store.end_session(active_session_id, status="interrupted")
+                active_session_id = None
             session.last_error = str(exc)
             await session.disconnect()
             await _broadcast({"type": "error", "message": str(exc), "status": session.status()})
@@ -172,7 +195,7 @@ async def get_status() -> Dict[str, Any]:
 
 @app.post("/api/connect")
 async def connect_adapter(req: ConnectRequest) -> Dict[str, Any]:
-    global poll_task
+    global poll_task, active_session_id
     async with conn_lock:
         if poll_task and not poll_task.done():
             poll_task.cancel()
@@ -180,6 +203,9 @@ async def connect_adapter(req: ConnectRequest) -> Dict[str, Any]:
                 await poll_task
             except asyncio.CancelledError:
                 pass
+        if active_session_id is not None:
+            store.end_session(active_session_id, status="completed")
+            active_session_id = None
 
         try:
             status = await session.connect(
@@ -188,13 +214,23 @@ async def connect_adapter(req: ConnectRequest) -> Dict[str, Any]:
         except Exception as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
+        profile = status.get("vehicle_profile") or {}
+        active_session_id = store.start_session(
+            mode=str(status.get("mode", req.mode)),
+            address=str(status.get("address", req.address)),
+            vehicle=str(status.get("vehicle", req.vehicle)),
+            vehicle_name=str(profile.get("name", req.vehicle)),
+            elm_version=str(status.get("elm_version", "")),
+            protocol=str(status.get("protocol", "")),
+            supported_pids=status.get("supported_pids", []),
+        )
         poll_task = asyncio.create_task(_poll_loop())
         return status
 
 
 @app.post("/api/disconnect")
 async def disconnect_adapter() -> Dict[str, Any]:
-    global poll_task
+    global poll_task, active_session_id
     async with conn_lock:
         if poll_task and not poll_task.done():
             poll_task.cancel()
@@ -203,6 +239,9 @@ async def disconnect_adapter() -> Dict[str, Any]:
             except asyncio.CancelledError:
                 pass
         await session.disconnect()
+        if active_session_id is not None:
+            store.end_session(active_session_id, status="completed")
+            active_session_id = None
         return session.status()
 
 
@@ -271,6 +310,34 @@ async def set_fuel_config(req: FuelConfigRequest) -> Dict[str, Any]:
 async def reset_trip() -> Dict[str, Any]:
     session.reset_trip()
     return {"reset": True}
+
+
+@app.get("/api/sessions")
+async def get_sessions() -> Dict[str, Any]:
+    return {"sessions": store.list_sessions()}
+
+
+@app.get("/api/sessions/{session_id}/export")
+async def export_session(session_id: int) -> Response:
+    exported = store.export_session_csv(session_id)
+    if exported is None:
+        raise HTTPException(status_code=404, detail="Session not found")
+    filename, csv_text = exported
+    return Response(
+        content=csv_text,
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@app.delete("/api/sessions/{session_id}")
+async def delete_session(session_id: int) -> Dict[str, Any]:
+    result = store.delete_session(session_id)
+    if result == "not_found":
+        raise HTTPException(status_code=404, detail="Session not found")
+    if result == "recording":
+        raise HTTPException(status_code=409, detail="Cannot delete an active recording session")
+    return {"deleted": True, "id": session_id}
 
 
 @app.websocket("/ws/live")

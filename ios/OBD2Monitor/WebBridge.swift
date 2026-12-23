@@ -5,6 +5,8 @@ import WebKit
 @MainActor
 final class WebBridge: NSObject, WKScriptMessageHandler {
     private let session = ELM327Session()
+    private let sessionStore = SessionStore()
+    private var activeSessionId: Int64?
     private weak var webView: WKWebView?
     private var pollTask: Task<Void, Never>?
     private var isCommandRunning = false
@@ -19,6 +21,7 @@ final class WebBridge: NSObject, WKScriptMessageHandler {
             guard let self else { return }
             self.shouldResumePolling = false
             self.stopPolling()
+            self.closeActiveSession(status: "interrupted")
             self.session.disconnect()
             self.pushJS(payload: ["type": "error", "message": msg, "status": self.session.statusDict()])
         }
@@ -93,15 +96,16 @@ final class WebBridge: NSObject, WKScriptMessageHandler {
         guard let dict = message.body as? [String: Any],
               let id = dict["id"] as? Int,
               let path = dict["path"] as? String else { return }
+        let method = (dict["method"] as? String ?? "GET").uppercased()
         let body = dict["body"] as? [String: Any] ?? [:]
 
         Task { @MainActor in
-            await handleRequest(id: id, path: path, body: body)
+            await handleRequest(id: id, method: method, path: path, body: body)
         }
     }
 
     @MainActor
-    private func handleRequest(id: Int, path: String, body: [String: Any]) async {
+    private func handleRequest(id: Int, method: String, path: String, body: [String: Any]) async {
         let basePath = path.components(separatedBy: "?").first ?? path
 
         switch basePath {
@@ -135,9 +139,20 @@ final class WebBridge: NSObject, WKScriptMessageHandler {
                 let st = try await withCommandLock {
                     shouldResumePolling = false
                     await stopPollingAndWait()
+                    closeActiveSession(status: "completed")
                     lastMilOn = nil
                     lastDtcCount = nil
                     let status = try await session.connect(mode: mode, address: address, vehicle: vehicle)
+                    let prof = ELM327Session.profiles[session.vehicle] ?? ELM327Session.profiles["generic"]!
+                    activeSessionId = sessionStore.startSession(
+                        mode: session.mode,
+                        address: session.address,
+                        vehicle: session.vehicle,
+                        vehicleName: prof.name,
+                        elmVersion: session.elmVersion,
+                        protocolName: session.protoName,
+                        supportedPids: session.supportedPids.sorted()
+                    )
                     startPolling()
                     return status
                 }
@@ -150,6 +165,7 @@ final class WebBridge: NSObject, WKScriptMessageHandler {
             await withCommandLock {
                 shouldResumePolling = false
                 await stopPollingAndWait()
+                closeActiveSession(status: "completed")
                 lastMilOn = nil
                 lastDtcCount = nil
                 session.disconnect()
@@ -238,16 +254,60 @@ final class WebBridge: NSObject, WKScriptMessageHandler {
             presentShareSheet(text: text)
             resolveJS(id: id, status: 200, data: ["shared": true])
 
+        case "/api/sessions" where method == "GET":
+            resolveJS(id: id, status: 200, data: ["sessions": sessionStore.listSessions()])
+
         default:
+            let comps = basePath.split(separator: "/", omittingEmptySubsequences: true)
+            if comps.count == 4, comps[0] == "api", comps[1] == "sessions", comps[3] == "export",
+               let sessionId = Int64(comps[2]), method == "GET" {
+                guard let exported = sessionStore.exportSessionCSV(sessionId: sessionId) else {
+                    resolveJS(id: id, status: 404, data: ["detail": "Session not found"])
+                    return
+                }
+                let fileURL = FileManager.default.temporaryDirectory.appendingPathComponent(exported.filename)
+                do {
+                    try exported.csv.write(to: fileURL, atomically: true, encoding: .utf8)
+                    presentShareItems([fileURL])
+                    resolveJS(id: id, status: 200, data: ["shared": true, "filename": exported.filename])
+                } catch {
+                    resolveJS(id: id, status: 500, data: ["detail": error.localizedDescription])
+                }
+                return
+            }
+            if comps.count == 3, comps[0] == "api", comps[1] == "sessions",
+               let sessionId = Int64(comps[2]), method == "DELETE" {
+                switch sessionStore.deleteSession(sessionId: sessionId) {
+                case "not_found":
+                    resolveJS(id: id, status: 404, data: ["detail": "Session not found"])
+                case "recording":
+                    resolveJS(id: id, status: 409, data: ["detail": "Cannot delete an active recording session"])
+                default:
+                    resolveJS(id: id, status: 200, data: ["deleted": true, "id": sessionId])
+                }
+                return
+            }
             resolveJS(id: id, status: 404, data: ["detail": "Not found: \(path)"])
+        }
+    }
+
+    private func closeActiveSession(status: String) {
+        if let sid = activeSessionId {
+            sessionStore.endSession(sessionId: sid, status: status)
+            activeSessionId = nil
         }
     }
 
     @MainActor
     private func presentShareSheet(text: String) {
+        presentShareItems([text])
+    }
+
+    @MainActor
+    private func presentShareItems(_ items: [Any]) {
         guard let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene,
               let root = scene.windows.first(where: { $0.isKeyWindow })?.rootViewController else { return }
-        let vc = UIActivityViewController(activityItems: [text], applicationActivities: nil)
+        let vc = UIActivityViewController(activityItems: items, applicationActivities: nil)
         if let pop = vc.popoverPresentationController {
             pop.sourceView = root.view
             pop.sourceRect = CGRect(x: root.view.bounds.midX, y: 80, width: 0, height: 0)
@@ -303,6 +363,9 @@ final class WebBridge: NSObject, WKScriptMessageHandler {
                     let dt = max(0.001, now.timeIntervalSince(lastT))
                     lastT = now
                     m["hz"] = round((1.0 / dt) * 10) / 10
+                    if let sid = activeSessionId {
+                        sessionStore.recordSample(sessionId: sid, metrics: m)
+                    }
                     pushJS(payload: ["type": "telemetry", "status": session.statusDict(), "metrics": m])
 
                     if (tick == 5 || (tick > 0 && tick % 60 == 0)) && !Task.isCancelled {
