@@ -12,8 +12,17 @@
 		100000000000000000000003 /* ELM327Session.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000003 /* ELM327Session.swift */; };
 		100000000000000000000004 /* WebBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000004 /* WebBridge.swift */; };
 		100000000000000000000005 /* index.html in Resources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000005 /* index.html */; };
+		100000000000000000000012 /* app.bundle.js in Resources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000012 /* app.bundle.js */; };
 		100000000000000000000006 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000008 /* Assets.xcassets */; };
 		100000000000000000000007 /* SessionStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000009 /* SessionStore.swift */; };
+		100000000000000000000008 /* GeneratedSchema.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20000000000000000000000A /* GeneratedSchema.swift */; };
+		100000000000000000000009 /* VehicleProfile.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20000000000000000000000B /* VehicleProfile.swift */; };
+		10000000000000000000000A /* OBDTransport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20000000000000000000000C /* OBDTransport.swift */; };
+		10000000000000000000000B /* SimTransport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20000000000000000000000D /* SimTransport.swift */; };
+		10000000000000000000000C /* OBDParsers.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20000000000000000000000E /* OBDParsers.swift */; };
+		10000000000000000000000D /* FaultEvaluator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20000000000000000000000F /* FaultEvaluator.swift */; };
+		10000000000000000000000E /* TripFuelEstimator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000010 /* TripFuelEstimator.swift */; };
+		10000000000000000000000F /* ELM327Session+Diagnostics.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000011 /* ELM327Session+Diagnostics.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -22,10 +31,19 @@
 		200000000000000000000003 /* ELM327Session.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ELM327Session.swift; sourceTree = "<group>"; };
 		200000000000000000000004 /* WebBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebBridge.swift; sourceTree = "<group>"; };
 		200000000000000000000005 /* index.html */ = {isa = PBXFileReference; lastKnownFileType = text.html; name = index.html; path = ../../static/index.html; sourceTree = "<group>"; };
+		200000000000000000000012 /* app.bundle.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; name = app.bundle.js; path = ../../static/app.bundle.js; sourceTree = "<group>"; };
 		200000000000000000000006 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		200000000000000000000007 /* OBD2Monitor.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = OBD2Monitor.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		200000000000000000000008 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		200000000000000000000009 /* SessionStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionStore.swift; sourceTree = "<group>"; };
+		20000000000000000000000A /* GeneratedSchema.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GeneratedSchema.swift; sourceTree = "<group>"; };
+		20000000000000000000000B /* VehicleProfile.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VehicleProfile.swift; sourceTree = "<group>"; };
+		20000000000000000000000C /* OBDTransport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OBDTransport.swift; sourceTree = "<group>"; };
+		20000000000000000000000D /* SimTransport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SimTransport.swift; sourceTree = "<group>"; };
+		20000000000000000000000E /* OBDParsers.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OBDParsers.swift; sourceTree = "<group>"; };
+		20000000000000000000000F /* FaultEvaluator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FaultEvaluator.swift; sourceTree = "<group>"; };
+		200000000000000000000010 /* TripFuelEstimator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TripFuelEstimator.swift; sourceTree = "<group>"; };
+		200000000000000000000011 /* ELM327Session+Diagnostics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ELM327Session+Diagnostics.swift"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -55,7 +73,16 @@
 				200000000000000000000003 /* ELM327Session.swift */,
 				200000000000000000000004 /* WebBridge.swift */,
 				200000000000000000000009 /* SessionStore.swift */,
+				20000000000000000000000A /* GeneratedSchema.swift */,
+				20000000000000000000000B /* VehicleProfile.swift */,
+				20000000000000000000000C /* OBDTransport.swift */,
+				20000000000000000000000D /* SimTransport.swift */,
+				20000000000000000000000E /* OBDParsers.swift */,
+				20000000000000000000000F /* FaultEvaluator.swift */,
+				200000000000000000000010 /* TripFuelEstimator.swift */,
+				200000000000000000000011 /* ELM327Session+Diagnostics.swift */,
 				200000000000000000000005 /* index.html */,
+				200000000000000000000012 /* app.bundle.js */,
 				200000000000000000000008 /* Assets.xcassets */,
 				200000000000000000000006 /* Info.plist */,
 			);
@@ -124,6 +151,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				100000000000000000000005 /* index.html in Resources */,
+				100000000000000000000012 /* app.bundle.js in Resources */,
 				100000000000000000000006 /* Assets.xcassets in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -140,6 +168,14 @@
 				100000000000000000000003 /* ELM327Session.swift in Sources */,
 				100000000000000000000004 /* WebBridge.swift in Sources */,
 				100000000000000000000007 /* SessionStore.swift in Sources */,
+				100000000000000000000008 /* GeneratedSchema.swift in Sources */,
+				100000000000000000000009 /* VehicleProfile.swift in Sources */,
+				10000000000000000000000A /* OBDTransport.swift in Sources */,
+				10000000000000000000000B /* SimTransport.swift in Sources */,
+				10000000000000000000000C /* OBDParsers.swift in Sources */,
+				10000000000000000000000D /* FaultEvaluator.swift in Sources */,
+				10000000000000000000000E /* TripFuelEstimator.swift in Sources */,
+				10000000000000000000000F /* ELM327Session+Diagnostics.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

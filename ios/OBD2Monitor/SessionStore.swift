@@ -4,30 +4,10 @@ import SQLite3
 private let SQLITE_TRANSIENT = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
 
 final class SessionStore {
-    private static let rawNumericKeys: [String] = [
-        "hz", "poll_ms",
-        "rpm", "speed", "coolant_temp", "throttle", "accel_pedal", "engine_load",
-        "intake_temp", "map_kpa", "baro_kpa", "maf_gps", "rail_pressure_kpa",
-        "timing_adv", "stft", "ltft", "o2_b1s1", "o2_b1s1_stft", "o2_b1s2",
-        "o2_b1s2_stft", "ctrl_mod_v", "battery_v", "equiv_ratio", "cat_temp_b1s1",
-        "ambient_temp", "oil_temp", "fuel_level_pct",
-        "run_time_s", "mil_dist_km", "warmups_since_clear", "dist_since_clear_km",
-    ]
-
-    private static let rawTextKeys: [String] = ["fuel_status", "fuel_type"]
-
-    private static let csvColumns: [String] = [
-        "timestamp_iso", "elapsed_s", "hz", "poll_ms",
-        "rpm", "speed", "coolant_temp", "throttle", "accel_pedal", "engine_load",
-        "intake_temp", "map_kpa", "baro_kpa", "maf_gps", "rail_pressure_kpa",
-        "timing_adv", "stft", "ltft", "o2_b1s1", "o2_b1s1_stft", "o2_b1s2",
-        "o2_b1s2_stft", "ctrl_mod_v", "battery_v", "equiv_ratio", "cat_temp_b1s1",
-        "ambient_temp", "oil_temp", "fuel_level_pct", "fuel_status", "fuel_type",
-        "run_time_s", "mil_dist_km", "warmups_since_clear", "dist_since_clear_km",
-    ]
-
     private let queue = DispatchQueue(label: "com.modaxe.obd2monitor.sessionstore")
     private var db: OpaquePointer?
+    private var insertStmt: OpaquePointer?
+    private var updateCountStmt: OpaquePointer?
     private var sessionStartTimes: [Int64: Double] = [:]
 
     private let isoFormatter: DateFormatter = {
@@ -54,6 +34,14 @@ final class SessionStore {
 
     deinit {
         queue.sync {
+            if let insertStmt {
+                sqlite3_finalize(insertStmt)
+                self.insertStmt = nil
+            }
+            if let updateCountStmt {
+                sqlite3_finalize(updateCountStmt)
+                self.updateCountStmt = nil
+            }
             if let db {
                 sqlite3_close(db)
                 self.db = nil
@@ -94,6 +82,9 @@ final class SessionStore {
         );
         """)
 
+        let sampleColsDDL = GeneratedSchema.sampleColumns
+            .map { "\($0.key) \($0.sqlType)" }
+            .joined(separator: ",\n            ")
         execSQL("""
         CREATE TABLE IF NOT EXISTS samples (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -102,37 +93,7 @@ final class SessionStore {
             elapsed_s REAL NOT NULL,
             hz REAL,
             poll_ms REAL,
-            rpm REAL,
-            speed REAL,
-            coolant_temp REAL,
-            throttle REAL,
-            accel_pedal REAL,
-            engine_load REAL,
-            intake_temp REAL,
-            map_kpa REAL,
-            baro_kpa REAL,
-            maf_gps REAL,
-            rail_pressure_kpa REAL,
-            timing_adv REAL,
-            stft REAL,
-            ltft REAL,
-            o2_b1s1 REAL,
-            o2_b1s1_stft REAL,
-            o2_b1s2 REAL,
-            o2_b1s2_stft REAL,
-            ctrl_mod_v REAL,
-            battery_v REAL,
-            equiv_ratio REAL,
-            cat_temp_b1s1 REAL,
-            ambient_temp REAL,
-            oil_temp REAL,
-            fuel_level_pct REAL,
-            fuel_status TEXT,
-            fuel_type TEXT,
-            run_time_s REAL,
-            mil_dist_km REAL,
-            warmups_since_clear INTEGER,
-            dist_since_clear_km REAL
+            \(sampleColsDDL)
         );
         """)
 
@@ -161,6 +122,16 @@ final class SessionStore {
             ended_at = COALESCE((SELECT MAX(ts) FROM samples WHERE session_id = sessions.id), started_at)
         WHERE status = 'recording';
         """)
+
+        let insertCols = (["session_id", "ts", "elapsed_s", "hz", "poll_ms"] + GeneratedSchema.sampleColumns.map(\.key))
+            .joined(separator: ", ")
+        let placeholders = Array(repeating: "?", count: 5 + GeneratedSchema.sampleColumns.count)
+            .joined(separator: ", ")
+        let insertSQL = "INSERT INTO samples (\(insertCols)) VALUES (\(placeholders));"
+        sqlite3_prepare_v2(db, insertSQL, -1, &insertStmt, nil)
+
+        let updateSQL = "UPDATE sessions SET sample_count = sample_count + 1 WHERE id = ?;"
+        sqlite3_prepare_v2(db, updateSQL, -1, &updateCountStmt, nil)
     }
 
     @discardableResult
@@ -218,70 +189,42 @@ final class SessionStore {
     func recordSample(sessionId: Int64, metrics: [String: Any]) {
         guard sessionId > 0 else { return }
         queue.sync {
-            guard let db else { return }
+            guard db != nil, let insertStmt else { return }
 
             let ts = doubleVal(metrics["timestamp"]) ?? Date().timeIntervalSince1970
             let startedAt = sessionStartTimes[sessionId] ?? lookupStartTime(sessionId: sessionId) ?? ts
             sessionStartTimes[sessionId] = startedAt
             let elapsedS = max(0.0, round((ts - startedAt) * 1000.0) / 1000.0)
 
-            let insertSQL = """
-            INSERT INTO samples (
-                session_id, ts, elapsed_s,
-                hz, poll_ms,
-                rpm, speed, coolant_temp, throttle, accel_pedal, engine_load,
-                intake_temp, map_kpa, baro_kpa, maf_gps, rail_pressure_kpa,
-                timing_adv, stft, ltft, o2_b1s1, o2_b1s1_stft, o2_b1s2,
-                o2_b1s2_stft, ctrl_mod_v, battery_v, equiv_ratio, cat_temp_b1s1,
-                ambient_temp, oil_temp, fuel_level_pct,
-                run_time_s, mil_dist_km, warmups_since_clear, dist_since_clear_km,
-                fuel_status, fuel_type
-            ) VALUES (
-                ?, ?, ?,
-                ?, ?,
-                ?, ?, ?, ?, ?, ?,
-                ?, ?, ?, ?, ?,
-                ?, ?, ?, ?, ?, ?,
-                ?, ?, ?, ?, ?,
-                ?, ?, ?,
-                ?, ?, ?, ?,
-                ?, ?
-            );
-            """
-
-            var insertStmt: OpaquePointer?
-            guard sqlite3_prepare_v2(db, insertSQL, -1, &insertStmt, nil) == SQLITE_OK, let insertStmt else {
-                return
-            }
-            defer { sqlite3_finalize(insertStmt) }
+            sqlite3_reset(insertStmt)
+            sqlite3_clear_bindings(insertStmt)
 
             execSQL("BEGIN IMMEDIATE;")
 
             sqlite3_bind_int64(insertStmt, 1, sessionId)
             sqlite3_bind_double(insertStmt, 2, ts)
             sqlite3_bind_double(insertStmt, 3, elapsedS)
+            bindOptionalDouble(insertStmt, index: 4, value: doubleVal(metrics["hz"]))
+            bindOptionalDouble(insertStmt, index: 5, value: doubleVal(metrics["poll_ms"]))
 
-            var paramIdx: Int32 = 4
-            for key in Self.rawNumericKeys {
-                if let val = doubleVal(metrics[key]) {
-                    if key == "warmups_since_clear" {
+            for (offset, col) in GeneratedSchema.sampleColumns.enumerated() {
+                let paramIdx = Int32(offset + 6)
+                switch col.bind {
+                case .double:
+                    bindOptionalDouble(insertStmt, index: paramIdx, value: doubleVal(metrics[col.key]))
+                case .intOrDouble:
+                    if let val = doubleVal(metrics[col.key]) {
                         sqlite3_bind_int64(insertStmt, paramIdx, Int64(val.rounded()))
                     } else {
-                        sqlite3_bind_double(insertStmt, paramIdx, val)
+                        sqlite3_bind_null(insertStmt, paramIdx)
                     }
-                } else {
-                    sqlite3_bind_null(insertStmt, paramIdx)
+                case .text:
+                    if let str = stringVal(metrics[col.key]) {
+                        bindText(insertStmt, index: paramIdx, value: str)
+                    } else {
+                        sqlite3_bind_null(insertStmt, paramIdx)
+                    }
                 }
-                paramIdx += 1
-            }
-
-            for key in Self.rawTextKeys {
-                if let str = stringVal(metrics[key]) {
-                    bindText(insertStmt, index: paramIdx, value: str)
-                } else {
-                    sqlite3_bind_null(insertStmt, paramIdx)
-                }
-                paramIdx += 1
             }
 
             guard sqlite3_step(insertStmt) == SQLITE_DONE else {
@@ -289,12 +232,11 @@ final class SessionStore {
                 return
             }
 
-            let updateSQL = "UPDATE sessions SET sample_count = sample_count + 1 WHERE id = ?;"
-            var updateStmt: OpaquePointer?
-            if sqlite3_prepare_v2(db, updateSQL, -1, &updateStmt, nil) == SQLITE_OK, let updateStmt {
-                defer { sqlite3_finalize(updateStmt) }
-                sqlite3_bind_int64(updateStmt, 1, sessionId)
-                if sqlite3_step(updateStmt) != SQLITE_DONE {
+            if let updateCountStmt {
+                sqlite3_reset(updateCountStmt)
+                sqlite3_clear_bindings(updateCountStmt)
+                sqlite3_bind_int64(updateCountStmt, 1, sessionId)
+                if sqlite3_step(updateCountStmt) != SQLITE_DONE {
                     execSQL("ROLLBACK;")
                     return
                 }
@@ -349,7 +291,7 @@ final class SessionStore {
                 let sampleCount = sqlite3_column_int64(stmt, 10)
 
                 let durationS = max(0.0, round(((endedAt ?? now) - startedAt) * 10.0) / 10.0)
-                let item: [String: Any] = [
+                results.append([
                     "id": id,
                     "started_at": startedAt,
                     "started_at_iso": formatISO(startedAt),
@@ -364,8 +306,7 @@ final class SessionStore {
                     "elm_version": elmVersion,
                     "protocol": proto,
                     "sample_count": sampleCount,
-                ]
-                results.append(item)
+                ])
             }
             return results
         }
@@ -388,16 +329,12 @@ final class SessionStore {
             let stamp = filenameDateFormatter.string(from: Date(timeIntervalSince1970: startedAt))
             let filename = "obd2_\(vehicle)_\(mode)_\(stamp)Z_s\(sessionId).csv"
 
-            var lines: [String] = [Self.csvColumns.joined(separator: ",")]
+            var lines: [String] = [GeneratedSchema.csvColumns.joined(separator: ",")]
 
+            let selectCols = (["ts", "elapsed_s", "hz", "poll_ms"] + GeneratedSchema.sampleColumns.map(\.key))
+                .joined(separator: ", ")
             let sampleSQL = """
-            SELECT ts, elapsed_s, hz, poll_ms,
-                   rpm, speed, coolant_temp, throttle, accel_pedal, engine_load,
-                   intake_temp, map_kpa, baro_kpa, maf_gps, rail_pressure_kpa,
-                   timing_adv, stft, ltft, o2_b1s1, o2_b1s1_stft, o2_b1s2,
-                   o2_b1s2_stft, ctrl_mod_v, battery_v, equiv_ratio, cat_temp_b1s1,
-                   ambient_temp, oil_temp, fuel_level_pct, fuel_status, fuel_type,
-                   run_time_s, mil_dist_km, warmups_since_clear, dist_since_clear_km
+            SELECT \(selectCols)
             FROM samples
             WHERE session_id = ?
             ORDER BY ts ASC, id ASC;
@@ -452,8 +389,7 @@ final class SessionStore {
             guard sqlite3_step(checkStmt) == SQLITE_ROW else {
                 return "not_found"
             }
-            let status = colText(checkStmt, 0)
-            if status == "recording" {
+            if colText(checkStmt, 0) == "recording" {
                 return "recording"
             }
 
@@ -485,6 +421,14 @@ final class SessionStore {
         return sqlite3_column_double(stmt, 0)
     }
 
+    private func bindOptionalDouble(_ stmt: OpaquePointer, index: Int32, value: Double?) {
+        if let value {
+            sqlite3_bind_double(stmt, index, value)
+        } else {
+            sqlite3_bind_null(stmt, index)
+        }
+    }
+
     private func bindText(_ stmt: OpaquePointer, index: Int32, value: String) {
         value.withCString { cStr in
             sqlite3_bind_text(stmt, index, cStr, -1, SQLITE_TRANSIENT)
@@ -494,14 +438,6 @@ final class SessionStore {
     private func colText(_ stmt: OpaquePointer, _ index: Int32) -> String {
         guard let cStr = sqlite3_column_text(stmt, index) else { return "" }
         return String(cString: cStr)
-    }
-
-    private func colOptionalDouble(_ stmt: OpaquePointer, _ index: Int32, decimals: Int = 2) -> Double? {
-        guard sqlite3_column_type(stmt, index) != SQLITE_NULL else { return nil }
-        let v = sqlite3_column_double(stmt, index)
-        guard v.isFinite else { return nil }
-        let factor = pow(10.0, Double(decimals))
-        return (v * factor).rounded() / factor
     }
 
     private func doubleVal(_ v: Any?) -> Double? {

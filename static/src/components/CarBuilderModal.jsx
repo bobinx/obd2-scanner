@@ -1,0 +1,156 @@
+const { useState, useEffect } = React;
+
+const DEFAULT_CAR_FORM = {
+  name: "",
+  displacement_cc: "1200",
+  cylinders: "4",
+  has_turbo: false,
+  fuel: "petrol",
+  redline_rpm: "6500",
+  max_boost_psi: "15",
+};
+
+export function CarBuilderModal({ open, editingCar, onClose, onSave }) {
+  const [carForm, setCarForm] = useState(DEFAULT_CAR_FORM);
+
+  useEffect(() => {
+    if (!open) return;
+    if (editingCar) {
+      setCarForm({
+        name: editingCar.name || "",
+        displacement_cc: String(editingCar.displacement_cc ?? 1200),
+        cylinders: String(editingCar.cylinders ?? 4),
+        has_turbo: Boolean(editingCar.has_turbo),
+        fuel: editingCar.fuel || "petrol",
+        redline_rpm: String(editingCar.redline_rpm ?? 6500),
+        max_boost_psi: String(editingCar.max_boost_psi ?? 15),
+      });
+    } else {
+      setCarForm(DEFAULT_CAR_FORM);
+    }
+  }, [open, editingCar]);
+
+  if (!open) return null;
+
+  const handleSubmit = (e) => {
+    e.preventDefault();
+    const name = carForm.name.trim();
+    if (!name) return;
+    const id = editingCar?.id || `custom_${Date.now()}`;
+    onSave({
+      id,
+      name,
+      displacement_cc: Math.max(200, Number(carForm.displacement_cc) || 1000),
+      cylinders: Math.max(1, Number(carForm.cylinders) || 4),
+      has_turbo: Boolean(carForm.has_turbo),
+      fuel: carForm.fuel || "petrol",
+      redline_rpm: Math.max(2000, Number(carForm.redline_rpm) || 6500),
+      max_boost_psi: carForm.has_turbo ? (Number(carForm.max_boost_psi) || 15) : null,
+    });
+  };
+
+  return (
+    <div role="dialog" aria-modal="true" aria-label="Custom Car Builder" className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
+      <form onSubmit={handleSubmit} className="bg-panel border border-borderc rounded-xl w-full max-w-md p-4 space-y-3">
+        <div className="flex items-center justify-between border-b border-borderc pb-2.5">
+          <h3 className="text-sm font-semibold text-white">{editingCar ? "Edit Custom Car" : "Add Custom Car"}</h3>
+          <button type="button" onClick={onClose} className="text-xs text-slate-400 hover:text-white px-2 py-1">Close</button>
+        </div>
+        <div className="space-y-2.5 text-xs">
+          <div>
+            <label className="block text-slate-400 mb-1">Car Name</label>
+            <input
+              required
+              value={carForm.name}
+              onChange={(e) => setCarForm((f) => ({ ...f, name: e.target.value }))}
+              placeholder="e.g. Swift Dzire 1.2 K12"
+              className="w-full bg-slatebg border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-100"
+            />
+          </div>
+          <div className="grid grid-cols-2 gap-2.5">
+            <div>
+              <label className="block text-slate-400 mb-1">Displacement (cc)</label>
+              <input
+                type="number"
+                min="200"
+                max="8000"
+                value={carForm.displacement_cc}
+                onChange={(e) => setCarForm((f) => ({ ...f, displacement_cc: e.target.value }))}
+                className="w-full bg-slatebg border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-100 font-mono"
+              />
+            </div>
+            <div>
+              <label className="block text-slate-400 mb-1">Cylinders</label>
+              <input
+                type="number"
+                min="1"
+                max="12"
+                value={carForm.cylinders}
+                onChange={(e) => setCarForm((f) => ({ ...f, cylinders: e.target.value }))}
+                className="w-full bg-slatebg border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-100 font-mono"
+              />
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-2.5">
+            <div>
+              <label className="block text-slate-400 mb-1">Fuel Type</label>
+              <select
+                value={carForm.fuel}
+                onChange={(e) => setCarForm((f) => ({ ...f, fuel: e.target.value }))}
+                className="w-full bg-slatebg border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-100"
+              >
+                <option value="petrol">Petrol</option>
+                <option value="e20">E20</option>
+                <option value="diesel">Diesel</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-slate-400 mb-1">Redline (RPM)</label>
+              <input
+                type="number"
+                min="2000"
+                max="12000"
+                value={carForm.redline_rpm}
+                onChange={(e) => setCarForm((f) => ({ ...f, redline_rpm: e.target.value }))}
+                className="w-full bg-slatebg border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-100 font-mono"
+              />
+            </div>
+          </div>
+          <div className="flex items-center justify-between gap-3 pt-1">
+            <label className="inline-flex items-center gap-2 text-slate-200 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={carForm.has_turbo}
+                onChange={(e) => setCarForm((f) => ({ ...f, has_turbo: e.target.checked }))}
+                className="w-4 h-4 accent-sky-500"
+              />
+              Turbocharged
+            </label>
+            {carForm.has_turbo && (
+              <div className="flex items-center gap-2">
+                <label className="text-slate-400">Max Boost (psi)</label>
+                <input
+                  type="number"
+                  min="1"
+                  max="45"
+                  step="0.5"
+                  value={carForm.max_boost_psi}
+                  onChange={(e) => setCarForm((f) => ({ ...f, max_boost_psi: e.target.value }))}
+                  className="w-20 bg-slatebg border border-slate-700 rounded-lg px-2.5 py-1.5 text-sm text-slate-100 font-mono"
+                />
+              </div>
+            )}
+          </div>
+        </div>
+        <div className="flex justify-end gap-2 pt-2 border-t border-borderc">
+          <button type="button" onClick={onClose} className="bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-200 px-3.5 py-2 rounded-lg text-xs font-medium">
+            Cancel
+          </button>
+          <button type="submit" className="bg-sky-700 hover:bg-sky-600 text-white px-4 py-2 rounded-lg text-xs font-semibold">
+            Save Car
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+}

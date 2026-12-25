@@ -1,0 +1,92 @@
+{
+  "alto800": {
+    "id": "alto800",
+    "name": "Alto 800 (0.8L F8D)",
+    "displacement_l": 0.796,
+    "max_rpm": 7000,
+    "redline_rpm": 5800,
+    "max_speed": 140,
+    "has_turbo": false,
+    "specs": {
+      "cylinders": 3,
+      "aspiration": "NA",
+      "injection": "MPFI",
+      "fuel": "petrol",
+      "idle_rpm_min": 750,
+      "idle_rpm_max": 980,
+      "idle_map_max_kpa": 42,
+      "max_boost_psi": 0,
+      "coolant_normal_min": 82,
+      "coolant_max": 102,
+      "iat_warn_c": 60,
+      "fuel_trim_warn_pct": 10
+    },
+    "fast_keys": ["rpm", "speed", "throttle", "map_kpa", "engine_load"],
+    "preferred_keys": [
+      "rpm", "speed", "coolant_temp", "battery_v",
+      "throttle", "engine_load", "intake_temp", "map_kpa",
+      "timing_adv", "stft", "ltft", "o2_b1s1", "o2_b1s2",
+      "fuel_lph", "inst_kml", "trip_km", "trip_fuel_l", "trip_cost_inr"
+    ]
+  },
+  "i20_turbo_dct": {
+    "id": "i20_turbo_dct",
+    "name": "i20 Turbo DCT (1.0L T-GDi)",
+    "displacement_l": 0.998,
+    "max_rpm": 7000,
+    "redline_rpm": 6200,
+    "max_speed": 220,
+    "has_turbo": true,
+    "specs": {
+      "cylinders": 3,
+      "aspiration": "Turbo",
+      "injection": "GDI",
+      "fuel": "petrol",
+      "idle_rpm_min": 750,
+      "idle_rpm_max": 980,
+      "idle_map_max_kpa": 50,
+      "max_boost_psi": 20.5,
+      "rail_idle_min_kpa": 3500,
+      "rail_max_kpa": 21000,
+      "coolant_normal_min": 85,
+      "coolant_max": 105,
+      "iat_warn_c": 72,
+      "fuel_trim_warn_pct": 10
+    },
+    "fast_keys": ["rpm", "speed", "throttle", "accel_pedal", "map_kpa", "engine_load"],
+    "preferred_keys": [
+      "rpm", "speed", "coolant_temp", "battery_v",
+      "boost_psi", "map_kpa", "baro_kpa", "maf_gps",
+      "throttle", "accel_pedal", "engine_load", "rail_pressure_kpa",
+      "intake_temp", "oil_temp", "cat_temp_b1s1", "ambient_temp",
+      "timing_adv", "stft", "ltft", "equiv_ratio", "o2_b1s1",
+      "fuel_level_pct",
+      "fuel_lph", "inst_kml", "trip_km", "trip_fuel_l", "trip_cost_inr"
+    ]
+  },
+  "generic": {
+    "id": "generic",
+    "name": "Generic OBD2 (Auto-Discover All PIDs)",
+    "displacement_l": 1.2,
+    "max_rpm": 8000,
+    "redline_rpm": 6500,
+    "max_speed": 220,
+    "has_turbo": true,
+    "specs": {
+      "cylinders": 4,
+      "aspiration": "Auto",
+      "injection": "Auto",
+      "fuel": "petrol",
+      "idle_rpm_min": 650,
+      "idle_rpm_max": 1000,
+      "idle_map_max_kpa": 50,
+      "max_boost_psi": 22.0,
+      "coolant_normal_min": 82,
+      "coolant_max": 105,
+      "iat_warn_c": 70,
+      "fuel_trim_warn_pct": 10
+    },
+    "fast_keys": ["rpm", "speed", "throttle", "map_kpa", "engine_load"],
+    "preferred_keys": ["fuel_level_pct"]
+  }
+}

@@ -9,79 +9,28 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
-RAW_NUMERIC_COLUMNS: Tuple[str, ...] = (
-    "rpm",
-    "speed",
-    "coolant_temp",
-    "throttle",
-    "accel_pedal",
-    "engine_load",
-    "intake_temp",
-    "map_kpa",
-    "baro_kpa",
-    "maf_gps",
-    "rail_pressure_kpa",
-    "timing_adv",
-    "stft",
-    "ltft",
-    "o2_b1s1",
-    "o2_b1s1_stft",
-    "o2_b1s2",
-    "o2_b1s2_stft",
-    "ctrl_mod_v",
-    "battery_v",
-    "equiv_ratio",
-    "cat_temp_b1s1",
-    "ambient_temp",
-    "oil_temp",
-    "fuel_level_pct",
-    "run_time_s",
-    "mil_dist_km",
-    "warmups_since_clear",
-    "dist_since_clear_km",
-)
+_SCHEMA_PATH = Path(__file__).resolve().parent / "shared" / "obd_schema.json"
+_SAMPLE_COLUMNS_SPEC: List[Dict[str, str]] = json.loads(
+    _SCHEMA_PATH.read_text(encoding="utf-8")
+)["sample_columns"]
 
-RAW_TEXT_COLUMNS: Tuple[str, ...] = (
-    "fuel_status",
-    "fuel_type",
+RAW_NUMERIC_COLUMNS: Tuple[str, ...] = tuple(
+    c["key"] for c in _SAMPLE_COLUMNS_SPEC if c["sql_type"] != "TEXT"
 )
-
-RAW_TELEMETRY_COLUMNS: Tuple[str, ...] = (
-    "rpm",
-    "speed",
-    "coolant_temp",
-    "throttle",
-    "accel_pedal",
-    "engine_load",
-    "intake_temp",
-    "map_kpa",
-    "baro_kpa",
-    "maf_gps",
-    "rail_pressure_kpa",
-    "timing_adv",
-    "stft",
-    "ltft",
-    "o2_b1s1",
-    "o2_b1s1_stft",
-    "o2_b1s2",
-    "o2_b1s2_stft",
-    "ctrl_mod_v",
-    "battery_v",
-    "equiv_ratio",
-    "cat_temp_b1s1",
-    "ambient_temp",
-    "oil_temp",
-    "fuel_level_pct",
-    "fuel_status",
-    "fuel_type",
-    "run_time_s",
-    "mil_dist_km",
-    "warmups_since_clear",
-    "dist_since_clear_km",
+RAW_TEXT_COLUMNS: Tuple[str, ...] = tuple(
+    c["key"] for c in _SAMPLE_COLUMNS_SPEC if c["sql_type"] == "TEXT"
+)
+RAW_TELEMETRY_COLUMNS: Tuple[str, ...] = tuple(
+    c["key"] for c in _SAMPLE_COLUMNS_SPEC
 )
 
 SAMPLE_DATA_COLUMNS: Tuple[str, ...] = ("hz", "poll_ms") + RAW_TELEMETRY_COLUMNS
 CSV_COLUMNS: Tuple[str, ...] = ("timestamp_iso", "elapsed_s") + SAMPLE_DATA_COLUMNS
+
+_SAMPLES_DDL_COLS = ",\n                ".join(
+    ["hz REAL", "poll_ms REAL"]
+    + [f"{c['key']} {c['sql_type']}" for c in _SAMPLE_COLUMNS_SPEC]
+)
 
 _NUMERIC_SAMPLE_SET = frozenset(("hz", "poll_ms") + RAW_NUMERIC_COLUMNS)
 _TEXT_SAMPLE_SET = frozenset(RAW_TEXT_COLUMNS)
@@ -127,6 +76,12 @@ class SessionStore:
         self._conn.row_factory = sqlite3.Row
         self._session_starts: Dict[int, float] = {}
 
+        insert_cols = ("session_id", "ts", "elapsed_s") + SAMPLE_DATA_COLUMNS
+        placeholders = ", ".join("?" for _ in insert_cols)
+        self._insert_sample_sql = (
+            f"INSERT INTO samples ({', '.join(insert_cols)}) VALUES ({placeholders})"
+        )
+
         with self._lock:
             self._conn.execute("PRAGMA journal_mode=WAL;")
             self._conn.execute("PRAGMA foreign_keys=ON;")
@@ -135,7 +90,7 @@ class SessionStore:
 
     def _create_schema(self) -> None:
         self._conn.executescript(
-            """
+            f"""
             CREATE TABLE IF NOT EXISTS sessions (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 started_at REAL NOT NULL,
@@ -156,39 +111,7 @@ class SessionStore:
                 session_id INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
                 ts REAL NOT NULL,
                 elapsed_s REAL NOT NULL,
-                hz REAL,
-                poll_ms REAL,
-                rpm REAL,
-                speed REAL,
-                coolant_temp REAL,
-                throttle REAL,
-                accel_pedal REAL,
-                engine_load REAL,
-                intake_temp REAL,
-                map_kpa REAL,
-                baro_kpa REAL,
-                maf_gps REAL,
-                rail_pressure_kpa REAL,
-                timing_adv REAL,
-                stft REAL,
-                ltft REAL,
-                o2_b1s1 REAL,
-                o2_b1s1_stft REAL,
-                o2_b1s2 REAL,
-                o2_b1s2_stft REAL,
-                ctrl_mod_v REAL,
-                battery_v REAL,
-                equiv_ratio REAL,
-                cat_temp_b1s1 REAL,
-                ambient_temp REAL,
-                oil_temp REAL,
-                fuel_level_pct REAL,
-                fuel_status TEXT,
-                fuel_type TEXT,
-                run_time_s REAL,
-                mil_dist_km REAL,
-                warmups_since_clear REAL,
-                dist_since_clear_km REAL
+                {_SAMPLES_DDL_COLS}
             );
 
             CREATE INDEX IF NOT EXISTS idx_samples_session_ts ON samples(session_id, ts);
@@ -290,14 +213,8 @@ class SessionStore:
                 else:
                     values.append(None)
 
-            placeholders = ", ".join("?" for _ in range(len(values)))
-            col_names = ", ".join(("session_id", "ts", "elapsed_s") + SAMPLE_DATA_COLUMNS)
-
             with self._conn:
-                self._conn.execute(
-                    f"INSERT INTO samples ({col_names}) VALUES ({placeholders})",
-                    values,
-                )
+                self._conn.execute(self._insert_sample_sql, values)
                 self._conn.execute(
                     "UPDATE sessions SET sample_count = sample_count + 1 WHERE id = ?",
                     (session_id,),

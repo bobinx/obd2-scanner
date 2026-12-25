@@ -1,4 +1,6 @@
 import asyncio
+import re
+import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, AsyncIterator, Dict, List, Optional, Set
@@ -8,7 +10,8 @@ from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from obd_elm327 import (
+from obd import (
+    DERIVED_PIDS,
     OBD2Session,
     OBD_PIDS,
     VEHICLE_PROFILES,
@@ -20,42 +23,71 @@ from session_store import SessionStore
 BASE_DIR = Path(__file__).resolve().parent
 STATIC_DIR = BASE_DIR / "static"
 
-store = SessionStore(BASE_DIR / "logs" / "obd2_sessions.db")
-session = OBD2Session()
-ws_clients: Set[WebSocket] = set()
-poll_task: Optional[asyncio.Task] = None
-active_session_id: Optional[int] = None
-conn_lock = asyncio.Lock()
-_diag_lock = asyncio.Lock()
-_io_lock = asyncio.Lock()
-_poll_run = asyncio.Event()
-_poll_run.set()
+
+class AppState:
+    """Encapsulates mutable runtime state, locks, and active connections for the server."""
+
+    def __init__(self, db_path: Path) -> None:
+        self.store = SessionStore(db_path)
+        self.session = OBD2Session()
+        self.ws_clients: Set[WebSocket] = set()
+        self.poll_task: Optional[asyncio.Task] = None
+        self.active_session_id: Optional[int] = None
+        self.conn_lock = asyncio.Lock()
+        self._diag_lock = asyncio.Lock()
+        self._io_lock = asyncio.Lock()
+        self._poll_run = asyncio.Event()
+        self._poll_run.set()
+
+    @asynccontextmanager
+    async def pause_polling(self) -> AsyncIterator[None]:
+        async with self._diag_lock:
+            self._poll_run.clear()
+            try:
+                async with self._io_lock:
+                    yield
+            finally:
+                self._poll_run.set()
+
+    async def broadcast(self, payload: Dict[str, Any]) -> None:
+        dead: List[WebSocket] = []
+        for ws in list(self.ws_clients):
+            try:
+                await ws.send_json(payload)
+            except Exception:
+                dead.append(ws)
+        for ws in dead:
+            self.ws_clients.discard(ws)
+
+
+_state = AppState(BASE_DIR / "logs" / "obd2_sessions.db")
+# Module-level aliases kept for test compatibility (e.g. patch.object(server, "store", ...))
+store = _state.store
+session = _state.session
+
+
+def _active_store() -> SessionStore:
+    return store
+
+
+def _active_session() -> OBD2Session:
+    return session
 
 
 @asynccontextmanager
-async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
-    global active_session_id
+async def lifespan(app_inst: FastAPI) -> AsyncIterator[None]:
+    st: AppState = app_inst.state.obd
     try:
         yield
     finally:
-        if active_session_id is not None:
-            store.end_session(active_session_id, status="interrupted")
-            active_session_id = None
-        store.close()
+        if st.active_session_id is not None:
+            _active_store().end_session(st.active_session_id, status="interrupted")
+            st.active_session_id = None
+        _active_store().close()
 
 
 app = FastAPI(title="OBD2 Live Vehicle Monitor", lifespan=lifespan)
-
-
-@asynccontextmanager
-async def _pause_polling() -> AsyncIterator[None]:
-    async with _diag_lock:
-        _poll_run.clear()
-        try:
-            async with _io_lock:
-                yield
-        finally:
-            _poll_run.set()
+app.state.obd = _state
 
 
 class ConnectRequest(BaseModel):
@@ -74,73 +106,61 @@ class FuelConfigRequest(BaseModel):
     petrol_price_inr: float
 
 
-async def _broadcast(payload: Dict[str, Any]) -> None:
-    dead: List[WebSocket] = []
-    for ws in list(ws_clients):
-        try:
-            await ws.send_json(payload)
-        except Exception:
-            dead.append(ws)
-    for ws in dead:
-        ws_clients.discard(ws)
-
-
 async def _poll_loop() -> None:
-    import time
-    global active_session_id
-
+    st: AppState = app.state.obd
+    sess = _active_session()
     tick = 0
     last_t = time.monotonic()
     last_mil_state: Optional[tuple[bool, int]] = None
-    while session.is_connected:
+    while sess.is_connected:
         try:
-            await _poll_run.wait()
-            if not session.is_connected:
+            await st._poll_run.wait()
+            if not sess.is_connected:
                 break
-            async with _io_lock:
+            async with st._io_lock:
                 fast_only = (tick % 6) != 0
-                metrics = await session.poll_live(fast_only=fast_only)
+                metrics = await sess.poll_live(fast_only=fast_only)
             now = time.monotonic()
             dt = max(0.001, now - last_t)
             last_t = now
             metrics["hz"] = round(1.0 / dt, 1)
-            if active_session_id is not None:
-                store.record_sample(active_session_id, metrics)
-            await _broadcast(
+            if st.active_session_id is not None:
+                await asyncio.to_thread(_active_store().record_sample, st.active_session_id, metrics)
+            await st.broadcast(
                 {
                     "type": "telemetry",
-                    "status": session.status(),
+                    "status": sess.status(),
                     "metrics": metrics,
                 }
             )
             if tick == 5 or (tick > 0 and tick % 60 == 0):
-                await _poll_run.wait()
-                if not session.is_connected:
+                await st._poll_run.wait()
+                if not sess.is_connected:
                     break
                 dtcs = None
-                async with _io_lock:
-                    mil_status = await session.read_mil_status()
+                async with st._io_lock:
+                    mil_status = await sess.read_mil_status()
                     if mil_status is not None:
                         cur_state = (bool(mil_status["mil_on"]), int(mil_status["dtc_count"]))
                         if cur_state != last_mil_state:
                             last_mil_state = cur_state
-                            dtcs = await session.read_dtcs()
+                            dtcs = await sess.read_dtcs()
                 if dtcs is not None:
-                    await _broadcast({"type": "dtcs", "data": dtcs})
+                    await st.broadcast({"type": "dtcs", "data": dtcs})
             tick += 1
         except asyncio.CancelledError:
             break
         except ConnectionError as exc:
-            if active_session_id is not None:
-                store.end_session(active_session_id, status="interrupted")
-                active_session_id = None
-            session.last_error = str(exc)
-            await session.disconnect()
-            await _broadcast({"type": "error", "message": str(exc), "status": session.status()})
+            if st.active_session_id is not None:
+                _active_store().end_session(st.active_session_id, status="interrupted")
+                st.active_session_id = None
+            sess.last_error = str(exc)
+            await sess.disconnect()
+            await st.broadcast({"type": "error", "message": str(exc), "status": sess.status()})
             break
         except Exception as exc:
-            session.last_error = str(exc)
-            await _broadcast({"type": "error", "message": str(exc), "status": session.status()})
+            sess.last_error = str(exc)
+            await st.broadcast({"type": "error", "message": str(exc), "status": sess.status()})
             await asyncio.sleep(0.5)
         await asyncio.sleep(0.01)
 
@@ -148,6 +168,11 @@ async def _poll_loop() -> None:
 @app.get("/")
 async def index() -> FileResponse:
     return FileResponse(STATIC_DIR / "index.html")
+
+
+@app.get("/app.bundle.js")
+async def app_bundle() -> FileResponse:
+    return FileResponse(STATIC_DIR / "app.bundle.js", media_type="application/javascript")
 
 
 @app.get("/api/vehicles")
@@ -159,16 +184,7 @@ async def get_vehicles() -> Dict[str, Any]:
     pids = [
         {"pid": p.pid, "key": p.key, "label": p.label, "unit": p.unit}
         for p in OBD_PIDS
-    ] + [
-        {"pid": "CALC", "key": "boost_psi", "label": "Turbo Boost", "unit": "psi"},
-        {"pid": "ATRV", "key": "battery_v", "label": "Battery Voltage", "unit": "V"},
-        {"pid": "CALC", "key": "fuel_lph", "label": "Fuel Rate", "unit": "L/h"},
-        {"pid": "CALC", "key": "inst_kml", "label": "Instant Efficiency", "unit": "km/L"},
-        {"pid": "CALC", "key": "trip_km", "label": "Trip Distance", "unit": "km"},
-        {"pid": "CALC", "key": "trip_fuel_l", "label": "Fuel Used", "unit": "L"},
-        {"pid": "CALC", "key": "trip_avg_kml", "label": "Trip Avg Efficiency", "unit": "km/L"},
-        {"pid": "CALC", "key": "trip_cost_inr", "label": "Amount Spent", "unit": "₹"},
-    ]
+    ] + list(DERIVED_PIDS)
     return {"profiles": profiles, "pids": pids}
 
 
@@ -191,25 +207,27 @@ async def get_devices(scan_ble: bool = True) -> Dict[str, Any]:
 
 @app.get("/api/status")
 async def get_status() -> Dict[str, Any]:
-    return session.status()
+    return _active_session().status()
 
 
 @app.post("/api/connect")
 async def connect_adapter(req: ConnectRequest) -> Dict[str, Any]:
-    global poll_task, active_session_id
-    async with conn_lock:
-        if poll_task and not poll_task.done():
-            poll_task.cancel()
+    st: AppState = app.state.obd
+    sess = _active_session()
+    cur_store = _active_store()
+    async with st.conn_lock:
+        if st.poll_task and not st.poll_task.done():
+            st.poll_task.cancel()
             try:
-                await poll_task
+                await st.poll_task
             except asyncio.CancelledError:
                 pass
-        if active_session_id is not None:
-            store.end_session(active_session_id, status="completed")
-            active_session_id = None
+        if st.active_session_id is not None:
+            cur_store.end_session(st.active_session_id, status="completed")
+            st.active_session_id = None
 
         try:
-            status = await session.connect(
+            status = await sess.connect(
                 req.mode,
                 req.address,
                 req.baudrate,
@@ -220,7 +238,7 @@ async def connect_adapter(req: ConnectRequest) -> Dict[str, Any]:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
         profile = status.get("vehicle_profile") or {}
-        active_session_id = store.start_session(
+        st.active_session_id = cur_store.start_session(
             mode=str(status.get("mode", req.mode)),
             address=str(status.get("address", req.address)),
             vehicle=str(status.get("vehicle", req.vehicle)),
@@ -229,41 +247,44 @@ async def connect_adapter(req: ConnectRequest) -> Dict[str, Any]:
             protocol=str(status.get("protocol", "")),
             supported_pids=status.get("supported_pids", []),
         )
-        poll_task = asyncio.create_task(_poll_loop())
+        st.poll_task = asyncio.create_task(_poll_loop())
         return status
 
 
 @app.post("/api/disconnect")
 async def disconnect_adapter() -> Dict[str, Any]:
-    global poll_task, active_session_id
-    async with conn_lock:
-        if poll_task and not poll_task.done():
-            poll_task.cancel()
+    st: AppState = app.state.obd
+    sess = _active_session()
+    async with st.conn_lock:
+        if st.poll_task and not st.poll_task.done():
+            st.poll_task.cancel()
             try:
-                await poll_task
+                await st.poll_task
             except asyncio.CancelledError:
                 pass
-        await session.disconnect()
-        if active_session_id is not None:
-            store.end_session(active_session_id, status="completed")
-            active_session_id = None
-        return session.status()
+        await sess.disconnect()
+        if st.active_session_id is not None:
+            _active_store().end_session(st.active_session_id, status="completed")
+            st.active_session_id = None
+        return sess.status()
 
 
 @app.get("/api/dtcs")
 async def get_dtcs() -> Dict[str, Any]:
+    st: AppState = app.state.obd
     try:
-        async with _pause_polling():
-            return await session.read_dtcs()
+        async with st.pause_polling():
+            return await _active_session().read_dtcs()
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @app.post("/api/dtcs/clear")
 async def clear_dtcs() -> Dict[str, Any]:
+    st: AppState = app.state.obd
     try:
-        async with _pause_polling():
-            raw = await session.clear_dtcs()
+        async with st.pause_polling():
+            raw = await _active_session().clear_dtcs()
         return {"cleared": True, "raw": raw}
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -271,18 +292,17 @@ async def clear_dtcs() -> Dict[str, Any]:
 
 @app.get("/api/mode06")
 async def get_mode06() -> Dict[str, Any]:
+    st: AppState = app.state.obd
     try:
-        async with _pause_polling():
-            return await session.read_mode06()
+        async with st.pause_polling():
+            return await _active_session().read_mode06()
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @app.post("/api/raw")
 async def run_raw_command(req: RawCommandRequest) -> Dict[str, Any]:
-    import re
-    import time
-
+    st: AppState = app.state.obd
     cmd = req.cmd.strip().upper()
     safe_at = {"ATRV", "ATDP", "ATDPN", "ATI", "AT@1", "AT@2"}
     if cmd not in safe_at and not re.fullmatch(
@@ -295,7 +315,8 @@ async def run_raw_command(req: RawCommandRequest) -> Dict[str, Any]:
 
     t0 = time.monotonic()
     try:
-        raw = await session.send_raw(cmd)
+        async with st.pause_polling():
+            raw = await _active_session().send_raw(cmd)
         return {
             "cmd": cmd,
             "response": raw,
@@ -307,24 +328,25 @@ async def run_raw_command(req: RawCommandRequest) -> Dict[str, Any]:
 
 @app.post("/api/fuel_config")
 async def set_fuel_config(req: FuelConfigRequest) -> Dict[str, Any]:
-    session.petrol_price_inr = max(1.0, float(req.petrol_price_inr))
-    return {"petrol_price_inr": session.petrol_price_inr}
+    sess = _active_session()
+    sess.petrol_price_inr = max(1.0, float(req.petrol_price_inr))
+    return {"petrol_price_inr": sess.petrol_price_inr}
 
 
 @app.post("/api/trip/reset")
 async def reset_trip() -> Dict[str, Any]:
-    session.reset_trip()
+    _active_session().reset_trip()
     return {"reset": True}
 
 
 @app.get("/api/sessions")
 async def get_sessions() -> Dict[str, Any]:
-    return {"sessions": store.list_sessions()}
+    return {"sessions": _active_store().list_sessions()}
 
 
 @app.get("/api/sessions/{session_id}/export")
 async def export_session(session_id: int) -> Response:
-    exported = store.export_session_csv(session_id)
+    exported = _active_store().export_session_csv(session_id)
     if exported is None:
         raise HTTPException(status_code=404, detail="Session not found")
     filename, csv_text = exported
@@ -337,7 +359,7 @@ async def export_session(session_id: int) -> Response:
 
 @app.delete("/api/sessions/{session_id}")
 async def delete_session(session_id: int) -> Dict[str, Any]:
-    result = store.delete_session(session_id)
+    result = _active_store().delete_session(session_id)
     if result == "not_found":
         raise HTTPException(status_code=404, detail="Session not found")
     if result == "recording":
@@ -347,13 +369,14 @@ async def delete_session(session_id: int) -> Dict[str, Any]:
 
 @app.websocket("/ws/live")
 async def websocket_live(ws: WebSocket) -> None:
+    st: AppState = app.state.obd
     await ws.accept()
-    ws_clients.add(ws)
+    st.ws_clients.add(ws)
     try:
         await ws.send_json(
             {
                 "type": "status",
-                "status": session.status(),
+                "status": _active_session().status(),
             }
         )
         while True:
@@ -361,7 +384,7 @@ async def websocket_live(ws: WebSocket) -> None:
     except (WebSocketDisconnect, Exception):
         pass
     finally:
-        ws_clients.discard(ws)
+        st.ws_clients.discard(ws)
 
 
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")

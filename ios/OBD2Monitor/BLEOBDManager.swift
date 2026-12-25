@@ -10,7 +10,7 @@ struct DiscoveredBLEDevice {
 }
 
 @MainActor
-final class BLEOBDManager: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
+final class BLEOBDManager: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate, OBDTransport {
     static let candidateServices: [CBUUID] = [
         CBUUID(string: "0000FFF0-0000-1000-8000-00805F9B34FB"),
         CBUUID(string: "0000FFE0-0000-1000-8000-00805F9B34FB"),
@@ -158,6 +158,8 @@ final class BLEOBDManager: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
             }
         }
 
+        try Task.checkCancellation()
+
         guard let p = activePeripheral, let wc = writeChar, p.state == .connected else {
             throw NSError(domain: "BLEOBD", code: 3, userInfo: [NSLocalizedDescriptionKey: "BLE device is not connected"])
         }
@@ -165,25 +167,35 @@ final class BLEOBDManager: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
             throw NSError(domain: "BLEOBD", code: 10, userInfo: [NSLocalizedDescriptionKey: "Command contains non-ASCII characters"])
         }
 
-        return try await withCheckedThrowingContinuation { (cont: CheckedContinuation<String, Error>) in
-            self.rxBuffer.removeAll()
-            self.cmdCont = cont
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (cont: CheckedContinuation<String, Error>) in
+                if Task.isCancelled {
+                    cont.resume(throwing: CancellationError())
+                    return
+                }
+                self.rxBuffer.removeAll()
+                self.cmdCont = cont
 
-            let timer = DispatchSource.makeTimerSource(queue: .main)
-            timer.schedule(deadline: .now() + timeout)
-            timer.setEventHandler { [weak self] in
-                guard let self else { return }
-                let partial = Self.decodeRX(self.rxBuffer)
-                let msg = partial.isEmpty
-                    ? "OBD2 command '\(cmd)' timed out"
-                    : "OBD2 command '\(cmd)' timed out (partial: \(partial))"
-                self.finishCmd(with: .failure(NSError(domain: "BLEOBD", code: 11, userInfo: [NSLocalizedDescriptionKey: msg])))
+                let timer = DispatchSource.makeTimerSource(queue: .main)
+                timer.schedule(deadline: .now() + timeout)
+                timer.setEventHandler { [weak self] in
+                    guard let self else { return }
+                    let partial = Self.decodeRX(self.rxBuffer)
+                    let msg = partial.isEmpty
+                        ? "OBD2 command '\(cmd)' timed out"
+                        : "OBD2 command '\(cmd)' timed out (partial: \(partial))"
+                    self.finishCmd(with: .failure(NSError(domain: "BLEOBD", code: 11, userInfo: [NSLocalizedDescriptionKey: msg])))
+                }
+                self.cmdTimer = timer
+                timer.resume()
+
+                let writeType: CBCharacteristicWriteType = wc.properties.contains(.write) ? .withResponse : .withoutResponse
+                p.writeValue(payload, for: wc, type: writeType)
             }
-            self.cmdTimer = timer
-            timer.resume()
-
-            let writeType: CBCharacteristicWriteType = wc.properties.contains(.write) ? .withResponse : .withoutResponse
-            p.writeValue(payload, for: wc, type: writeType)
+        } onCancel: {
+            Task { @MainActor [weak self] in
+                self?.finishCmd(with: .failure(CancellationError()))
+            }
         }
     }
 

@@ -1,0 +1,346 @@
+import { SEVERITY_STYLES, normalizeSeverity } from "../domain/constants.js";
+import { BlockGauge } from "./BlockGauge.jsx";
+import { LiveChartsPanel } from "./LiveChartsPanel.jsx";
+import { MechanicWorkbench } from "./MechanicWorkbench.jsx";
+
+export function LiveView({
+  isMobileLandscape,
+  mobileTab,
+  liveSubTab,
+  onSelectLiveSubTab,
+  status,
+  connecting,
+  activeProfile,
+  metrics,
+  stats,
+  confirmedPetrolPrice,
+  driveScore,
+  perfTimer,
+  redFlags,
+  anomalies,
+  history,
+  chartPaused,
+  onToggleChartPaused,
+  customOpen,
+  onToggleCustomOpen,
+  customKeys,
+  onToggleCustomKey,
+  customNorm,
+  onToggleCustomNorm,
+  pidCatalog,
+  theme,
+  rightTab,
+  onSelectRightTab,
+  visiblePids,
+  showUnsupported,
+  onToggleShowUnsupported,
+  severityMap,
+  rawCmd,
+  rawLog,
+  onRawCmdChange,
+  onSendRaw,
+  onGoToGarage,
+  onConnectSim,
+  onResetTrip,
+  onResetPerfRun,
+}) {
+  const kpiCards = [
+    {
+      key: "rpm", label: "Engine RPM", unit: "rpm", fmt: (v) => Math.round(v), color: "text-sky-400",
+      min: 0, max: activeProfile.redline_rpm || 6500,
+      getColor: (pct) => (pct > 0.9 ? "bg-rose-500" : pct > 0.78 ? "bg-amber-400" : "bg-sky-400"),
+    },
+    {
+      key: "speed", label: "Speed", unit: "km/h", fmt: (v) => Math.round(v), color: "text-emerald-400",
+      min: 0, max: 160,
+      getColor: () => "bg-emerald-400",
+    },
+    ...(activeProfile.has_turbo
+      ? [{
+          key: "boost_psi", label: "Boost", unit: "psi", fmt: (v) => v.toFixed(1), color: "text-rose-400",
+          min: -10, max: activeProfile.specs?.max_boost_psi || 18,
+          getColor: (pct) => (pct > 0.85 ? "bg-rose-500" : pct > 0.65 ? "bg-amber-400" : "bg-rose-400"),
+        }]
+      : [{
+          key: "engine_load", label: "Load", unit: "%", fmt: (v) => Math.round(v), color: "text-rose-400",
+          min: 0, max: 100,
+          getColor: (pct) => (pct > 0.85 ? "bg-rose-500" : pct > 0.65 ? "bg-amber-400" : "bg-rose-400"),
+        }]),
+    {
+      key: "coolant_temp", label: "Coolant", unit: "°C", fmt: (v) => Math.round(v), color: "text-amber-400",
+      min: 40, max: 115,
+      getColor: (_, v) => (v > 103 ? "bg-rose-500" : v < 70 ? "bg-sky-400" : "bg-emerald-400"),
+    },
+    {
+      key: "battery_v", label: "Battery", unit: "V", fmt: (v) => v.toFixed(1), color: "text-purple-400",
+      min: 11.5, max: 15.0,
+      getColor: (_, v) => (v < 12.1 ? "bg-rose-500" : v > 14.7 ? "bg-amber-400" : v >= 13.0 && v <= 14.6 ? "bg-emerald-400" : "bg-sky-400"),
+    },
+    {
+      key: "fuel_lph", label: "Burn rate", unit: "L/h", fmt: (v) => v.toFixed(2), color: "text-cyan-400",
+      min: 0, max: 12,
+      getColor: (pct) => (pct > 0.8 ? "bg-rose-500" : pct > 0.5 ? "bg-amber-400" : "bg-cyan-400"),
+    },
+  ];
+
+  return (
+    <>
+      <div className={`${isMobileLandscape || mobileTab === "live" ? "block" : "hidden"} lg:block space-y-3 md:space-y-4`}>
+        {!status.connected && (
+          <div className="bg-sky-950/50 border border-sky-700/60 rounded-xl p-2.5 md:p-3 flex flex-wrap items-center justify-between gap-2">
+            <div className="text-xs text-sky-100 min-w-0">
+              <span className="font-semibold text-white">{activeProfile.name}</span>
+              <span className="text-sky-200/80"> · Connect Adapter / Try Demo</span>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={onGoToGarage}
+                className="lg:hidden bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-100 text-xs font-semibold px-3 py-1.5 rounded-lg min-h-[34px]"
+              >
+                Connect Adapter
+              </button>
+              <button
+                type="button"
+                onClick={onConnectSim}
+                disabled={connecting}
+                className="bg-sky-700 hover:bg-sky-600 text-white text-xs font-semibold px-3 py-1.5 rounded-lg min-h-[34px] disabled:opacity-40"
+              >
+                Try Demo
+              </button>
+            </div>
+          </div>
+        )}
+
+        <div role="tablist" aria-label="Live views" className={`${isMobileLandscape ? "hidden" : "lg:hidden"} grid grid-cols-3 gap-1 bg-panel border border-borderc rounded-xl p-1`}>
+          {[
+            { id: "overview", label: "Overview" },
+            { id: "charts", label: "Charts" },
+            { id: "mechanic", label: redFlags.length + anomalies.length > 0 ? `Mechanic·${redFlags.length + anomalies.length}` : "Mechanic" },
+          ].map((st) => (
+            <button
+              key={st.id}
+              role="tab"
+              aria-selected={liveSubTab === st.id}
+              onClick={() => onSelectLiveSubTab(st.id)}
+              className={`py-1 text-[11px] rounded-lg font-semibold transition ${
+                liveSubTab === st.id ? "bg-sky-800 text-white" : "text-slate-400 hover:text-slate-200"
+              }`}
+            >
+              {st.label}
+            </button>
+          ))}
+        </div>
+
+        <div className={`${isMobileLandscape || liveSubTab === "overview" ? "block" : "hidden"} lg:block space-y-3 md:space-y-4`}>
+          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-2.5 md:gap-3">
+            {kpiCards.map((k) => {
+              const val = metrics[k.key];
+              const st = stats[k.key];
+              return (
+                <div key={k.key} className="bg-panel border border-borderc rounded-xl p-3">
+                  <div className="text-[11px] text-slate-400">{k.label}</div>
+                  <div className={`text-xl md:text-2xl font-bold font-mono mt-0.5 ${k.color}`}>
+                    {val != null ? k.fmt(val) : "--"} <span className="text-[11px] font-normal text-slate-400">{k.unit}</span>
+                  </div>
+                  <BlockGauge value={val} min={k.min} max={k.max} segments={10} getColor={k.getColor} />
+                  <div className="text-[10px] font-mono text-slate-400 mt-1">
+                    {st ? `min ${k.fmt(st.min)} / max ${k.fmt(st.max)}` : "min -- / max --"}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="bg-panel border border-borderc rounded-xl p-3.5 space-y-3">
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-3 items-center">
+              <div>
+                <div className="text-[11px] text-slate-400">Fuel economy</div>
+                <div className="text-lg md:text-xl font-bold font-mono text-emerald-400">
+                  {metrics.inst_kml != null ? metrics.inst_kml.toFixed(1) : "--"} <span className="text-xs font-normal text-slate-400">km/L</span>
+                </div>
+                <div className="text-[11px] font-mono text-slate-400">
+                  avg {metrics.trip_avg_kml != null ? metrics.trip_avg_kml.toFixed(1) : "--"} km/L
+                </div>
+              </div>
+              <div>
+                <div className="text-[11px] text-slate-400">Distance</div>
+                <div className="text-lg md:text-xl font-bold font-mono text-sky-400">
+                  {metrics.trip_km != null ? metrics.trip_km.toFixed(2) : "0.00"} <span className="text-xs font-normal text-slate-400">km</span>
+                </div>
+                <div className="text-[11px] font-mono text-slate-400">
+                  used {metrics.trip_fuel_l != null ? metrics.trip_fuel_l.toFixed(3) : "0.000"} L
+                </div>
+              </div>
+              <div>
+                <div className="text-[11px] text-slate-400">Fuel cost</div>
+                <div className="text-lg md:text-xl font-bold font-mono text-rose-400">
+                  ₹ {metrics.trip_cost_inr != null ? metrics.trip_cost_inr.toFixed(2) : "0.00"}
+                </div>
+                <div className="text-[11px] font-mono text-slate-400">at ₹{confirmedPetrolPrice}/L</div>
+              </div>
+              <div className="min-w-[110px]">
+                <div className="text-[11px] text-slate-400">Fuel level</div>
+                <div className={`text-lg md:text-xl font-bold font-mono ${
+                  metrics.fuel_level_pct == null
+                    ? "text-slate-400"
+                    : metrics.fuel_level_pct < 15
+                      ? "text-rose-400"
+                      : metrics.fuel_level_pct < 25
+                        ? "text-amber-400"
+                        : "text-emerald-400"
+                }`}>
+                  {metrics.fuel_level_pct != null ? Math.round(metrics.fuel_level_pct) : "--"}
+                  {metrics.fuel_level_pct != null && <span className="text-xs font-normal text-slate-400"> %</span>}
+                </div>
+                <BlockGauge
+                  value={metrics.fuel_level_pct}
+                  min={0}
+                  max={100}
+                  segments={10}
+                  getColor={(_, v) => (v < 15 ? "bg-rose-500" : v < 25 ? "bg-amber-400" : "bg-emerald-400")}
+                />
+                {metrics.fuel_level_pct == null && (
+                  <div className="text-[10px] font-mono text-slate-400 mt-1">N/A</div>
+                )}
+              </div>
+            </div>
+
+            <div className="pt-3 border-t border-borderc flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <div className="text-[11px] text-slate-400">Driving score</div>
+                <div className="flex items-baseline gap-2 mt-0.5">
+                  <span className="text-xl font-bold font-mono text-white">{driveScore.score}</span>
+                  <span className="text-xs text-slate-400">/ 100</span>
+                  <span className={`px-2 py-0.5 rounded text-[11px] font-semibold border ${
+                    driveScore.score >= 90
+                      ? "bg-amber-950/70 border-amber-500 text-amber-300"
+                      : driveScore.score >= 75
+                        ? "bg-slate-800 border-slate-400 text-slate-200"
+                        : driveScore.score >= 60
+                          ? "bg-orange-950/70 border-orange-600 text-orange-300"
+                          : "bg-rose-950/70 border-rose-700 text-rose-300"
+                  }`}>
+                    {driveScore.score >= 90 ? "Gold" : driveScore.score >= 75 ? "Silver" : driveScore.score >= 60 ? "Bronze" : "Needs work"}
+                  </span>
+                </div>
+                <div className="text-[11px] font-mono text-slate-400 mt-0.5">
+                  Smoothness {driveScore.smoothness} · Eco {driveScore.eco}
+                </div>
+              </div>
+              <div className="flex flex-wrap gap-x-4 gap-y-1 text-[11px] font-mono text-slate-400">
+                <div>Harsh accel: <span className="text-slate-200">{driveScore.harshAccel}</span></div>
+                <div>Hard brake: <span className="text-slate-200">{driveScore.hardBrake}</span></div>
+                <div>High RPM: <span className="text-slate-200">{driveScore.highRpm}</span></div>
+              </div>
+            </div>
+
+            <div className="pt-2 border-t border-borderc flex justify-end">
+              <button
+                onClick={onResetTrip}
+                className="w-full lg:w-auto bg-slate-800 hover:bg-slate-700 border border-slate-600 rounded-lg px-4 py-2 text-xs text-slate-200 min-h-[38px]"
+              >
+                Reset trip
+              </button>
+            </div>
+          </div>
+
+          <div className="bg-panel border border-borderc rounded-xl p-3.5 flex items-center justify-between gap-3">
+            <div>
+              <div className="text-xs text-slate-400">Acceleration timer</div>
+              <div className="flex gap-6 mt-1 font-mono">
+                <div>
+                  <div className="text-[11px] text-slate-400">0–60 km/h</div>
+                  <div className="text-xl font-bold text-sky-400">
+                    {(perfTimer.t60 ?? (perfTimer.state === "running" ? null : perfTimer.lastT60)) != null
+                      ? `${(perfTimer.t60 ?? perfTimer.lastT60).toFixed(2)}s`
+                      : "--"}
+                  </div>
+                  {perfTimer.best60 != null && <div className="text-[10px] text-slate-400">Best {perfTimer.best60.toFixed(2)}s</div>}
+                </div>
+                <div>
+                  <div className="text-[11px] text-slate-400">0–100 km/h</div>
+                  <div className="text-xl font-bold text-emerald-400">
+                    {(perfTimer.t100 ?? (perfTimer.state === "running" ? null : perfTimer.lastT100)) != null
+                      ? `${(perfTimer.t100 ?? perfTimer.lastT100).toFixed(2)}s`
+                      : "--"}
+                  </div>
+                  {perfTimer.best100 != null && <div className="text-[10px] text-slate-400">Best {perfTimer.best100.toFixed(2)}s</div>}
+                </div>
+              </div>
+              <div className="text-[11px] font-mono text-slate-400 mt-1">
+                State: {perfTimer.state} (arms at 0 km/h)
+              </div>
+            </div>
+            <button
+              onClick={onResetPerfRun}
+              className="bg-slate-800 hover:bg-slate-700 border border-slate-600 rounded-lg px-3 py-2 text-xs text-slate-200 min-h-[38px]"
+            >
+              Reset run
+            </button>
+          </div>
+
+          {redFlags.length > 0 && (
+            <div className={`bg-panel border rounded-xl p-3.5 space-y-2 ${redFlags.some((f) => normalizeSeverity(f.severity) === "error") ? "border-rose-700/70" : "border-amber-700/60"}`}>
+              <div className="flex items-center justify-between">
+                <span className={`text-xs font-semibold ${redFlags.some((f) => normalizeSeverity(f.severity) === "error") ? "text-rose-300" : "text-amber-300"}`}>
+                  Out-of-normal readings detected ({redFlags.length})
+                </span>
+              </div>
+              <div className="space-y-2">
+                {redFlags.map((f, idx) => (
+                  <div
+                    key={idx}
+                    className={`rounded-lg p-2.5 border text-xs flex items-start justify-between gap-2 ${SEVERITY_STYLES[normalizeSeverity(f.severity)] || SEVERITY_STYLES.warn}`}
+                  >
+                    <div className="min-w-0">
+                      <div className="font-semibold">{f.title}</div>
+                      <div className="text-[11px] opacity-90 mt-0.5">{f.description}</div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+
+      <div className={`${!isMobileLandscape && mobileTab === "live" ? "grid" : "hidden"} lg:grid grid-cols-1 lg:grid-cols-12 gap-4 items-start`}>
+        <LiveChartsPanel
+          liveSubTab={liveSubTab}
+          history={history}
+          chartPaused={chartPaused}
+          onToggleChartPaused={onToggleChartPaused}
+          customOpen={customOpen}
+          onToggleCustomOpen={onToggleCustomOpen}
+          customKeys={customKeys}
+          onToggleCustomKey={onToggleCustomKey}
+          customNorm={customNorm}
+          onToggleCustomNorm={onToggleCustomNorm}
+          pidCatalog={pidCatalog}
+          activeProfile={activeProfile}
+          theme={theme}
+        />
+
+        <MechanicWorkbench
+          liveSubTab={liveSubTab}
+          rightTab={rightTab}
+          onSelectRightTab={onSelectRightTab}
+          visiblePids={visiblePids}
+          showUnsupported={showUnsupported}
+          onToggleShowUnsupported={onToggleShowUnsupported}
+          metrics={metrics}
+          stats={stats}
+          severityMap={severityMap}
+          activeProfile={activeProfile}
+          redFlags={redFlags}
+          anomalies={anomalies}
+          rawCmd={rawCmd}
+          rawLog={rawLog}
+          onRawCmdChange={onRawCmdChange}
+          onSendRaw={onSendRaw}
+        />
+      </div>
+    </>
+  );
+}

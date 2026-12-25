@@ -19,13 +19,24 @@ final class WebBridge: NSObject, WKScriptMessageHandler {
     override init() {
         super.init()
         session.ble.onUnexpectedDisconnect = { [weak self] msg in
-            guard let self else { return }
-            self.shouldResumePolling = false
-            self.stopPolling()
-            self.closeActiveSession(status: "interrupted")
-            self.session.disconnect()
-            self.pushJS(payload: ["type": "error", "message": msg, "status": self.session.statusDict()])
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                await self.withCommandLock {
+                    self.shouldResumePolling = false
+                    await self.stopPollingAndWait()
+                    self.closeActiveSession(status: "interrupted")
+                    self.session.disconnect()
+                }
+                self.pushJS(payload: ["type": "error", "message": msg, "status": self.session.statusDict()])
+            }
         }
+    }
+
+    func disconnect() {
+        shouldResumePolling = false
+        stopPolling()
+        closeActiveSession(status: "completed")
+        session.disconnect()
     }
 
     func attach(to webView: WKWebView) {
@@ -56,7 +67,16 @@ final class WebBridge: NSObject, WKScriptMessageHandler {
               return new Promise((resolve, reject) => {
                 const id = reqId++;
                 pending.set(id, { resolve, reject });
-                const body = init && init.body ? JSON.parse(init.body) : {};
+                let body = {};
+                if (init && init.body) {
+                  try {
+                    Object.assign(body, JSON.parse(init.body));
+                  } catch (e) {
+                    pending.delete(id);
+                    reject(e);
+                    return;
+                  }
+                }
                 window.webkit.messageHandlers.obdBridge.postMessage({
                   id,
                   method: (init && init.method) || 'GET',
@@ -111,13 +131,7 @@ final class WebBridge: NSObject, WKScriptMessageHandler {
 
         switch basePath {
         case "/api/vehicles":
-            let profilesDict = ELM327Session.profiles.mapValues { p -> [String: Any] in
-                [
-                    "id": p.id, "name": p.name, "displacement_l": p.displacement_l,
-                    "max_rpm": p.max_rpm, "redline_rpm": p.redline_rpm, "max_speed": p.max_speed,
-                    "has_turbo": p.has_turbo, "specs": p.specs, "fast_keys": p.fast_keys, "preferred_keys": p.preferred_keys,
-                ]
-            }
+            let profilesDict = ELM327Session.profiles.mapValues { $0.toDictionary() }
             let pidsArr = ELM327Session.pidCatalog.map { ["pid": $0.pid, "key": $0.key, "label": $0.label, "unit": $0.unit] }
             resolveJS(id: id, status: 200, data: ["profiles": profilesDict, "pids": pidsArr])
 
@@ -282,7 +296,7 @@ final class WebBridge: NSObject, WKScriptMessageHandler {
                 let fileURL = FileManager.default.temporaryDirectory.appendingPathComponent(exported.filename)
                 do {
                     try exported.csv.write(to: fileURL, atomically: true, encoding: .utf8)
-                    presentShareItems([fileURL])
+                    presentShareItems([fileURL], cleanupURL: fileURL)
                     resolveJS(id: id, status: 200, data: ["shared": true, "filename": exported.filename])
                 } catch {
                     resolveJS(id: id, status: 500, data: ["detail": error.localizedDescription])
@@ -318,10 +332,18 @@ final class WebBridge: NSObject, WKScriptMessageHandler {
     }
 
     @MainActor
-    private func presentShareItems(_ items: [Any]) {
+    private func presentShareItems(_ items: [Any], cleanupURL: URL? = nil) {
         guard let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene,
-              let root = scene.windows.first(where: { $0.isKeyWindow })?.rootViewController else { return }
+              let root = scene.windows.first(where: { $0.isKeyWindow })?.rootViewController else {
+            if let cleanupURL { try? FileManager.default.removeItem(at: cleanupURL) }
+            return
+        }
         let vc = UIActivityViewController(activityItems: items, applicationActivities: nil)
+        if let cleanupURL {
+            vc.completionWithItemsHandler = { _, _, _, _ in
+                try? FileManager.default.removeItem(at: cleanupURL)
+            }
+        }
         if let pop = vc.popoverPresentationController {
             pop.sourceView = root.view
             pop.sourceRect = CGRect(x: root.view.bounds.midX, y: 80, width: 0, height: 0)
