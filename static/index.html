@@ -962,282 +962,317 @@
       };
     }
 
-    function evaluateHealthPassport(mode, { status, metrics, dtcData, mode06Data, profile }) {
+    function evaluateHealthPassport({ status, metrics, dtcData, mode06Data, profile }) {
       const hasLive = Boolean(status?.connected) || Object.keys(metrics || {}).length > 0;
       const hasScan = Boolean(dtcData) || Boolean(mode06Data);
       if (!hasLive && !hasScan) {
         return {
           verdict: "WAITING FOR DATA",
           badgeCls: "bg-slate-800 border-slate-600 text-slate-300",
-          summary: "Connect to a vehicle or run a Demo scan to evaluate health passport checks.",
+          summary: "Connect to a vehicle or run a Demo scan to evaluate vehicle health checks.",
+          groups: [],
           checks: [],
         };
       }
 
-      const checks = [];
       const sp = profile?.specs || {};
       const trimLim = sp.fuel_trim_warn_pct ?? 10;
+      const coolantMax = sp.coolant_max ?? 102;
+      const coolantMin = sp.coolant_normal_min ?? 75;
 
-      if (mode === "used_car") {
-        // 1. Code-clear tamper (0131 / 0130 + readiness)
-        const dist = dtcData?.dist_since_clear_km ?? metrics?.dist_since_clear_km;
-        const warm = dtcData?.warmups_since_clear ?? metrics?.warmups_since_clear;
-        const monitors = dtcData?.monitors || [];
-        const incompleteCount = monitors.filter((m) => !m.ready).length;
-        if (dist != null && dist < 50 && incompleteCount > 0) {
-          checks.push({
-            label: "Code-Clear Tamper (0131)",
-            status: "RED FLAG",
-            detail: `${dist} km since clear with ${incompleteCount} incomplete readiness monitor(s) — codes may have been cleared right before sale.`,
-          });
-        } else if (dist != null && dist < 50) {
-          checks.push({
-            label: "Code-Clear Tamper (0131)",
-            status: "CAUTION",
-            detail: `Only ${dist} km (${warm ?? "?"} warm-ups) since last code clear. Drive 50+ km to confirm no hidden faults return.`,
-          });
-        } else if (dist != null) {
-          checks.push({
-            label: "Code-Clear Tamper (0131)",
-            status: "PASS",
-            detail: `${dist} km and ${warm ?? "?"} warm-up(s) since last code clear.`,
-          });
-        } else {
-          checks.push({
-            label: "Code-Clear Tamper (0131)",
-            status: "CAUTION",
-            detail: "Tap Read codes (safe) below to inspect 0131 distance since clear and readiness.",
-          });
-        }
-
-        // 2. Stored / Pending / Permanent DTCs & MIL
-        const stored = dtcData?.dtcs || [];
-        const pending = dtcData?.pending_dtcs || [];
-        const perm = dtcData?.permanent_dtcs || [];
-        if (dtcData?.mil_on || stored.length > 0 || perm.length > 0) {
-          const all = [...new Set([...stored, ...perm])];
-          checks.push({
-            label: "Fault Codes (03 / 0A / MIL)",
-            status: "RED FLAG",
-            detail: `${dtcData?.mil_on ? "MIL ON · " : ""}${all.length ? all.join(", ") : "Active fault(s) present"}.`,
-          });
-        } else if (pending.length > 0) {
-          checks.push({
-            label: "Fault Codes (07 Pending)",
-            status: "CAUTION",
-            detail: `Pending DTC(s): ${pending.join(", ")}.`,
-          });
-        } else if (dtcData) {
-          checks.push({
-            label: "Fault Codes (03 / 07 / 0A)",
-            status: "PASS",
-            detail: "MIL OFF · 0 stored, 0 pending, 0 permanent DTCs.",
-          });
-        } else {
-          checks.push({
-            label: "Fault Codes (03 / 07 / 0A)",
-            status: "CAUTION",
-            detail: "Fault codes not scanned yet — tap Read codes (safe) below.",
-          });
-        }
-
-        // 3. Mode 06 On-Board Self-Tests
-        const m6Tests = Array.isArray(mode06Data) ? mode06Data : (mode06Data?.tests || []);
-        const m6Failed = m6Tests.filter((t) => t.passed === false || t.status === "fail");
-        const m6Passed = m6Tests.filter((t) => t.passed === true || t.status === "pass");
-        if (m6Failed.length > 0) {
-          checks.push({
-            label: "Mode 06 Component Tests",
-            status: "RED FLAG",
-            detail: `${m6Failed.length} test(s) failed (${m6Failed.map((t) => `${t.mid || ""}/${t.tid || "?"}`).slice(0, 3).join(", ")}).`,
-          });
-        } else if (mode06Data?.status === "unsupported") {
-          checks.push({
-            label: "Mode 06 Component Tests",
-            status: "PASS",
-            detail: `Mode 06 not supported by this ECU${mode06Data.nrc ? ` (NRC ${mode06Data.nrc})` : ""}.`,
-          });
-        } else if (m6Tests.length > 0) {
-          checks.push({
-            label: "Mode 06 Component Tests",
-            status: "PASS",
-            detail: `${m6Passed.length} passed, 0 failed across ${m6Tests.length} test(s).`,
-          });
-        } else {
-          checks.push({
-            label: "Mode 06 Component Tests",
-            status: "CAUTION",
-            detail: "Mode 06 not run yet — tap Mode 06 On-Board Tests below.",
-          });
-        }
-
-        // 4. 12V Charging / Resting Voltage
-        const volt = metrics?.ctrl_mod_v ?? metrics?.battery_v;
-        const rpm = metrics?.rpm;
-        if (volt == null) {
-          checks.push({
-            label: "12V Battery & Alternator",
-            status: "CAUTION",
-            detail: "Waiting for 12V voltage reading.",
-          });
-        } else if ((rpm != null && rpm > 400 && (volt < 13.0 || volt > 15.0)) || volt < 11.8) {
-          checks.push({
-            label: "12V Battery & Alternator",
-            status: "RED FLAG",
-            detail: `${volt.toFixed(2)} V${rpm > 400 ? " while running (expected 13.5–14.8 V)" : " resting (low battery)"}.`,
-          });
-        } else if (rpm != null && rpm > 400 && volt < 13.4) {
-          checks.push({
-            label: "12V Battery & Alternator",
-            status: "CAUTION",
-            detail: `${volt.toFixed(2)} V while running — marginal alternator output.`,
-          });
-        } else {
-          checks.push({
-            label: "12V Battery & Alternator",
-            status: "PASS",
-            detail: `${volt.toFixed(2)} V${rpm > 400 ? " (charging normal)" : " (resting normal)"}.`,
-          });
-        }
+      // Group 1: Tamper & Faults
+      const tamperFaultChecks = [];
+      const dist = dtcData?.dist_since_clear_km ?? metrics?.dist_since_clear_km;
+      const warm = dtcData?.warmups_since_clear ?? metrics?.warmups_since_clear;
+      const monitors = dtcData?.monitors || [];
+      const incompleteCount = monitors.filter((m) => !m.ready).length;
+      if (dist != null && dist < 50 && incompleteCount > 0) {
+        tamperFaultChecks.push({
+          label: "Code-Clear Tamper (0131)",
+          status: "RED FLAG",
+          detail: `${dist} km since clear with ${incompleteCount} incomplete readiness monitor(s) — codes may have been cleared right before sale.`,
+        });
+      } else if (dist != null && dist < 50) {
+        tamperFaultChecks.push({
+          label: "Code-Clear Tamper (0131)",
+          status: "CAUTION",
+          detail: `Only ${dist} km (${warm ?? "?"} warm-ups) since last code clear. Drive 50+ km to confirm no hidden faults return.`,
+        });
+      } else if (dist != null) {
+        tamperFaultChecks.push({
+          label: "Code-Clear Tamper (0131)",
+          status: "PASS",
+          detail: `${dist} km and ${warm ?? "?"} warm-up(s) since last code clear.`,
+        });
       } else {
-        // PUC Readiness
-        // 1. Catalyst Readiness (0101)
-        const monitors = dtcData?.monitors || [];
-        const catMon = monitors.find((m) => /cat/i.test(m.name || ""));
-        if (!dtcData) {
-          checks.push({
-            label: "Catalyst Readiness (0101)",
-            status: "CAUTION",
-            detail: "Tap Read codes (safe) below to verify 0101 Catalyst monitor.",
-          });
-        } else if (!catMon) {
-          checks.push({
-            label: "Catalyst Readiness (0101)",
-            status: "PASS",
-            detail: "Catalyst monitor not listed / N/A on this ECU.",
-          });
-        } else if (catMon.ready) {
-          checks.push({
-            label: "Catalyst Readiness (0101)",
-            status: "PASS",
-            detail: `${catMon.name}: Ready.`,
-          });
-        } else {
-          checks.push({
-            label: "Catalyst Readiness (0101)",
-            status: "RED FLAG",
-            detail: `${catMon.name}: Incomplete — complete a drive cycle before PUC test.`,
-          });
-        }
+        tamperFaultChecks.push({
+          label: "Code-Clear Tamper (0131)",
+          status: "CAUTION",
+          detail: "Tap Read codes (safe) below to inspect 0131 distance since clear and readiness.",
+        });
+      }
 
-        // 2. Closed-Loop Fuel (0103)
-        if (metrics?.fuel_status == null) {
-          checks.push({
-            label: "Closed-Loop Fuel (0103)",
-            status: "CAUTION",
-            detail: "Waiting for 0103 fuel system status.",
-          });
-        } else if (isClosedLoopFuel(metrics)) {
-          checks.push({
-            label: "Closed-Loop Fuel (0103)",
-            status: "PASS",
-            detail: `${metrics.fuel_status}.`,
-          });
-        } else {
-          checks.push({
-            label: "Closed-Loop Fuel (0103)",
-            status: "CAUTION",
-            detail: `${metrics.fuel_status} — warm engine to operating temp for closed-loop lambda control.`,
-          });
-        }
+      const stored = dtcData?.dtcs || [];
+      const pending = dtcData?.pending_dtcs || [];
+      const perm = dtcData?.permanent_dtcs || [];
+      if (dtcData?.mil_on || stored.length > 0 || perm.length > 0) {
+        const all = [...new Set([...stored, ...perm])];
+        tamperFaultChecks.push({
+          label: "Fault Codes (03 / 0A / MIL)",
+          status: "RED FLAG",
+          detail: `${dtcData?.mil_on ? "MIL ON · " : ""}${all.length ? all.join(", ") : "Active fault(s) present"}.`,
+        });
+      } else if (pending.length > 0) {
+        tamperFaultChecks.push({
+          label: "Fault Codes (07 Pending)",
+          status: "CAUTION",
+          detail: `Pending DTC(s): ${pending.join(", ")}.`,
+        });
+      } else if (dtcData) {
+        tamperFaultChecks.push({
+          label: "Fault Codes (03 / 07 / 0A)",
+          status: "PASS",
+          detail: "MIL OFF · 0 stored, 0 pending, 0 permanent DTCs.",
+        });
+      } else {
+        tamperFaultChecks.push({
+          label: "Fault Codes (03 / 07 / 0A)",
+          status: "CAUTION",
+          detail: "Fault codes not scanned yet — tap Read codes (safe) below.",
+        });
+      }
 
-        // 3. Catalyst Temp (013C)
-        const catT = metrics?.cat_temp_b1s1;
-        if (catT == null) {
-          checks.push({
-            label: "Catalyst Temp (013C)",
-            status: "CAUTION",
-            detail: "013C not reported by ECU yet.",
-          });
-        } else if (catT > 900) {
-          checks.push({
-            label: "Catalyst Temp (013C)",
-            status: "RED FLAG",
-            detail: `${Math.round(catT)} °C — catalyst over-temperature.`,
-          });
-        } else if (catT < 350) {
-          checks.push({
-            label: "Catalyst Temp (013C)",
-            status: "CAUTION",
-            detail: `${Math.round(catT)} °C — catalyst not yet at light-off (≥350 °C).`,
-          });
-        } else {
-          checks.push({
-            label: "Catalyst Temp (013C)",
-            status: "PASS",
-            detail: `${Math.round(catT)} °C — active light-off range.`,
-          });
-        }
+      const m6Tests = Array.isArray(mode06Data) ? mode06Data : (mode06Data?.tests || []);
+      const m6Failed = m6Tests.filter((t) => t.passed === false || t.status === "fail");
+      const m6Passed = m6Tests.filter((t) => t.passed === true || t.status === "pass");
+      if (m6Failed.length > 0) {
+        tamperFaultChecks.push({
+          label: "Mode 06 Component Tests",
+          status: "RED FLAG",
+          detail: `${m6Failed.length} test(s) failed (${m6Failed.map((t) => `${t.mid || ""}/${t.tid || "?"}`).slice(0, 3).join(", ")}).`,
+        });
+      } else if (mode06Data?.status === "unsupported") {
+        tamperFaultChecks.push({
+          label: "Mode 06 Component Tests",
+          status: "PASS",
+          detail: `Mode 06 not supported by this ECU${mode06Data.nrc ? ` (NRC ${mode06Data.nrc})` : ""}.`,
+        });
+      } else if (m6Tests.length > 0) {
+        tamperFaultChecks.push({
+          label: "Mode 06 Component Tests",
+          status: "PASS",
+          detail: `${m6Passed.length} passed, 0 failed across ${m6Tests.length} test(s).`,
+        });
+      } else {
+        tamperFaultChecks.push({
+          label: "Mode 06 Component Tests",
+          status: "CAUTION",
+          detail: "Mode 06 not run yet — tap Mode 06 On-Board Tests below.",
+        });
+      }
 
-        // 4. Fuel Trims (STFT / LTFT)
-        const stft = metrics?.stft;
-        const ltft = metrics?.ltft;
-        if (stft == null && ltft == null) {
-          checks.push({
-            label: "Fuel Trims (STFT / LTFT)",
-            status: "CAUTION",
-            detail: "Waiting for STFT / LTFT readings.",
-          });
-        } else if ((ltft != null && Math.abs(ltft) > 20) || (stft != null && Math.abs(stft) > 20)) {
-          checks.push({
-            label: "Fuel Trims (STFT / LTFT)",
-            status: "RED FLAG",
-            detail: `STFT ${stft != null ? stft.toFixed(1) + "%" : "--"} · LTFT ${ltft != null ? ltft.toFixed(1) + "%" : "--"} (severe mixture fault >±20%).`,
-          });
-        } else if ((ltft != null && Math.abs(ltft) > trimLim) || (stft != null && Math.abs(stft) > trimLim)) {
-          checks.push({
-            label: "Fuel Trims (STFT / LTFT)",
-            status: "CAUTION",
-            detail: `STFT ${stft != null ? stft.toFixed(1) + "%" : "--"} · LTFT ${ltft != null ? ltft.toFixed(1) + "%" : "--"} (elevated >±${trimLim}%).`,
-          });
-        } else {
-          checks.push({
-            label: "Fuel Trims (STFT / LTFT)",
-            status: "PASS",
-            detail: `STFT ${stft != null ? stft.toFixed(1) + "%" : "--"} · LTFT ${ltft != null ? ltft.toFixed(1) + "%" : "--"} (within ±${trimLim}%).`,
-          });
-        }
+      // Group 2: Emissions & PUC
+      const emissionsChecks = [];
+      const catMon = monitors.find((m) => /cat/i.test(m.name || ""));
+      if (!dtcData) {
+        emissionsChecks.push({
+          label: "Catalyst Readiness (0101)",
+          status: "CAUTION",
+          detail: "Tap Read codes (safe) below to verify 0101 Catalyst monitor.",
+        });
+      } else if (!catMon) {
+        emissionsChecks.push({
+          label: "Catalyst Readiness (0101)",
+          status: "PASS",
+          detail: "Catalyst monitor not listed / N/A on this ECU.",
+        });
+      } else if (catMon.ready) {
+        emissionsChecks.push({
+          label: "Catalyst Readiness (0101)",
+          status: "PASS",
+          detail: `${catMon.name}: Ready.`,
+        });
+      } else {
+        emissionsChecks.push({
+          label: "Catalyst Readiness (0101)",
+          status: "RED FLAG",
+          detail: `${catMon.name}: Incomplete — complete a drive cycle before PUC test.`,
+        });
+      }
 
-        // 5. O2 B1S1 + O2 B1S2 (with 0115 >= 1.26 V single-O2 calibration note)
-        const o1 = metrics?.o2_b1s1;
-        const o2 = metrics?.o2_b1s2;
-        if (o1 == null && o2 == null) {
-          checks.push({
+      if (metrics?.fuel_status == null) {
+        emissionsChecks.push({
+          label: "Closed-Loop Fuel (0103)",
+          status: "CAUTION",
+          detail: "Waiting for 0103 fuel system status.",
+        });
+      } else if (isClosedLoopFuel(metrics)) {
+        emissionsChecks.push({
+          label: "Closed-Loop Fuel (0103)",
+          status: "PASS",
+          detail: `${metrics.fuel_status}.`,
+        });
+      } else {
+        emissionsChecks.push({
+          label: "Closed-Loop Fuel (0103)",
+          status: "CAUTION",
+          detail: `${metrics.fuel_status} — warm engine to operating temp for closed-loop lambda control.`,
+        });
+      }
+
+      const catT = metrics?.cat_temp_b1s1;
+      if (catT == null) {
+        emissionsChecks.push({
+          label: "Catalyst Temp (013C)",
+          status: "CAUTION",
+          detail: "013C not reported by ECU yet.",
+        });
+      } else if (catT > 900) {
+        emissionsChecks.push({
+          label: "Catalyst Temp (013C)",
+          status: "RED FLAG",
+          detail: `${Math.round(catT)} °C — catalyst over-temperature.`,
+        });
+      } else if (catT < 350) {
+        emissionsChecks.push({
+          label: "Catalyst Temp (013C)",
+          status: "CAUTION",
+          detail: `${Math.round(catT)} °C — catalyst not yet at light-off (≥350 °C).`,
+        });
+      } else {
+        emissionsChecks.push({
+          label: "Catalyst Temp (013C)",
+          status: "PASS",
+          detail: `${Math.round(catT)} °C — active light-off range.`,
+        });
+      }
+
+      const stft = metrics?.stft;
+      const ltft = metrics?.ltft;
+      if (stft == null && ltft == null) {
+        emissionsChecks.push({
+          label: "Fuel Trims (STFT / LTFT)",
+          status: "CAUTION",
+          detail: "Waiting for STFT / LTFT readings.",
+        });
+      } else if ((ltft != null && Math.abs(ltft) > 20) || (stft != null && Math.abs(stft) > 20)) {
+        emissionsChecks.push({
+          label: "Fuel Trims (STFT / LTFT)",
+          status: "RED FLAG",
+          detail: `STFT ${stft != null ? stft.toFixed(1) + "%" : "--"} · LTFT ${ltft != null ? ltft.toFixed(1) + "%" : "--"} (severe mixture fault >±20%).`,
+        });
+      } else if ((ltft != null && Math.abs(ltft) > trimLim) || (stft != null && Math.abs(stft) > trimLim)) {
+        emissionsChecks.push({
+          label: "Fuel Trims (STFT / LTFT)",
+          status: "CAUTION",
+          detail: `STFT ${stft != null ? stft.toFixed(1) + "%" : "--"} · LTFT ${ltft != null ? ltft.toFixed(1) + "%" : "--"} (elevated >±${trimLim}%).`,
+        });
+      } else {
+        emissionsChecks.push({
+          label: "Fuel Trims (STFT / LTFT)",
+          status: "PASS",
+          detail: `STFT ${stft != null ? stft.toFixed(1) + "%" : "--"} · LTFT ${ltft != null ? ltft.toFixed(1) + "%" : "--"} (within ±${trimLim}%).`,
+        });
+      }
+
+      const o1 = metrics?.o2_b1s1;
+      const o2 = metrics?.o2_b1s2;
+      if (o1 == null && o2 == null) {
+        emissionsChecks.push({
+          label: "O2 Sensors (B1S1 / B1S2)",
+          status: "CAUTION",
+          detail: "Waiting for O2 voltage readings.",
+        });
+      } else {
+        const b1s2Note = o2 == null
+          ? "B1S2 not reported"
+          : o2 >= 1.26
+            ? `B1S2 ${o2.toFixed(3)} V (0xFF no signal / single-O2 calibration)`
+            : `B1S2 ${o2.toFixed(3)} V`;
+        if (o1 != null && (o1 < 0.05 || o1 > 1.1)) {
+          emissionsChecks.push({
             label: "O2 Sensors (B1S1 / B1S2)",
             status: "CAUTION",
-            detail: "Waiting for O2 voltage readings.",
+            detail: `B1S1 ${o1.toFixed(3)} V (check switching) · ${b1s2Note}.`,
           });
         } else {
-          const b1s2Note = o2 == null
-            ? "B1S2 not reported"
-            : o2 >= 1.26
-              ? `B1S2 ${o2.toFixed(3)} V (0xFF no signal / single-O2 calibration)`
-              : `B1S2 ${o2.toFixed(3)} V`;
-          if (o1 != null && (o1 < 0.05 || o1 > 1.1)) {
-            checks.push({
-              label: "O2 Sensors (B1S1 / B1S2)",
-              status: "CAUTION",
-              detail: `B1S1 ${o1.toFixed(3)} V (check switching) · ${b1s2Note}.`,
-            });
-          } else {
-            checks.push({
-              label: "O2 Sensors (B1S1 / B1S2)",
-              status: "PASS",
-              detail: `B1S1 ${o1 != null ? o1.toFixed(3) + " V" : "--"} · ${b1s2Note}.`,
-            });
-          }
+          emissionsChecks.push({
+            label: "O2 Sensors (B1S1 / B1S2)",
+            status: "PASS",
+            detail: `B1S1 ${o1 != null ? o1.toFixed(3) + " V" : "--"} · ${b1s2Note}.`,
+          });
         }
       }
+
+      // Group 3: 12V & Thermal
+      const electricalThermalChecks = [];
+      const volt = metrics?.ctrl_mod_v ?? metrics?.battery_v;
+      const rpm = metrics?.rpm;
+      if (volt == null) {
+        electricalThermalChecks.push({
+          label: "12V Battery & Alternator",
+          status: "CAUTION",
+          detail: "Waiting for 12V voltage reading.",
+        });
+      } else if ((rpm != null && rpm > 400 && (volt < 13.0 || volt > 15.0)) || volt < 11.8) {
+        electricalThermalChecks.push({
+          label: "12V Battery & Alternator",
+          status: "RED FLAG",
+          detail: `${volt.toFixed(2)} V${rpm > 400 ? " while running (expected 13.5–14.8 V)" : " resting (low battery)"}.`,
+        });
+      } else if (rpm != null && rpm > 400 && volt < 13.4) {
+        electricalThermalChecks.push({
+          label: "12V Battery & Alternator",
+          status: "CAUTION",
+          detail: `${volt.toFixed(2)} V while running — marginal alternator output.`,
+        });
+      } else {
+        electricalThermalChecks.push({
+          label: "12V Battery & Alternator",
+          status: "PASS",
+          detail: `${volt.toFixed(2)} V${rpm > 400 ? " (charging normal)" : " (resting normal)"}.`,
+        });
+      }
+
+      const coolant = metrics?.coolant_temp;
+      if (coolant == null) {
+        electricalThermalChecks.push({
+          label: "Coolant Temp (0105)",
+          status: "CAUTION",
+          detail: "Waiting for coolant temperature reading.",
+        });
+      } else if (coolant >= coolantMax) {
+        electricalThermalChecks.push({
+          label: "Coolant Temp (0105)",
+          status: "RED FLAG",
+          detail: `${Math.round(coolant)} °C — overheating (max ${coolantMax} °C).`,
+        });
+      } else if ((metrics?.run_time_s ?? 0) > 420 && coolant < coolantMin - 10) {
+        electricalThermalChecks.push({
+          label: "Coolant Temp (0105)",
+          status: "CAUTION",
+          detail: `${Math.round(coolant)} °C after 7+ min — slow warm-up (thermostat may be stuck open).`,
+        });
+      } else if (coolant < coolantMin) {
+        electricalThermalChecks.push({
+          label: "Coolant Temp (0105)",
+          status: "CAUTION",
+          detail: `${Math.round(coolant)} °C — warming up (normal ≥${coolantMin} °C).`,
+        });
+      } else {
+        electricalThermalChecks.push({
+          label: "Coolant Temp (0105)",
+          status: "PASS",
+          detail: `${Math.round(coolant)} °C — normal operating range.`,
+        });
+      }
+
+      const groups = [
+        { id: "tamper_faults", title: "Tamper & Faults", checks: tamperFaultChecks },
+        { id: "emissions_puc", title: "Emissions & PUC", checks: emissionsChecks },
+        { id: "electrical_thermal", title: "12V & Thermal", checks: electricalThermalChecks },
+      ];
+      const checks = groups.flatMap((g) => g.checks);
 
       const hasRed = checks.some((c) => c.status === "RED FLAG");
       const hasCaution = checks.some((c) => c.status === "CAUTION");
@@ -1245,9 +1280,8 @@
         return {
           verdict: "RED FLAG",
           badgeCls: "bg-rose-950/80 border-rose-600 text-rose-200",
-          summary: mode === "used_car"
-            ? "One or more high-risk findings detected. Inspect details before buying."
-            : "One or more emissions readiness checks failed. Address before PUC test.",
+          summary: "One or more high-risk findings detected. Inspect tamper, fault, emissions, or thermal details.",
+          groups,
           checks,
         };
       }
@@ -1256,15 +1290,15 @@
           verdict: "CAUTION",
           badgeCls: "bg-amber-950/80 border-amber-600 text-amber-200",
           summary: "Some checks need attention or haven't been scanned yet.",
+          groups,
           checks,
         };
       }
       return {
         verdict: "PASS",
         badgeCls: "bg-emerald-950/80 border-emerald-600 text-emerald-200",
-        summary: mode === "used_car"
-          ? "No tamper, fault code, or charging red flags found."
-          : "All checked PUC emissions readiness indicators look healthy.",
+        summary: "All tamper, fault, emissions, 12V, and thermal checks look healthy.",
+        groups,
         checks,
       };
     }
@@ -1348,9 +1382,8 @@
       const [clearArmed, setClearArmed] = useState(false);
       const [clearAckChecked, setClearAckChecked] = useState(false);
       const [clearTyped, setClearTyped] = useState("");
-      const [mobileTab, setMobileTab] = useState("garage"); // passport | live | trips | garage
+      const [mobileTab, setMobileTab] = useState("live"); // live | passport | trips | garage
       const [liveSubTab, setLiveSubTab] = useState("overview"); // overview | charts | mechanic
-      const [passportMode, setPassportMode] = useState("used_car"); // used_car | puc
       const [sessions, setSessions] = useState([]);
       const [sessionsLoading, setSessionsLoading] = useState(false);
       const [sessionsError, setSessionsError] = useState(null);
@@ -2315,8 +2348,8 @@
       };
 
       const healthPassport = useMemo(
-        () => evaluateHealthPassport(passportMode, { status, metrics, dtcData, mode06Data, profile: activeProfile }),
-        [passportMode, status, metrics, dtcData, mode06Data, activeProfile]
+        () => evaluateHealthPassport({ status, metrics, dtcData, mode06Data, profile: activeProfile }),
+        [status, metrics, dtcData, mode06Data, activeProfile]
       );
 
       const exportSession = async (s) => {
@@ -2903,10 +2936,105 @@
                 )}
               </div>
             )}
+            {/* ECU Write / Maintenance Card */}
+            <div className="bg-rose-950/20 border border-rose-800/70 rounded-xl p-3.5 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="space-y-0.5">
+                  <div className="flex items-center gap-2">
+                    <h3 className="text-xs font-semibold text-rose-200">ECU Write / Maintenance</h3>
+                    <span className="px-2 py-0.5 rounded bg-rose-950/80 border border-rose-700/70 text-[10px] font-mono text-rose-200">
+                      ECU Write Zone · Mode 04
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-slate-400">
+                    Clear Fault Codes (Mode 04) resets stored/pending DTCs, turns off MIL, and clears readiness monitors.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => { setClearArmed(!clearArmed); setClearAckChecked(false); setClearTyped(""); }}
+                  disabled={!status.connected}
+                  className="bg-rose-950 hover:bg-rose-900 border border-rose-700 text-rose-200 px-3.5 py-2 rounded-lg text-xs font-medium min-h-[38px] disabled:opacity-40"
+                >
+                  {clearArmed ? "Cancel" : "Clear codes (ECU write)"}
+                </button>
+              </div>
+
+              {clearArmed && (
+                <div className="bg-rose-950/40 border border-rose-700/70 rounded-lg p-3.5 space-y-3 text-xs">
+                  <div className="text-rose-200 font-semibold">
+                    Double confirmation required before writing to ECU (Mode 04)
+                  </div>
+                  <p className="text-slate-300">
+                    Clearing codes erases stored/pending DTCs, turns off the Check Engine Light, and resets all emissions readiness monitors (which can affect PUC until driven again).
+                  </p>
+                  <label className="flex items-center gap-2 text-slate-200 cursor-pointer py-1">
+                    <input
+                      type="checkbox"
+                      checked={clearAckChecked}
+                      onChange={(e) => setClearAckChecked(e.target.checked)}
+                      className="w-4 h-4 accent-rose-500"
+                    />
+                    1. I understand this writes to the ECU and resets readiness monitors.
+                  </label>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <label htmlFor="clear-confirm-input" className="text-slate-300">2. Type <strong>CLEAR</strong> to confirm:</label>
+                    <input
+                      id="clear-confirm-input"
+                      value={clearTyped}
+                      onChange={(e) => setClearTyped(e.target.value)}
+                      placeholder="CLEAR"
+                      className="bg-slatebg border border-rose-700 rounded-lg px-2.5 py-1.5 font-mono text-base sm:text-xs text-white w-32 min-h-[38px]"
+                    />
+                    <button
+                      type="button"
+                      onClick={clearDTCs}
+                      disabled={!clearAckChecked || clearTyped.trim().toUpperCase() !== "CLEAR"}
+                      className="bg-rose-600 hover:bg-rose-500 text-white font-semibold px-3.5 py-2 rounded-lg min-h-[38px] disabled:opacity-40"
+                    >
+                      Confirm
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => { setClearArmed(false); setClearAckChecked(false); setClearTyped(""); }}
+                      className="bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-200 px-3 py-2 rounded-lg min-h-[38px]"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
           </section>
 
           {/* LIVE VIEW (always visible on md+, or when mobileTab === 'live') */}
           <div className={`${mobileTab === "live" ? "block" : "hidden"} md:block space-y-3 md:space-y-4`}>
+            {/* Compact Connect Adapter / Try Demo Banner */}
+            {!status.connected && (
+              <div className="bg-sky-950/50 border border-sky-700/60 rounded-xl p-2.5 md:p-3 flex flex-wrap items-center justify-between gap-2">
+                <div className="text-xs text-sky-100 min-w-0">
+                  <span className="font-semibold text-white">{activeProfile.name}</span>
+                  <span className="text-sky-200/80"> · Connect Adapter / Try Demo</span>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setMobileTab("garage")}
+                    className="md:hidden bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-100 text-xs font-semibold px-3 py-1.5 rounded-lg min-h-[34px]"
+                  >
+                    Connect Adapter
+                  </button>
+                  <button
+                    type="button"
+                    onClick={connectSim}
+                    disabled={connecting}
+                    className="bg-sky-700 hover:bg-sky-600 text-white text-xs font-semibold px-3 py-1.5 rounded-lg min-h-[34px] disabled:opacity-40"
+                  >
+                    Try Demo
+                  </button>
+                </div>
+              </div>
+            )}
             {/* Mobile 3-way sub-tab bar inside Live */}
             <div role="tablist" aria-label="Live views" className="md:hidden grid grid-cols-3 gap-1 bg-panel border border-borderc rounded-xl p-1">
               {[
@@ -3489,32 +3617,12 @@
 
           {/* PASSPORT TAB (Health Passport + Fault Codes & Readiness + Mode 06) */}
           <div className={`${mobileTab === "passport" ? "block" : "hidden"} md:block space-y-3 md:space-y-4`}>
-            {/* Health Passport Card */}
-            <section aria-label="Health Passport" className="bg-panel border border-borderc rounded-xl p-3.5 md:p-4 space-y-3">
+            {/* Vehicle Health & Stats Passport Card */}
+            <section aria-label="Vehicle Health and Stats" className="bg-panel border border-borderc rounded-xl p-3.5 md:p-4 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-borderc pb-3">
                 <div>
-                  <h2 className="text-sm font-semibold text-white">Health Passport</h2>
-                  <p className="text-xs text-slate-400">Deterministic offline inspection from live ECU &amp; Mode 01/03/06/07/0A data.</p>
-                </div>
-                <div role="tablist" aria-label="Passport check mode" className="inline-flex bg-slatebg border border-slate-700 rounded-lg p-0.5">
-                  {[
-                    { id: "used_car", label: "Used-Car Check" },
-                    { id: "puc", label: "PUC Readiness" },
-                  ].map((m) => (
-                    <button
-                      key={m.id}
-                      role="tab"
-                      aria-selected={passportMode === m.id}
-                      onClick={() => setPassportMode(m.id)}
-                      className={`px-3 py-1.5 rounded-md text-xs font-semibold transition ${
-                        passportMode === m.id
-                          ? "bg-sky-700 text-white"
-                          : "text-slate-400 hover:text-slate-200"
-                      }`}
-                    >
-                      {m.label}
-                    </button>
-                  ))}
+                  <h2 className="text-sm font-semibold text-white">Vehicle Health &amp; Stats</h2>
+                  <p className="text-xs text-slate-400">Read-only deterministic inspection from live ECU &amp; Mode 01/03/06/07/0A data.</p>
                 </div>
               </div>
 
@@ -3535,43 +3643,52 @@
                 </div>
               </div>
 
-              {healthPassport.checks.length > 0 && (
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
-                  {healthPassport.checks.map((c, idx) => {
-                    const cls =
-                      c.status === "RED FLAG"
-                        ? "bg-rose-950/50 border-rose-800/70 text-rose-200"
-                        : c.status === "CAUTION"
-                          ? "bg-amber-950/40 border-amber-800/60 text-amber-200"
-                          : "bg-emerald-950/40 border-emerald-800/60 text-emerald-200";
-                    const pillCls =
-                      c.status === "RED FLAG"
-                        ? "bg-rose-900/80 border-rose-600 text-rose-200"
-                        : c.status === "CAUTION"
-                          ? "bg-amber-900/70 border-amber-600 text-amber-200"
-                          : "bg-emerald-900/70 border-emerald-600 text-emerald-200";
-                    return (
-                      <div key={idx} className={`rounded-lg border p-2.5 text-xs space-y-1 ${cls}`}>
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="font-semibold">{c.label}</span>
-                          <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold border ${pillCls}`}>
-                            {c.status}
-                          </span>
-                        </div>
-                        <div className="text-[11px] opacity-90">{c.detail}</div>
+              {healthPassport.groups.length > 0 && (
+                <div className="space-y-3">
+                  {healthPassport.groups.map((group) => (
+                    <div key={group.id} className="space-y-2">
+                      <h3 className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+                        {group.title}
+                      </h3>
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                        {group.checks.map((c, idx) => {
+                          const cls =
+                            c.status === "RED FLAG"
+                              ? "bg-rose-950/50 border-rose-800/70 text-rose-200"
+                              : c.status === "CAUTION"
+                                ? "bg-amber-950/40 border-amber-800/60 text-amber-200"
+                                : "bg-emerald-950/40 border-emerald-800/60 text-emerald-200";
+                          const pillCls =
+                            c.status === "RED FLAG"
+                              ? "bg-rose-900/80 border-rose-600 text-rose-200"
+                              : c.status === "CAUTION"
+                                ? "bg-amber-900/70 border-amber-600 text-amber-200"
+                                : "bg-emerald-900/70 border-emerald-600 text-emerald-200";
+                          return (
+                            <div key={idx} className={`rounded-lg border p-2.5 text-xs space-y-1 ${cls}`}>
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="font-semibold">{c.label}</span>
+                                <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold border ${pillCls}`}>
+                                  {c.status}
+                                </span>
+                              </div>
+                              <div className="text-[11px] opacity-90">{c.detail}</div>
+                            </div>
+                          );
+                        })}
                       </div>
-                    );
-                  })}
+                    </div>
+                  ))}
                 </div>
               )}
             </section>
 
-            {/* Dedicated Fault Codes & ECU Write Section */}
+            {/* Read-only Fault Codes & Readiness Section */}
             <div className="bg-panel border border-borderc rounded-xl p-3.5 md:p-4 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-borderc pb-3">
               <div>
                 <h2 className="text-sm font-semibold text-white">Fault codes &amp; readiness</h2>
-                <p className="text-xs text-slate-400">Read-only diagnostics (Mode 0101, 03, 07, 0A) and protected ECU clear (Mode 04).</p>
+                <p className="text-xs text-slate-400">Read-only diagnostics (Mode 0101, 03, 07, 0A).</p>
               </div>
               <div className="flex flex-wrap gap-2">
                 <button
@@ -3581,52 +3698,8 @@
                 >
                   Read codes (safe)
                 </button>
-                <button
-                  onClick={() => { setClearArmed(!clearArmed); setClearAckChecked(false); setClearTyped(""); }}
-                  disabled={!status.connected}
-                  className="bg-rose-950 hover:bg-rose-900 border border-rose-700 text-rose-200 px-3.5 py-2 rounded-lg text-xs font-medium min-h-[38px] disabled:opacity-40"
-                >
-                  {clearArmed ? "Cancel clear" : "Clear codes (ECU write)"}
-                </button>
               </div>
             </div>
-
-            {clearArmed && (
-              <div className="bg-rose-950/40 border border-rose-700/70 rounded-lg p-3.5 space-y-3 text-xs">
-                <div className="text-rose-200 font-semibold">
-                  Double confirmation required before writing to ECU (Mode 04)
-                </div>
-                <p className="text-slate-300">
-                  Clearing codes erases stored/pending DTCs, turns off the Check Engine Light, and resets all emissions readiness monitors (which can affect PUC until driven again).
-                </p>
-                <label className="flex items-center gap-2 text-slate-200 cursor-pointer py-1">
-                  <input
-                    type="checkbox"
-                    checked={clearAckChecked}
-                    onChange={(e) => setClearAckChecked(e.target.checked)}
-                    className="w-4 h-4 accent-rose-500"
-                  />
-                  1. I understand this writes to the ECU and resets readiness monitors.
-                </label>
-                <div className="flex flex-wrap items-center gap-2">
-                  <label htmlFor="clear-confirm-input" className="text-slate-300">2. Type <strong>CLEAR</strong> to confirm:</label>
-                  <input
-                    id="clear-confirm-input"
-                    value={clearTyped}
-                    onChange={(e) => setClearTyped(e.target.value)}
-                    placeholder="CLEAR"
-                    className="bg-slatebg border border-rose-700 rounded-lg px-2.5 py-1.5 font-mono text-base sm:text-xs text-white w-32 min-h-[38px]"
-                  />
-                  <button
-                    onClick={clearDTCs}
-                    disabled={!clearAckChecked || clearTyped.trim().toUpperCase() !== "CLEAR"}
-                    className="bg-rose-600 hover:bg-rose-500 text-white font-semibold px-3.5 py-2 rounded-lg min-h-[38px] disabled:opacity-40"
-                  >
-                    Execute ECU Clear
-                  </button>
-                </div>
-              </div>
-            )}
 
             {dtcData ? (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
@@ -4206,22 +4279,22 @@
             <div className="grid grid-cols-4">
               {[
                 {
-                  id: "passport",
-                  label: "Passport",
-                  icon: (
-                    <svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="w-5 h-5">
-                      <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
-                      <path d="m9 12 2 2 4-4"/>
-                    </svg>
-                  ),
-                },
-                {
                   id: "live",
                   label: "Live",
                   badge: redFlags.length + anomalies.length,
                   icon: (
                     <svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="w-5 h-5">
                       <path d="M22 12h-4l-3 9L9 3l-3 9H2"/>
+                    </svg>
+                  ),
+                },
+                {
+                  id: "passport",
+                  label: "Passport",
+                  icon: (
+                    <svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="w-5 h-5">
+                      <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+                      <path d="m9 12 2 2 4-4"/>
                     </svg>
                   ),
                 },

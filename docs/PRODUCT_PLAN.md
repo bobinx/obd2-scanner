@@ -18,14 +18,14 @@
 
 ## 2. Core Feature Pillars
 
-### A. Health Passport (Used-Car & PUC Checkups) — *Primary Offline Wedge*
-100% deterministic, offline, instant verdicts with zero AI/server dependency:
-1. **Used-Car Pre-Purchase Scan ("Tamper & Red Flag Check"):**
-   - Reads `0131` (km since codes cleared), `0130` (warm-ups since clear), `0101` (MIL + readiness monitors), `03`/`07`/`0A` (stored/pending/permanent DTCs), Mode `06` counters, and `battery_v` / `ctrl_mod_v`.
-   - Explicitly flags tamper patterns (e.g., *"Codes cleared 12 km ago with 3 readiness monitors incomplete"*).
-   - Outputs a clear **Pass / Caution / Red Flag** card + shareable inspection snapshot.
-2. **PUC / Emission Readiness Check:**
-   - Checks Catalyst readiness (`0101`), Catalyst temp (`013C`), Closed-Loop status (`0103`), `STFT`/`LTFT` trim health, and `O2 B1S1` oscillation vs `B1S2` stability (properly handling single-O2 `0xFF` calibration).
+### A. Health Passport ("Vehicle Health & Stats") — *Read-Only Offline Wedge*
+100% deterministic, offline, instant verdict with zero AI/server dependency and **zero write actions**:
+- **Single Unified Verdict (`PASS` / `CAUTION` / `RED FLAG`):** Combines used-car tamper checks and PUC/emission readiness into one card with 3 grouped check sections:
+  1. **Tamper & Faults:** `0131` (km since codes cleared), `0130` (warm-ups since clear), `0101` readiness monitors, `03`/`07`/`0A` (stored/pending/permanent DTCs), and Mode `06` on-board test pass/fail counts.
+  2. **Emissions & PUC:** Catalyst readiness (`0101`), Closed-Loop status (`0103`), Catalyst temp (`013C`), `STFT`/`LTFT` trim health, and `O2 B1S1` / `B1S2` (properly handling single-O2 `0xFF` calibration).
+  3. **12V & Thermal:** `battery_v` / `ctrl_mod_v` resting & charging health + coolant temp.
+- **Read-Only Faults & Mode `06`:** Safe `Read codes` and `Mode 06 On-Board Tests` live in `Passport`, plus **Share Report**.
+- **Separate ECU Write / Maintenance (`Garage`):** `Clear Fault Codes (Mode 04)` is isolated in a dedicated **ECU Write / Maintenance** card at the bottom of `Garage` with double confirmation.
 
 ### B. Live Dashboard (`Overview | Charts | Mechanic` Progressive Disclosure)
 Keeps 100% of existing telemetry, charting, and debug tools while keeping mobile clean:
@@ -75,3 +75,4 @@ Built on top of the existing `SessionStore` SQLite database (`sessions` + raw `s
 - **2026-12-26:** Initial product plan drafted from `/grill-me` product interview.
 - **2026-12-26 (v1 Build):** Updated `Live` tab to preserve 100% of existing KPIs, charts, Driving Score, Performance Timer, PIDs, Alerts, and Read-Only Console via `Overview | Charts | Mechanic` progressive disclosure; implementing Custom Car Builder (`custom_profile`), `Passport` (Used-Car & PUC Checkups), `Trips` (Drive Stories + Cross-Session Trends + Raw CSV), `Garage`, and Opt-In AI Mechanic.
 - **2026-12-26 (iOS Polish & AI Removal):** Removed in-app AI Mechanic modal/key/buttons in favor of clean Raw Snapshot & CSV sharing to Gemini; added iPhone 16 full-screen `env(safe-area-inset-top/bottom)` support & `/api/theme` status bar sync; moved primary mobile navigation to a fixed bottom tab bar (`Passport | Live | Trips | Garage`) with compact single-row header; added Light & AMOLED Dark themes, KPI block gauges, and `012F` fuel level PID.
+- **2026-12-26 (IA Alignment):** Reordered tabs to `Live · Passport · Trips · Garage` (always launching on `Live` with a compact Connect/Demo banner when disconnected); unified Used-Car + PUC checks into a single **Vehicle Health & Stats** Passport (3 grouped sections, strictly read-only); isolated **Clear Fault Codes (Mode 04)** into a separate **ECU Write / Maintenance** card in `Garage`.
