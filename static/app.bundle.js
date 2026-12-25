@@ -3895,7 +3895,7 @@
           strokeWidth: "2",
           strokeLinecap: "round",
           strokeLinejoin: "round",
-          className: "w-5 h-5"
+          className: "w-4 h-4"
         }, /* @__PURE__ */ React.createElement("path", {
           d: "M22 12h-4l-3 9L9 3l-3 9H2"
         }))
@@ -3912,7 +3912,7 @@
           strokeWidth: "2",
           strokeLinecap: "round",
           strokeLinejoin: "round",
-          className: "w-5 h-5"
+          className: "w-4 h-4"
         }, /* @__PURE__ */ React.createElement("path", {
           d: "M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"
         }), /* @__PURE__ */ React.createElement("path", {
@@ -3931,7 +3931,7 @@
           strokeWidth: "2",
           strokeLinecap: "round",
           strokeLinejoin: "round",
-          className: "w-5 h-5"
+          className: "w-4 h-4"
         }, /* @__PURE__ */ React.createElement("circle", {
           cx: "6",
           cy: "19",
@@ -3956,7 +3956,7 @@
           strokeWidth: "2",
           strokeLinecap: "round",
           strokeLinejoin: "round",
-          className: "w-5 h-5"
+          className: "w-4 h-4"
         }, /* @__PURE__ */ React.createElement("path", {
           d: "M19 17h2c.6 0 1-.4 1-1v-3c0-.9-.7-1.7-1.5-1.9C18.7 10.6 16 10 16 10s-1.3-1.4-2.2-2.3c-.5-.4-1.1-.7-1.8-.7H5c-.6 0-1.1.4-1.4.9l-1.4 2.9A3.7 3.7 0 0 0 2 12v4c0 .6.4 1 1 1h2"
         }), /* @__PURE__ */ React.createElement("circle", {
@@ -3975,7 +3975,7 @@
     return /* @__PURE__ */ React.createElement("nav", {
       "aria-label": "Primary sections",
       role: "tablist",
-      className: `${isMobileLandscape ? "hidden" : "lg:hidden"} fixed bottom-0 inset-x-0 z-30 bg-panel/95 backdrop-blur border-t border-borderc px-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] pb-[env(safe-area-inset-bottom)]`
+      className: `${isMobileLandscape ? "hidden" : "lg:hidden"} fixed bottom-0 inset-x-0 z-30 bg-panel/95 backdrop-blur border-t border-borderc px-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] pb-[max(0.25rem,calc(env(safe-area-inset-bottom)-12px))]`
     }, /* @__PURE__ */ React.createElement("div", {
       className: "grid grid-cols-4"
     }, tabs.map((tab) => {
@@ -3985,7 +3985,7 @@
         role: "tab",
         "aria-selected": active,
         onClick: () => onSelectTab(tab.id),
-        className: `relative flex flex-col items-center justify-center gap-0.5 py-2 landscape-compact-tab text-[10px] font-medium transition ${active ? "text-sky-400" : "text-slate-400 hover:text-slate-200"}`
+        className: `relative flex flex-col items-center justify-center gap-0.5 pt-1.5 pb-1 leading-none text-[10px] font-medium transition ${active ? "text-sky-400" : "text-slate-400 hover:text-slate-200"}`
       }, /* @__PURE__ */ React.createElement("span", {
         className: "relative"
       }, tab.icon, tab.badge > 0 && /* @__PURE__ */ React.createElement("span", {
