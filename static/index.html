@@ -1402,6 +1402,34 @@
       const [clearArmed, setClearArmed] = useState(false);
       const [clearAckChecked, setClearAckChecked] = useState(false);
       const [clearTyped, setClearTyped] = useState("");
+      const [ecuWriteUnlocked, setEcuWriteUnlocked] = useState(() => {
+        try { return localStorage.getItem("obd2_ecu_write_unlocked") === "1"; } catch { return false; }
+      });
+      const garageTapRef = useRef({ count: 0, lastAt: 0 });
+      const handleGarageSecretTap = () => {
+        if (ecuWriteUnlocked) return;
+        const now = Date.now();
+        const prev = garageTapRef.current;
+        const count = (now - prev.lastAt > 1500) ? 1 : (prev.count + 1);
+        garageTapRef.current = { count, lastAt: now };
+        if (count >= 10) {
+          garageTapRef.current = { count: 0, lastAt: 0 };
+          setEcuWriteUnlocked(true);
+          try { localStorage.setItem("obd2_ecu_write_unlocked", "1"); } catch {}
+          showToast("ECU Write / Maintenance unlocked");
+        } else if (count >= 7) {
+          const rem = 10 - count;
+          showToast(`${rem} more ${rem === 1 ? "tap" : "taps"} to unlock ECU Write`);
+        }
+      };
+      const lockEcuWrite = () => {
+        setEcuWriteUnlocked(false);
+        setClearArmed(false);
+        setClearAckChecked(false);
+        setClearTyped("");
+        try { localStorage.removeItem("obd2_ecu_write_unlocked"); } catch {}
+        showToast("ECU Write hidden");
+      };
       const [mobileTab, setMobileTab] = useState("live"); // live | passport | trips | garage
       const [liveSubTab, setLiveSubTab] = useState("overview"); // overview | charts | mechanic
       const [sessions, setSessions] = useState([]);
@@ -3900,7 +3928,8 @@
           </section>
           </div>
 
-          {/* Dedicated ECU Write / Maintenance Section (isolated from setup & read-only diagnostics) */}
+          {/* Dedicated ECU Write / Maintenance Section (hidden until Garage icon tapped 10x) */}
+          {ecuWriteUnlocked && (
           <section
             aria-label="ECU Write and Maintenance"
             className={`${!isMobileLandscape && mobileTab === "garage" ? "block" : "hidden"} lg:block bg-rose-950/20 border-2 border-rose-800/70 rounded-xl p-3.5 md:p-4 space-y-3`}
@@ -3917,14 +3946,24 @@
                   Isolated from read-only diagnostics. Clear Fault Codes (Mode 04) resets stored/pending DTCs, turns off MIL, and clears readiness monitors.
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={() => { setClearArmed(!clearArmed); setClearAckChecked(false); setClearTyped(""); }}
-                disabled={!status.connected}
-                className="bg-rose-950 hover:bg-rose-900 border border-rose-700 text-rose-200 px-3.5 py-2 rounded-lg text-xs font-medium min-h-[38px] disabled:opacity-40"
-              >
-                {clearArmed ? "Cancel" : "Clear codes (ECU write)"}
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => { setClearArmed(!clearArmed); setClearAckChecked(false); setClearTyped(""); }}
+                  disabled={!status.connected}
+                  className="bg-rose-950 hover:bg-rose-900 border border-rose-700 text-rose-200 px-3.5 py-2 rounded-lg text-xs font-medium min-h-[38px] disabled:opacity-40"
+                >
+                  {clearArmed ? "Cancel" : "Clear codes (ECU write)"}
+                </button>
+                <button
+                  type="button"
+                  onClick={lockEcuWrite}
+                  title="Hide ECU Write section"
+                  className="bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-300 px-3 py-2 rounded-lg text-xs min-h-[38px]"
+                >
+                  Hide
+                </button>
+              </div>
             </div>
 
             {clearArmed && (
@@ -3972,6 +4011,7 @@
               </div>
             )}
           </section>
+          )}
           </main>
 
           {/* Custom Car Builder Modal */}
@@ -4195,7 +4235,10 @@
                     key={tab.id}
                     role="tab"
                     aria-selected={active}
-                    onClick={() => setMobileTab(tab.id)}
+                    onClick={() => {
+                      setMobileTab(tab.id);
+                      if (tab.id === "garage") handleGarageSecretTap();
+                    }}
                     className={`relative flex flex-col items-center justify-center gap-0.5 py-2 landscape-compact-tab text-[10px] font-medium transition ${
                       active ? "text-sky-400" : "text-slate-400 hover:text-slate-200"
                     }`}
