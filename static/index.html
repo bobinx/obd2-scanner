@@ -117,6 +117,12 @@
       outline: 2px solid #38bdf8;
       outline-offset: 2px;
     }
+    @media (max-height: 500px) {
+      .landscape-compact-tab {
+        padding-top: 0.25rem !important;
+        padding-bottom: 0.25rem !important;
+      }
+    }
   </style>
 </head>
 <body class="bg-slatebg text-slate-100 antialiased min-h-screen">
@@ -1370,7 +1376,6 @@
       const [rawLog, setRawLog] = useState([]);
       const [petrolPrice, setPetrolPrice] = useState(115);
       const [confirmedPetrolPrice, setConfirmedPetrolPrice] = useState(115);
-      const [alertSound, setAlertSound] = useState(false);
       const [mode06Data, setMode06Data] = useState(null);
       const [loadingMode06, setLoadingMode06] = useState(false);
       const [debouncedAlerts, setDebouncedAlerts] = useState([]);
@@ -1388,8 +1393,6 @@
       const [sessionsLoading, setSessionsLoading] = useState(false);
       const [sessionsError, setSessionsError] = useState(null);
       const [pendingDeleteId, setPendingDeleteId] = useState(null);
-      const [trends, setTrends] = useState(null);
-      const [trendsLoading, setTrendsLoading] = useState(false);
       const [driveStoryModal, setDriveStoryModal] = useState(null);
       const [adapterTest, setAdapterTest] = useState({ running: false, results: null, error: null });
       const [driveScore, setDriveScore] = useState({
@@ -1435,7 +1438,6 @@
       const vehicleRef = useRef(vehicle);
       const dtcDataRef = useRef(dtcData);
       const petrolInputRef = useRef(null);
-      const alertSoundRef = useRef(alertSound);
       const prevMilRef = useRef(false);
 
       const allProfiles = useMemo(() => {
@@ -1448,7 +1450,6 @@
       useEffect(() => { profilesRef.current = allProfiles; }, [allProfiles]);
       useEffect(() => { vehicleRef.current = vehicle; }, [vehicle]);
       useEffect(() => { dtcDataRef.current = dtcData; }, [dtcData]);
-      useEffect(() => { alertSoundRef.current = alertSound; }, [alertSound]);
 
       const prevConnectedRef = useRef(false);
       const liveDriveRef = useRef({
@@ -1501,28 +1502,6 @@
         prevConnectedRef.current = Boolean(status.connected);
       }, [status.connected, metrics.trip_km, metrics.trip_cost_inr, metrics.trip_avg_kml, driveScore.score, history.labels, vehicle, allProfiles]);
 
-      const playAlertBeep = () => {
-        if (!alertSoundRef.current) return;
-        try {
-          const AudioCtx = window.AudioContext || window.webkitAudioContext;
-          if (!AudioCtx) return;
-          const ctx = new AudioCtx();
-          const now = ctx.currentTime;
-          const osc = ctx.createOscillator();
-          const gain = ctx.createGain();
-          osc.type = "sine";
-          osc.frequency.setValueAtTime(880, now);
-          osc.frequency.setValueAtTime(660, now + 0.09);
-          gain.gain.setValueAtTime(0.12, now);
-          gain.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
-          osc.connect(gain);
-          gain.connect(ctx.destination);
-          osc.start(now);
-          osc.stop(now + 0.22);
-          setTimeout(() => ctx.close().catch(() => {}), 300);
-        } catch {}
-      };
-
       const resetDriveScoreState = () => {
         setDriveScore({
           score: 100,
@@ -1555,15 +1534,11 @@
         anomalyCooldownRef.current[key] = now;
         const ts = new Date().toLocaleTimeString();
         setAnomalies((prev) => [{ ts, level: normLevel, text }, ...prev].slice(0, 50));
-        if (normLevel === "error") playAlertBeep();
       };
 
       const applyDtcSnapshot = (d, vehicleId) => {
         setDtcData(d);
         dtcDataRef.current = d;
-        if (d.mil_on && !prevMilRef.current) {
-          playAlertBeep();
-        }
         prevMilRef.current = Boolean(d.mil_on);
         const allCodes = [...(d.dtcs || []), ...(d.pending_dtcs || []), ...(d.permanent_dtcs || [])];
         if (allCodes.length > 0) {
@@ -1674,21 +1649,15 @@
                 setBackendAlerts(m.alerts);
                 const hasTimeline = Array.isArray(m.fault_timeline);
                 const nextIds = new Set();
-                let shouldBeep = false;
                 for (const a of m.alerts) {
                   const id = a.id || a.rule_id || a.title || a.text || a.message;
                   if (id != null) nextIds.add(id);
                   const sev = normalizeSeverity(a.severity || a.level || "warn");
-                  if (hasTimeline) {
-                    if (sev === "error" && id != null && !prevBackendAlertIdsRef.current.has(id)) {
-                      shouldBeep = true;
-                    }
-                  } else {
+                  if (!hasTimeline) {
                     addAnomaly(sev, a.title || a.text || a.message || "Alert", id);
                   }
                 }
                 prevBackendAlertIdsRef.current = nextIds;
-                if (shouldBeep) playAlertBeep();
               } else {
                 prevBackendAlertIdsRef.current = new Set();
                 setBackendAlerts(null);
@@ -2218,23 +2187,6 @@
         return `${s}s`;
       };
 
-      const fetchTrends = async () => {
-        setTrendsLoading(true);
-        try {
-          const res = await fetch("/api/sessions/trends");
-          if (!res.ok) {
-            setTrends(null);
-            return;
-          }
-          const data = await res.json();
-          setTrends(data);
-        } catch {
-          setTrends(null);
-        } finally {
-          setTrendsLoading(false);
-        }
-      };
-
       const fetchSessions = async () => {
         setSessionsLoading(true);
         setSessionsError(null);
@@ -2252,13 +2204,11 @@
 
       useEffect(() => {
         fetchSessions();
-        fetchTrends();
       }, [status.connected]);
 
       useEffect(() => {
         if (mobileTab === "trips") {
           fetchSessions();
-          fetchTrends();
         }
       }, [mobileTab]);
 
@@ -2401,18 +2351,7 @@
       };
 
       const shareSnapshot = async () => {
-        const rawPids = visiblePids.filter((p) => p.pid !== "CALC" && p.key !== "dist_since_clear_km" && p.key !== "warmups_since_clear" && metrics[p.key] != null);
-        const computedKeys = [
-          { key: "boost_psi", label: "Turbo Boost", unit: "psi" },
-          { key: "fuel_lph", label: "Fuel Burn Rate", unit: "L/h" },
-          { key: "inst_kml", label: "Instant Fuel Economy", unit: "km/L" },
-          { key: "trip_km", label: "Trip Distance", unit: "km" },
-          { key: "trip_fuel_l", label: "Trip Fuel Used", unit: "L" },
-          { key: "trip_avg_kml", label: "Trip Avg Economy", unit: "km/L" },
-        ];
-        const computedLines = computedKeys
-          .filter((c) => metrics[c.key] != null)
-          .map((c) => `- ${c.label}: ${formatPidValue(c.key, metrics[c.key])} ${c.unit}`);
+        const rawPids = pidCatalog.filter((p) => p.pid !== "CALC" && p.key !== "dist_since_clear_km" && p.key !== "warmups_since_clear" && metrics[p.key] != null);
         const mode06Tests = Array.isArray(mode06Data) ? mode06Data : (mode06Data?.tests || []);
         const mode06Errors = mode06Data?.parse_errors || [];
         const mode06Passed = mode06Tests.filter((t) => t.passed === true);
@@ -2451,14 +2390,6 @@
                 return `- ${p.pid} ${p.label}: ${metrics[p.key]} ${p.unit}${rng}`;
               })
             : ["- No live readings captured yet."]),
-          ``,
-          `## Computed Metrics`,
-          ...(computedLines.length ? computedLines : ["- No computed metrics available yet."]),
-          ``,
-          `## Active Alerts & Red Flags`,
-          ...(redFlags.length
-            ? redFlags.map((f) => `- [${String(f.severity || "warn").toUpperCase()}] ${f.title}${f.description ? ` — ${f.description}` : ""}`)
-            : ["- No active red flags."]),
           ``,
           `## Faults & Readiness (Raw ECU)`,
         ];
@@ -2535,9 +2466,9 @@
       };
 
       return (
-        <div className="max-w-7xl mx-auto px-3 md:px-6 pb-24 md:pb-6 space-y-3 md:space-y-4">
+        <div className="max-w-7xl mx-auto lg:px-6 space-y-3 md:space-y-4">
           {/* Header */}
-          <header className="sticky top-0 z-30 bg-slatebg/95 backdrop-blur -mx-3 px-3 md:-mx-6 md:px-6 py-2 md:py-3 pt-[calc(0.5rem+env(safe-area-inset-top))] md:pt-3 flex items-center justify-between gap-2 border-b border-borderc">
+          <header className="sticky top-0 z-30 bg-slatebg/95 backdrop-blur px-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] lg:px-0 py-2 lg:py-3 pt-[calc(0.5rem+env(safe-area-inset-top))] lg:pt-3 flex items-center justify-between gap-2 border-b border-borderc">
             <div className="flex items-center gap-2 min-w-0 flex-1">
               <span
                 role="status"
@@ -2549,16 +2480,16 @@
               </span>
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-1.5 min-w-0">
-                  <h1 className="text-sm md:text-xl font-bold tracking-tight text-white truncate">
+                  <h1 className="text-sm lg:text-xl font-bold tracking-tight text-white truncate">
                     {status.connected ? activeProfile.name : "OBD2 Monitor"}
                   </h1>
                   {status.connected && (
-                    <span className="md:hidden px-1.5 py-0.5 rounded text-[10px] font-semibold uppercase bg-emerald-950/70 border border-emerald-700/60 text-emerald-300 flex-shrink-0">
+                    <span className="lg:hidden px-1.5 py-0.5 rounded text-[10px] font-semibold uppercase bg-emerald-950/70 border border-emerald-700/60 text-emerald-300 flex-shrink-0">
                       {status.mode === "demo" ? "Demo" : status.mode.toUpperCase()}
                     </span>
                   )}
                 </div>
-                <p className="hidden md:block text-xs text-slate-400 mt-0.5 truncate">
+                <p className="hidden lg:block text-xs text-slate-400 mt-0.5 truncate">
                   {status.connected
                     ? `${status.elm_version} · ${status.protocol} · ${status.supported_pid_count} PIDs`
                     : "Disconnected. Select an adapter to connect."}
@@ -2571,20 +2502,6 @@
                   {metrics.hz != null ? metrics.hz.toFixed(1) : "--"} Hz
                 </span>
               )}
-              <button
-                onClick={() => setAlertSound((s) => !s)}
-                aria-pressed={alertSound}
-                title={alertSound ? "Alert sound ON" : "Alert sound OFF"}
-                aria-label={alertSound ? "Disable alert sound" : "Enable alert sound"}
-                className={`inline-flex items-center justify-center gap-1 w-9 h-9 md:w-auto md:px-2.5 md:h-10 rounded-lg text-[11px] font-medium border ${
-                  alertSound
-                    ? "bg-amber-950/60 border-amber-600/70 text-amber-200"
-                    : "bg-transparent border-transparent md:border-slate-700/80 hover:bg-slate-800/60 text-slate-400 hover:text-slate-200"
-                }`}
-              >
-                <span aria-hidden="true">{alertSound ? "🔔" : "🔕"}</span>
-                <span className="hidden md:inline">Alert sound</span>
-              </button>
               <button
                 onClick={() => setTheme((t) => (t === "light" ? "amoled" : "light"))}
                 title={theme === "light" ? "Switch to AMOLED dark theme" : "Switch to light theme"}
@@ -2663,11 +2580,11 @@
             );
           })()}
 
-          <main className="space-y-3 md:space-y-4">
-          {/* GARAGE: Connection, My Vehicles & Adapter Setup (always visible on md+, Garage tab on mobile) */}
+          <main className="px-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] lg:px-0 pb-20 lg:pb-6 space-y-3 md:space-y-4">
+          {/* GARAGE: Connection, My Vehicles & Adapter Setup (always visible on lg+, Garage tab on mobile/landscape) */}
           <section
             aria-label="Garage and adapter setup"
-            className={`${mobileTab === "garage" ? "block" : "hidden"} md:block bg-panel border border-borderc rounded-xl p-4 lg:p-3.5 space-y-4 lg:space-y-3`}
+            className={`${mobileTab === "garage" ? "block" : "hidden"} lg:block bg-panel border border-borderc rounded-xl p-4 lg:p-3.5 space-y-4 lg:space-y-3`}
           >
             {/* First-run onboarding banner */}
             {!status.connected && sessions.length === 0 && !window.webkit?.messageHandlers?.obdBridge && (
@@ -3007,8 +2924,8 @@
             </div>
           </section>
 
-          {/* LIVE VIEW (always visible on md+, or when mobileTab === 'live') */}
-          <div className={`${mobileTab === "live" ? "block" : "hidden"} md:block space-y-3 md:space-y-4`}>
+          {/* LIVE VIEW (always visible on lg+, or when mobileTab === 'live') */}
+          <div className={`${mobileTab === "live" ? "block" : "hidden"} lg:block space-y-3 md:space-y-4`}>
             {/* Compact Connect Adapter / Try Demo Banner */}
             {!status.connected && (
               <div className="bg-sky-950/50 border border-sky-700/60 rounded-xl p-2.5 md:p-3 flex flex-wrap items-center justify-between gap-2">
@@ -3020,7 +2937,7 @@
                   <button
                     type="button"
                     onClick={() => setMobileTab("garage")}
-                    className="md:hidden bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-100 text-xs font-semibold px-3 py-1.5 rounded-lg min-h-[34px]"
+                    className="lg:hidden bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-100 text-xs font-semibold px-3 py-1.5 rounded-lg min-h-[34px]"
                   >
                     Connect Adapter
                   </button>
@@ -3036,7 +2953,7 @@
               </div>
             )}
             {/* Mobile 3-way sub-tab bar inside Live */}
-            <div role="tablist" aria-label="Live views" className="md:hidden grid grid-cols-3 gap-1 bg-panel border border-borderc rounded-xl p-1">
+            <div role="tablist" aria-label="Live views" className="lg:hidden grid grid-cols-3 gap-1 bg-panel border border-borderc rounded-xl p-1">
               {[
                 { id: "overview", label: "Overview" },
                 { id: "charts", label: "Charts" },
@@ -3058,7 +2975,7 @@
               ))}
             </div>
 
-            <div className={`${liveSubTab === "overview" ? "block" : "hidden"} md:block space-y-3 md:space-y-4`}>
+            <div className={`${liveSubTab === "overview" ? "block" : "hidden"} lg:block space-y-3 md:space-y-4`}>
             {/* Primary 6-Card KPI Grid (2x3 mobile, 3x2 tablet/landscape, 6-col desktop) */}
             <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-2.5 md:gap-3">
               {[
@@ -3271,10 +3188,10 @@
             </div>
           </div>
 
-          {/* CHARTS & MECHANIC WORKBENCH GRID (split by liveSubTab on < md, side-by-side on md+) */}
-          <div className={`${mobileTab === "live" ? "grid" : "hidden"} md:grid grid-cols-1 lg:grid-cols-12 gap-4 items-start`}>
+          {/* CHARTS & MECHANIC WORKBENCH GRID (split by liveSubTab on < lg, side-by-side on lg+) */}
+          <div className={`${mobileTab === "live" ? "grid" : "hidden"} lg:grid grid-cols-1 lg:grid-cols-12 gap-4 items-start`}>
             {/* Left: Vertical List of Active Charts (only groups with read metrics) */}
-            <div className={`${liveSubTab === "charts" ? "block" : "hidden"} md:block lg:col-span-7 space-y-3`}>
+            <div className={`${liveSubTab === "charts" ? "block" : "hidden"} lg:block lg:col-span-7 space-y-3`}>
               <div className="bg-panel border border-borderc rounded-xl px-3.5 py-2.5 flex items-center justify-between gap-2">
                 <span className="text-xs font-semibold text-slate-200">Live charts</span>
                 <div className="flex items-center gap-2">
@@ -3427,7 +3344,7 @@
             </div>
 
             {/* Right: Mechanic Workbench Tabs (PIDs, Alerts, Console) */}
-            <div className={`${liveSubTab === "mechanic" ? "flex" : "hidden"} md:flex lg:col-span-5 lg:sticky lg:top-4 bg-panel border border-borderc rounded-xl p-3.5 md:p-4 flex-col`}>
+            <div className={`${liveSubTab === "mechanic" ? "flex" : "hidden"} lg:flex lg:col-span-5 lg:sticky lg:top-4 bg-panel border border-borderc rounded-xl p-3.5 md:p-4 flex-col`}>
               <div role="tablist" aria-label="Debug views" className="flex flex-wrap gap-1.5 border-b border-borderc pb-2.5 mb-3">
                 {[
                   { id: "pids", label: "PIDs" },
@@ -3451,7 +3368,7 @@
               </div>
 
               {rightTab === "pids" && (
-                <div className="flex-1 md:overflow-auto md:max-h-[calc(100vh-12rem)]">
+                <div className="flex-1 lg:overflow-auto lg:max-h-[calc(100vh-12rem)]">
                   <div className="flex justify-between items-center mb-2 text-xs text-slate-400">
                     <span>Showing {visiblePids.length} PIDs</span>
                     <label className="inline-flex items-center gap-2 py-1 cursor-pointer">
@@ -3466,7 +3383,7 @@
                   </div>
 
                   {/* Mobile 2-line cards */}
-                  <div className="md:hidden space-y-2">
+                  <div className="lg:hidden space-y-2">
                     {visiblePids.map((p) => {
                       const v = metrics[p.key];
                       const st = stats[p.key];
@@ -3497,7 +3414,7 @@
                   </div>
 
                   {/* Desktop 4-col table */}
-                  <table className="hidden md:table w-full text-xs font-mono">
+                  <table className="hidden lg:table w-full text-xs font-mono">
                     <thead className="text-slate-400 border-b border-borderc">
                       <tr>
                         <th className="text-left py-1.5 pr-3 whitespace-nowrap">PID</th>
@@ -3537,7 +3454,7 @@
               )}
 
               {rightTab === "anomalies" && (
-                <div className="flex-1 md:overflow-auto md:max-h-[calc(100vh-12rem)] space-y-2 text-xs">
+                <div className="flex-1 lg:overflow-auto lg:max-h-[calc(100vh-12rem)] space-y-2 text-xs">
                   {redFlags.length > 0 && (
                     <div className="space-y-1.5">
                       <div className="text-amber-300 font-semibold">Active red flags</div>
@@ -3596,7 +3513,7 @@
                       Send
                     </button>
                   </div>
-                  <div className="md:overflow-auto md:max-h-[calc(100vh-18rem)] space-y-1 font-mono bg-slatebg border border-borderc rounded-lg p-2">
+                  <div className="lg:overflow-auto lg:max-h-[calc(100vh-18rem)] space-y-1 font-mono bg-slatebg border border-borderc rounded-lg p-2">
                     {rawLog.length === 0 ? (
                       <div className="text-slate-400">Type a read-only AT or OBD hex command (e.g. ATRV, 010C, 2101).</div>
                     ) : (
@@ -3616,7 +3533,7 @@
           </div>
 
           {/* PASSPORT TAB (Health Passport + Fault Codes & Readiness + Mode 06) */}
-          <div className={`${mobileTab === "passport" ? "block" : "hidden"} md:block space-y-3 md:space-y-4`}>
+          <div className={`${mobileTab === "passport" ? "block" : "hidden"} lg:block space-y-3 md:space-y-4`}>
             {/* Vehicle Health & Stats Passport Card */}
             <section aria-label="Vehicle Health and Stats" className="bg-panel border border-borderc rounded-xl p-3.5 md:p-4 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-borderc pb-3">
@@ -3889,79 +3806,8 @@
           </div>
           </div>
 
-          {/* TRIPS TAB (30-Day Health Trends + Recorded Sessions) */}
-          <div className={`${mobileTab === "trips" ? "block" : "hidden"} md:block space-y-3 md:space-y-4`}>
-            {/* 30-Day Health Trends */}
-            <section aria-label="30-Day Health Trends" className="bg-panel border border-borderc rounded-xl p-3.5 md:p-4 space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-borderc pb-3">
-                <div>
-                  <h2 className="text-sm font-semibold text-white">30-Day Health Trends</h2>
-                  <p className="text-xs text-slate-400">Aggregated battery, fuel trim, and thermal health across recent drives.</p>
-                </div>
-                <button
-                  onClick={() => { fetchSessions(); fetchTrends(); }}
-                  disabled={trendsLoading || sessionsLoading}
-                  className="bg-slate-800 hover:bg-slate-700 border border-borderc text-slate-200 px-3 py-1.5 rounded-lg text-xs font-medium min-h-[36px] disabled:opacity-40"
-                >
-                  {trendsLoading ? "Updating..." : "Refresh"}
-                </button>
-              </div>
-
-              {(() => {
-                const s = trends?.summary || trends || {};
-                const totalDrives = s.total_sessions ?? sessions.length;
-                const battLatest = s.latest_battery_v ?? s.avg_battery_v;
-                const avgLtft = s.avg_ltft_pct ?? s.avg_ltft;
-                const maxCoolant = s.max_coolant_temp ?? s.max_coolant_c;
-                const trendRows = Array.isArray(trends?.sessions) ? trends.sessions : [];
-                return (
-                  <div className="space-y-3">
-                    <div className="grid grid-cols-2 md:grid-cols-4 gap-2.5">
-                      <div className="bg-slatebg border border-borderc rounded-lg p-2.5">
-                        <div className="text-[11px] text-slate-400">Recorded drives</div>
-                        <div className="text-lg font-bold font-mono text-white mt-0.5">{totalDrives ?? 0}</div>
-                      </div>
-                      <div className="bg-slatebg border border-borderc rounded-lg p-2.5">
-                        <div className="text-[11px] text-slate-400">Latest / Avg 12V</div>
-                        <div className="text-lg font-bold font-mono text-purple-300 mt-0.5">
-                          {battLatest != null ? `${Number(battLatest).toFixed(2)} V` : "--"}
-                        </div>
-                      </div>
-                      <div className="bg-slatebg border border-borderc rounded-lg p-2.5">
-                        <div className="text-[11px] text-slate-400">Avg LTFT</div>
-                        <div className="text-lg font-bold font-mono text-sky-300 mt-0.5">
-                          {avgLtft != null ? `${Number(avgLtft).toFixed(1)} %` : "--"}
-                        </div>
-                      </div>
-                      <div className="bg-slatebg border border-borderc rounded-lg p-2.5">
-                        <div className="text-[11px] text-slate-400">Max Coolant</div>
-                        <div className="text-lg font-bold font-mono text-amber-300 mt-0.5">
-                          {maxCoolant != null ? `${Math.round(Number(maxCoolant))} °C` : "--"}
-                        </div>
-                      </div>
-                    </div>
-
-                    {trendRows.length > 0 && (
-                      <div className="space-y-1.5">
-                        {trendRows.slice(0, 5).map((d, idx) => (
-                          <div key={d.id || idx} className="flex flex-wrap items-center justify-between gap-2 bg-slatebg/70 border border-borderc rounded-lg px-3 py-2 text-xs font-mono">
-                            <span className="text-slate-300 font-sans truncate">
-                              {d.started_at ? new Date(d.started_at * 1000).toLocaleDateString() : "--"} · {d.vehicle_name || d.vehicle || "Drive"}
-                            </span>
-                            <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-400">
-                              <span>12V: <strong className="text-purple-300">{d.avg_battery_v != null ? `${Number(d.avg_battery_v).toFixed(2)}V` : "--"}</strong></span>
-                              <span>LTFT: <strong className="text-sky-300">{d.avg_ltft != null ? `${Number(d.avg_ltft).toFixed(1)}%` : "--"}</strong></span>
-                              <span>Coolant: <strong className="text-amber-300">{d.max_coolant_temp != null ? `${Math.round(Number(d.max_coolant_temp))}°C` : "--"}</strong></span>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                );
-              })()}
-            </section>
-
+          {/* TRIPS TAB (Recorded Sessions) */}
+          <div className={`${mobileTab === "trips" ? "block" : "hidden"} lg:block space-y-3 md:space-y-4`}>
             {/* Recorded Sessions Section */}
             <section
               aria-label="Recorded sessions"
@@ -4045,17 +3891,16 @@
                       <div className="flex flex-wrap items-center gap-2 flex-shrink-0">
                         <button
                           onClick={() => {
-                            const tRow = (Array.isArray(trends?.sessions) ? trends.sessions : []).find((d) => d.id === s.id);
                             setDriveStoryModal({
-                              vehicleName: vehicleLabel,
+                              vehicleName: s.vehicle_name || s.vehicle || "Unknown vehicle",
                               durationS: s.duration_s,
-                              sampleCount,
-                              tripKm: tRow?.trip_km ?? null,
-                              tripCostInr: tRow?.trip_cost_inr ?? null,
-                              tripAvgKml: tRow?.trip_avg_kml ?? null,
-                              driveScore: tRow?.drive_score ?? null,
-                              avgBatteryV: tRow?.avg_battery_v ?? null,
-                              maxCoolantC: tRow?.max_coolant_temp ?? null,
+                              sampleCount: s.sample_count ?? 0,
+                              tripKm: s.trip_km ?? null,
+                              tripCostInr: s.trip_cost_inr ?? null,
+                              tripAvgKml: s.trip_avg_kml ?? null,
+                              driveScore: s.drive_score ?? null,
+                              avgBatteryV: s.avg_battery_v ?? null,
+                              maxCoolantC: s.max_coolant_temp ?? null,
                             });
                           }}
                           className="bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-200 px-3 py-1.5 rounded-lg text-xs font-medium min-h-[34px]"
@@ -4274,7 +4119,7 @@
           <nav
             aria-label="Primary sections"
             role="tablist"
-            className="md:hidden fixed bottom-0 inset-x-0 z-30 bg-panel/95 backdrop-blur border-t border-borderc pb-[env(safe-area-inset-bottom)]"
+            className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-panel/95 backdrop-blur border-t border-borderc px-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] pb-[env(safe-area-inset-bottom)]"
           >
             <div className="grid grid-cols-4">
               {[
@@ -4329,7 +4174,7 @@
                     role="tab"
                     aria-selected={active}
                     onClick={() => setMobileTab(tab.id)}
-                    className={`relative flex flex-col items-center justify-center gap-0.5 py-2 text-[10px] font-medium transition ${
+                    className={`relative flex flex-col items-center justify-center gap-0.5 py-2 landscape-compact-tab text-[10px] font-medium transition ${
                       active ? "text-sky-400" : "text-slate-400 hover:text-slate-200"
                     }`}
                   >

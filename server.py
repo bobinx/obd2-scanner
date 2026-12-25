@@ -322,12 +322,6 @@ async def get_sessions() -> Dict[str, Any]:
     return {"sessions": store.list_sessions()}
 
 
-@app.get("/api/sessions/trends")
-async def get_session_trends(limit: int = 30) -> Dict[str, Any]:
-    clamped_limit = max(1, min(200, int(limit)))
-    return store.get_session_trends(limit=clamped_limit)
-
-
 @app.get("/api/sessions/{session_id}/export")
 async def export_session(session_id: int) -> Response:
     exported = store.export_session_csv(session_id)

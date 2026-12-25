@@ -271,9 +271,6 @@ final class WebBridge: NSObject, WKScriptMessageHandler {
         case "/api/sessions" where method == "GET":
             resolveJS(id: id, status: 200, data: ["sessions": sessionStore.listSessions()])
 
-        case "/api/sessions/trends" where method == "GET":
-            resolveJS(id: id, status: 200, data: sessionStore.getSessionTrends())
-
         default:
             let comps = basePath.split(separator: "/", omittingEmptySubsequences: true)
             if comps.count == 4, comps[0] == "api", comps[1] == "sessions", comps[3] == "export",
