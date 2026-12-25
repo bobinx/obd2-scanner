@@ -2629,22 +2629,6 @@
             aria-label="Garage and adapter setup"
             className={`${!isMobileLandscape && mobileTab === "garage" ? "block" : "hidden"} lg:block bg-panel border border-borderc rounded-xl p-4 lg:p-3.5 space-y-4 lg:space-y-3`}
           >
-            {/* First-run onboarding banner */}
-            {!status.connected && sessions.length === 0 && !window.webkit?.messageHandlers?.obdBridge && (
-              <div className="bg-sky-950/50 border border-sky-700/60 rounded-xl p-3 flex flex-wrap items-center justify-between gap-2.5">
-                <p className="text-xs text-sky-100">
-                  No OBD2 adapter handy? Try Demo Mode to explore live gauges, Health Passport, and CSV export.
-                </p>
-                <button
-                  onClick={connectSim}
-                  disabled={connecting}
-                  className="bg-sky-700 hover:bg-sky-600 text-white text-xs font-semibold px-3.5 py-2 rounded-lg min-h-[36px] shrink-0 disabled:opacity-40"
-                >
-                  Try Demo
-                </button>
-              </div>
-            )}
-
             <div className="grid grid-cols-1 lg:grid-cols-[minmax(220px,280px)_1fr_auto] gap-4 lg:gap-3 lg:items-end">
               {/* My Vehicles & Custom Car Builder */}
               <div className="space-y-1.5">
@@ -3036,7 +3020,7 @@
                   <div className="text-[11px] font-mono text-slate-400">at ₹{confirmedPetrolPrice}/L</div>
                 </div>
                 <div className="min-w-[110px]">
-                  <div className="text-[11px] text-slate-400">Fuel Level (012F)</div>
+                  <div className="text-[11px] text-slate-400">Fuel level</div>
                   <div className={`text-lg md:text-xl font-bold font-mono ${
                     metrics.fuel_level_pct == null
                       ? "text-slate-400"
@@ -3056,9 +3040,9 @@
                     segments={10}
                     getColor={(_, v) => (v < 15 ? "bg-rose-500" : v < 25 ? "bg-amber-400" : "bg-emerald-400")}
                   />
-                  <div className="text-[10px] font-mono text-slate-400 mt-1">
-                    {metrics.fuel_level_pct == null ? "ECU N/A" : "tank remaining"}
-                  </div>
+                  {metrics.fuel_level_pct == null && (
+                    <div className="text-[10px] font-mono text-slate-400 mt-1">N/A</div>
+                  )}
                 </div>
               </div>
 
@@ -3512,29 +3496,22 @@
           {/* PASSPORT TAB (Health Passport + Fault Codes & Readiness + Mode 06) */}
           <div className={`${!isMobileLandscape && mobileTab === "passport" ? "block" : "hidden"} lg:block space-y-3 md:space-y-4`}>
             {/* Vehicle Health & Stats Passport Card */}
-            <section aria-label="Vehicle Health and Stats" className="bg-panel border border-borderc rounded-xl p-3.5 md:p-4 space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-borderc pb-3">
-                <div>
-                  <h2 className="text-sm font-semibold text-white">Vehicle Health &amp; Stats</h2>
-                  <p className="text-xs text-slate-400">Read-only deterministic inspection from live ECU &amp; Mode 01/03/06/07/0A data.</p>
-                </div>
+            <section aria-label="Vehicle health" className="bg-panel border border-borderc rounded-xl p-3.5 md:p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-borderc pb-2.5">
+                <h2 className="text-sm font-semibold text-white">Vehicle health</h2>
+                <button
+                  onClick={shareSnapshot}
+                  className="bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-200 px-3 py-1.5 rounded-lg text-xs font-medium min-h-[34px]"
+                >
+                  Share report
+                </button>
               </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <span className={`px-2.5 py-1 rounded-md text-xs font-bold border ${healthPassport.badgeCls}`}>
-                    {healthPassport.verdict}
-                  </span>
-                  <span className="text-xs text-slate-300">{healthPassport.summary}</span>
-                </div>
-                <div className="flex items-center gap-2 flex-shrink-0">
-                  <button
-                    onClick={shareSnapshot}
-                    className="bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-200 px-3 py-1.5 rounded-lg text-xs font-medium min-h-[34px]"
-                  >
-                    Share Report
-                  </button>
-                </div>
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span className={`px-2.5 py-1 rounded-md text-xs font-bold border shrink-0 ${healthPassport.badgeCls}`}>
+                  {healthPassport.verdict}
+                </span>
+                <span className="text-xs text-slate-300">{healthPassport.summary}</span>
               </div>
 
               {healthPassport.groups.length > 0 && (
@@ -3579,18 +3556,15 @@
 
             {/* Read-only Fault Codes & Readiness Section */}
             <div className="bg-panel border border-borderc rounded-xl p-3.5 md:p-4 space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-borderc pb-3">
-              <div>
-                <h2 className="text-sm font-semibold text-white">Fault codes &amp; readiness</h2>
-                <p className="text-xs text-slate-400">Read-only diagnostics (Mode 0101, 03, 07, 0A).</p>
-              </div>
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-borderc pb-2.5">
+              <h2 className="text-sm font-semibold text-white">Fault codes</h2>
               <div className="flex flex-wrap gap-2">
                 <button
                   onClick={readDTCs}
                   disabled={!status.connected}
                   className="bg-sky-700 hover:bg-sky-600 text-white px-3.5 py-2 rounded-lg text-xs font-medium min-h-[38px] disabled:opacity-40"
                 >
-                  Read codes (safe)
+                  Read codes
                 </button>
               </div>
             </div>
@@ -3684,21 +3658,19 @@
                 </div>
               </div>
             ) : (
-              <div className="text-xs text-slate-400">No fault data yet. Connect and click Read codes (safe).</div>
+              <div className="text-xs text-slate-400">Not read yet.</div>
             )}
 
             {/* Mode 06 On-Board Monitoring Tests */}
-            <div className="border-t border-borderc pt-4 space-y-3">
+            <div className="border-t border-borderc pt-3 space-y-2.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="text-xs text-slate-400">
-                  Read-only ECU emissions self-test results (Mode 06).
-                </div>
+                <h3 className="text-xs font-semibold text-slate-200">Mode 06 tests</h3>
                 <button
                   onClick={readMode06}
                   disabled={!status.connected || loadingMode06}
                   className="bg-sky-800 hover:bg-sky-700 text-white px-3.5 py-2 rounded-lg text-xs font-medium min-h-[38px] disabled:opacity-40"
                 >
-                  {loadingMode06 ? "Reading Mode 06..." : "Mode 06 On-Board Tests"}
+                  {loadingMode06 ? "Reading Mode 06..." : "Read Mode 06"}
                 </button>
               </div>
 
@@ -3790,11 +3762,8 @@
               aria-label="Recorded sessions"
               className="bg-panel border border-borderc rounded-xl p-3.5 md:p-4 space-y-3"
             >
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-borderc pb-3">
-              <div>
-                <h2 className="text-sm font-semibold text-white">Recorded Sessions</h2>
-                <p className="text-xs text-slate-400">Saved drive logs with CSV export and session management.</p>
-              </div>
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-borderc pb-2.5">
+              <h2 className="text-sm font-semibold text-white">Sessions</h2>
               <button
                 onClick={fetchSessions}
                 disabled={sessionsLoading}
@@ -3821,7 +3790,7 @@
             {sessionsLoading && sessions.length === 0 ? (
               <div className="text-xs text-slate-400 py-2">Loading recorded sessions...</div>
             ) : sessions.length === 0 ? (
-              <div className="text-xs text-slate-400 py-2">No recorded sessions yet. Connect to a vehicle or simulator to record a drive.</div>
+              <div className="text-xs text-slate-400 py-2">No sessions recorded yet.</div>
             ) : (
               <div className="space-y-2">
                 {sessions.map((s) => {
@@ -3936,14 +3905,9 @@
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="space-y-0.5">
-                <div className="flex items-center gap-2">
-                  <h2 className="text-sm font-semibold text-rose-200">ECU Write / Maintenance</h2>
-                  <span className="px-2 py-0.5 rounded bg-rose-950/80 border border-rose-700/70 text-[10px] font-mono text-rose-200">
-                    ECU Write Zone · Mode 04
-                  </span>
-                </div>
+                <h2 className="text-sm font-semibold text-rose-200">ECU write</h2>
                 <p className="text-xs text-slate-400">
-                  Isolated from read-only diagnostics. Clear Fault Codes (Mode 04) resets stored/pending DTCs, turns off MIL, and clears readiness monitors.
+                  Mode 04 clears DTCs, turns off MIL, and resets readiness monitors.
                 </p>
               </div>
               <div className="flex items-center gap-2">
@@ -3953,7 +3917,7 @@
                   disabled={!status.connected}
                   className="bg-rose-950 hover:bg-rose-900 border border-rose-700 text-rose-200 px-3.5 py-2 rounded-lg text-xs font-medium min-h-[38px] disabled:opacity-40"
                 >
-                  {clearArmed ? "Cancel" : "Clear codes (ECU write)"}
+                  {clearArmed ? "Cancel" : "Clear codes (Mode 04)"}
                 </button>
                 <button
                   type="button"
@@ -4126,7 +4090,7 @@
               <div className="bg-panel border border-borderc rounded-xl w-full max-w-md p-4 space-y-3">
                 <div className="flex items-center justify-between border-b border-borderc pb-2.5">
                   <div>
-                    <h3 className="text-sm font-semibold text-white">Drive Story</h3>
+                    <h3 className="text-sm font-semibold text-white">Drive summary</h3>
                     <p className="text-[11px] text-slate-400">{driveStoryModal.vehicleName}</p>
                   </div>
                   <button onClick={() => setDriveStoryModal(null)} className="text-xs text-slate-400 hover:text-white px-2 py-1">Close</button>
