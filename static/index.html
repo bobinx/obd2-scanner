@@ -1331,6 +1331,21 @@
           }).catch(() => {});
         }
       }, [theme]);
+      const [isMobileLandscape, setIsMobileLandscape] = useState(() => {
+        try { return window.matchMedia("(max-height: 500px) and (max-width: 1023px)").matches; } catch { return false; }
+      });
+      useEffect(() => {
+        if (typeof window.matchMedia !== "function") return;
+        const mq = window.matchMedia("(max-height: 500px) and (max-width: 1023px)");
+        const sync = () => setIsMobileLandscape(mq.matches);
+        sync();
+        mq.addEventListener?.("change", sync);
+        window.addEventListener("resize", sync);
+        return () => {
+          mq.removeEventListener?.("change", sync);
+          window.removeEventListener("resize", sync);
+        };
+      }, []);
       const [profiles, setProfiles] = useState({});
       const [customCars, setCustomCars] = useState(loadCustomCars);
       const [carModalOpen, setCarModalOpen] = useState(false);
@@ -2468,7 +2483,7 @@
       return (
         <div className="max-w-7xl mx-auto lg:px-6 space-y-3 md:space-y-4">
           {/* Header */}
-          <header className="sticky top-0 z-30 bg-slatebg/95 backdrop-blur px-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] lg:px-0 py-2 lg:py-3 pt-[calc(0.5rem+env(safe-area-inset-top))] lg:pt-3 flex items-center justify-between gap-2 border-b border-borderc">
+          <header className={`${isMobileLandscape ? "hidden" : "sticky"} top-0 z-30 bg-slatebg/95 backdrop-blur px-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] lg:px-0 py-2 lg:py-3 pt-[calc(0.5rem+env(safe-area-inset-top))] lg:pt-3 flex items-center justify-between gap-2 border-b border-borderc`}>
             <div className="flex items-center gap-2 min-w-0 flex-1">
               <span
                 role="status"
@@ -2580,11 +2595,11 @@
             );
           })()}
 
-          <main className="px-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] lg:px-0 pb-20 lg:pb-6 space-y-3 md:space-y-4">
-          {/* GARAGE: Connection, My Vehicles & Adapter Setup (always visible on lg+, Garage tab on mobile/landscape) */}
+          <main className={`px-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] lg:px-0 ${isMobileLandscape ? "pt-[max(0.5rem,env(safe-area-inset-top))] pb-[max(0.5rem,env(safe-area-inset-bottom))]" : "pb-20"} lg:pb-6 space-y-3 md:space-y-4`}>
+          {/* GARAGE: Connection, My Vehicles & Adapter Setup (always visible on lg+, Garage tab on mobile portrait) */}
           <section
             aria-label="Garage and adapter setup"
-            className={`${mobileTab === "garage" ? "block" : "hidden"} lg:block bg-panel border border-borderc rounded-xl p-4 lg:p-3.5 space-y-4 lg:space-y-3`}
+            className={`${!isMobileLandscape && mobileTab === "garage" ? "block" : "hidden"} lg:block bg-panel border border-borderc rounded-xl p-4 lg:p-3.5 space-y-4 lg:space-y-3`}
           >
             {/* First-run onboarding banner */}
             {!status.connected && sessions.length === 0 && !window.webkit?.messageHandlers?.obdBridge && (
@@ -2855,8 +2870,8 @@
             )}
           </section>
 
-          {/* LIVE VIEW (always visible on lg+, or when mobileTab === 'live') */}
-          <div className={`${mobileTab === "live" ? "block" : "hidden"} lg:block space-y-3 md:space-y-4`}>
+          {/* LIVE VIEW (always visible on lg+, mobile landscape, or when mobileTab === 'live') */}
+          <div className={`${isMobileLandscape || mobileTab === "live" ? "block" : "hidden"} lg:block space-y-3 md:space-y-4`}>
             {/* Compact Connect Adapter / Try Demo Banner */}
             {!status.connected && (
               <div className="bg-sky-950/50 border border-sky-700/60 rounded-xl p-2.5 md:p-3 flex flex-wrap items-center justify-between gap-2">
@@ -2883,8 +2898,8 @@
                 </div>
               </div>
             )}
-            {/* Mobile 3-way sub-tab bar inside Live */}
-            <div role="tablist" aria-label="Live views" className="lg:hidden grid grid-cols-3 gap-1 bg-panel border border-borderc rounded-xl p-1">
+            {/* Mobile 3-way sub-tab bar inside Live (hidden in full-screen landscape) */}
+            <div role="tablist" aria-label="Live views" className={`${isMobileLandscape ? "hidden" : "lg:hidden"} grid grid-cols-3 gap-1 bg-panel border border-borderc rounded-xl p-1`}>
               {[
                 { id: "overview", label: "Overview" },
                 { id: "charts", label: "Charts" },
@@ -2906,7 +2921,7 @@
               ))}
             </div>
 
-            <div className={`${liveSubTab === "overview" ? "block" : "hidden"} lg:block space-y-3 md:space-y-4`}>
+            <div className={`${isMobileLandscape || liveSubTab === "overview" ? "block" : "hidden"} lg:block space-y-3 md:space-y-4`}>
             {/* Primary 6-Card KPI Grid (2x3 mobile, 3x2 tablet/landscape, 6-col desktop) */}
             <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-2.5 md:gap-3">
               {[
@@ -3122,7 +3137,7 @@
           </div>
 
           {/* CHARTS & MECHANIC WORKBENCH GRID (split by liveSubTab on < lg, side-by-side on lg+) */}
-          <div className={`${mobileTab === "live" ? "grid" : "hidden"} lg:grid grid-cols-1 lg:grid-cols-12 gap-4 items-start`}>
+          <div className={`${!isMobileLandscape && mobileTab === "live" ? "grid" : "hidden"} lg:grid grid-cols-1 lg:grid-cols-12 gap-4 items-start`}>
             {/* Left: Vertical List of Active Charts (only groups with read metrics) */}
             <div className={`${liveSubTab === "charts" ? "block" : "hidden"} lg:block lg:col-span-7 space-y-3`}>
               <div className="bg-panel border border-borderc rounded-xl px-3.5 py-2.5 flex items-center justify-between gap-2">
@@ -3466,7 +3481,7 @@
           </div>
 
           {/* PASSPORT TAB (Health Passport + Fault Codes & Readiness + Mode 06) */}
-          <div className={`${mobileTab === "passport" ? "block" : "hidden"} lg:block space-y-3 md:space-y-4`}>
+          <div className={`${!isMobileLandscape && mobileTab === "passport" ? "block" : "hidden"} lg:block space-y-3 md:space-y-4`}>
             {/* Vehicle Health & Stats Passport Card */}
             <section aria-label="Vehicle Health and Stats" className="bg-panel border border-borderc rounded-xl p-3.5 md:p-4 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-borderc pb-3">
@@ -3740,7 +3755,7 @@
           </div>
 
           {/* TRIPS TAB (Recorded Sessions) */}
-          <div className={`${mobileTab === "trips" ? "block" : "hidden"} lg:block space-y-3 md:space-y-4`}>
+          <div className={`${!isMobileLandscape && mobileTab === "trips" ? "block" : "hidden"} lg:block space-y-3 md:space-y-4`}>
             {/* Recorded Sessions Section */}
             <section
               aria-label="Recorded sessions"
@@ -3887,7 +3902,7 @@
           {/* Dedicated ECU Write / Maintenance Section (isolated from setup & read-only diagnostics) */}
           <section
             aria-label="ECU Write and Maintenance"
-            className={`${mobileTab === "garage" ? "block" : "hidden"} lg:block bg-rose-950/20 border-2 border-rose-800/70 rounded-xl p-3.5 md:p-4 space-y-3`}
+            className={`${!isMobileLandscape && mobileTab === "garage" ? "block" : "hidden"} lg:block bg-rose-950/20 border-2 border-rose-800/70 rounded-xl p-3.5 md:p-4 space-y-3`}
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="space-y-0.5">
@@ -4121,11 +4136,11 @@
             </div>
           )}
 
-          {/* Fixed Bottom Mobile Tab Bar */}
+          {/* Fixed Bottom Mobile Tab Bar (hidden in full-screen landscape) */}
           <nav
             aria-label="Primary sections"
             role="tablist"
-            className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-panel/95 backdrop-blur border-t border-borderc px-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] pb-[env(safe-area-inset-bottom)]"
+            className={`${isMobileLandscape ? "hidden" : "lg:hidden"} fixed bottom-0 inset-x-0 z-30 bg-panel/95 backdrop-blur border-t border-borderc px-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] pb-[env(safe-area-inset-bottom)]`}
           >
             <div className="grid grid-cols-4">
               {[
