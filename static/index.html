@@ -2981,7 +2981,7 @@
 
             {/* Fuel Efficiency, Trip Cost & Driving Score Card */}
             <div className="bg-panel border border-borderc rounded-xl p-3.5 space-y-3">
-              <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3 items-center">
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-3 items-center">
                 <div>
                   <div className="text-[11px] text-slate-400">Fuel economy</div>
                   <div className="text-lg md:text-xl font-bold font-mono text-emerald-400">
@@ -3032,14 +3032,6 @@
                     {metrics.fuel_level_pct == null ? "ECU N/A" : "tank remaining"}
                   </div>
                 </div>
-                <div className="flex justify-end items-center col-span-2 md:col-span-2 lg:col-span-1">
-                  <button
-                    onClick={resetTrip}
-                    className="w-full lg:w-auto bg-slate-800 hover:bg-slate-700 border border-slate-600 rounded-lg px-3.5 py-2 text-xs text-slate-200 min-h-[38px]"
-                  >
-                    Reset trip
-                  </button>
-                </div>
               </div>
 
               <div className="pt-3 border-t border-borderc flex flex-wrap items-center justify-between gap-3">
@@ -3069,6 +3061,15 @@
                   <div>Hard brake: <span className="text-slate-200">{driveScore.hardBrake}</span></div>
                   <div>High RPM: <span className="text-slate-200">{driveScore.highRpm}</span></div>
                 </div>
+              </div>
+
+              <div className="pt-2 border-t border-borderc flex justify-end">
+                <button
+                  onClick={resetTrip}
+                  className="w-full lg:w-auto bg-slate-800 hover:bg-slate-700 border border-slate-600 rounded-lg px-4 py-2 text-xs text-slate-200 min-h-[38px]"
+                >
+                  Reset trip
+                </button>
               </div>
             </div>
 
