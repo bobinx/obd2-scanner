@@ -46,13 +46,10 @@ Built on top of the existing `SessionStore` SQLite database (`sessions` + raw `s
   - Car nickname, displacement (cc), cylinder count, Turbo/NA, Fuel type (Petrol / E20 / Diesel), Redline RPM, and Fuel price (₹/L).
   - Seamless multi-car switching for households with 2+ cars.
 
-### E. Opt-In AI Mechanic *(Secondary, Never Forced)*
-- Hidden behind an explicit **"Ask AI"** action on a fault, Health Passport, or anomaly.
-- Supports 1-tap **Copy Prompt for ChatGPT/Gemini/Claude**, **Share Raw Snapshot**, or optional **BYO Gemini API Key** (stored locally in `localStorage`).
-
-### F. Onboarding & Adapter Reliability
+### E. Onboarding & Adapter Reliability
 - **First-Run Demo Mode:** New users can explore Live, Charts, Health Passport, and Sessions CSV without owning a dongle yet.
 - **Adapter Compatibility Tester:** 1-tap diagnostic check for cheap ELM327 v1.5/v2.1 BLE clones with clear pairing guidance.
+- **Raw Snapshot & CSV Sharing:** 1-tap raw telemetry snapshot (`Share Report` / Header Share) and raw SQLite-to-CSV export in `Trips` for sharing clean session/diagnostic data externally (e.g., to Gemini).
 
 ---
 
@@ -62,7 +59,7 @@ Built on top of the existing `SessionStore` SQLite database (`sessions` + raw `s
 | --- | --- | --- |
 | **Phase 1: App Shell & Garage** | Custom Car Builder + Onboarding | Custom car CRUD, `Generic` fallback, first-run Demo prompt, Apple Developer Program enrollment for TestFlight |
 | **Phase 2: Health Passport & Drive Story** | Offline Diagnostics + Post-Drive Card | 1-tap Used-Car Checkup, 1-tap PUC Readiness, Post-Drive Summary sheet on disconnect |
-| **Phase 3: Trends & Opt-In AI** | Multi-session Insights + Secondary AI | Cross-session battery/LTFT/efficiency trends, opt-in Apple Foundation Models / BYO-key AI Mechanic |
+| **Phase 3: Long-Term Trends** | Multi-session Insights | Cross-session battery/LTFT/efficiency trends, clean raw snapshot & CSV sharing to external tools (in-app AI deferred) |
 | **Phase 4: TestFlight Beta** | Real-world Validation | Beta test with Indian car communities (ELM327 v1.5/v2.1, Vgate, Modaxe) before Android port |
 
 ---
@@ -77,3 +74,4 @@ Built on top of the existing `SessionStore` SQLite database (`sessions` + raw `s
 ## 5. Change Log
 - **2026-12-26:** Initial product plan drafted from `/grill-me` product interview.
 - **2026-12-26 (v1 Build):** Updated `Live` tab to preserve 100% of existing KPIs, charts, Driving Score, Performance Timer, PIDs, Alerts, and Read-Only Console via `Overview | Charts | Mechanic` progressive disclosure; implementing Custom Car Builder (`custom_profile`), `Passport` (Used-Car & PUC Checkups), `Trips` (Drive Stories + Cross-Session Trends + Raw CSV), `Garage`, and Opt-In AI Mechanic.
+- **2026-12-26 (iOS Polish & AI Removal):** Removed in-app AI Mechanic modal/key/buttons in favor of clean Raw Snapshot & CSV sharing to Gemini; added iPhone 16 full-screen `env(safe-area-inset-top/bottom)` support & `/api/theme` status bar sync; moved primary mobile navigation to a fixed bottom tab bar (`Passport | Live | Trips | Garage`) with compact single-row header; added Light & AMOLED Dark themes, KPI block gauges, and `012F` fuel level PID.

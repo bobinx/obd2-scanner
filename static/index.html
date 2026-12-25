@@ -919,7 +919,6 @@
     }
 
     const CUSTOM_CARS_KEY = "obd2_custom_cars_v1";
-    const GEMINI_KEY_STORAGE = "obd2_gemini_key";
 
     function loadCustomCars() {
       try {
@@ -1270,54 +1269,6 @@
       };
     }
 
-    function buildAiDiagnosticPrompt({ profile, status, metrics, dtcData, redFlags, focusContext }) {
-      const lines = [
-        `You are an expert automotive OBD2 diagnostic mechanic. Analyze the telemetry below concisely and give actionable next steps.`,
-        ``,
-        `Vehicle: ${profile?.name || "Unknown"} (${profile?.displacement_l || "?"} L, ${profile?.has_turbo ? "Turbo" : "NA"})`,
-        `Connection: ${status?.connected ? `${status.mode?.toUpperCase()} · ${status.elm_version || "ELM327"} · ${status.protocol || "Auto"}` : "Disconnected / Cached"}`,
-      ];
-      if (focusContext) {
-        lines.push(``, `Focus Issue: ${focusContext.title || focusContext.verdict || "Diagnostic Check"}`);
-        if (focusContext.description || focusContext.summary) {
-          lines.push(`Detail: ${focusContext.description || focusContext.summary}`);
-        }
-      }
-      if (redFlags?.length) {
-        lines.push(``, `Active Anomalies:`);
-        redFlags.forEach((f) => lines.push(`- [${String(f.severity || "warn").toUpperCase()}] ${f.title}: ${f.description}`));
-      }
-      if (dtcData) {
-        lines.push(
-          ``,
-          `DTCs & Readiness:`,
-          `- MIL: ${dtcData.mil_on ? "ON" : "OFF"}`,
-          `- Stored (03): ${dtcData.dtcs?.length ? dtcData.dtcs.join(", ") : "None"}`,
-          `- Pending (07): ${dtcData.pending_dtcs?.length ? dtcData.pending_dtcs.join(", ") : "None"}`,
-          `- Permanent (0A): ${dtcData.permanent_dtcs?.length ? dtcData.permanent_dtcs.join(", ") : "None"}`,
-          `- Dist since clear (0131): ${dtcData.dist_since_clear_km ?? "?"} km`
-        );
-      }
-      const keyMetrics = [
-        ["RPM", metrics?.rpm, "rpm"],
-        ["Speed", metrics?.speed, "km/h"],
-        ["Coolant", metrics?.coolant_temp, "°C"],
-        ["STFT", metrics?.stft, "%"],
-        ["LTFT", metrics?.ltft, "%"],
-        ["O2 B1S1", metrics?.o2_b1s1, "V"],
-        ["O2 B1S2", metrics?.o2_b1s2, "V"],
-        ["Cat Temp", metrics?.cat_temp_b1s1, "°C"],
-        ["MAP", metrics?.map_kpa, "kPa"],
-        ["Battery", metrics?.ctrl_mod_v ?? metrics?.battery_v, "V"],
-        ["Fuel Status", metrics?.fuel_status, ""],
-      ].filter(([, v]) => v != null);
-      if (keyMetrics.length) {
-        lines.push(``, `Live Readings:`);
-        keyMetrics.forEach(([k, v, u]) => lines.push(`- ${k}: ${v}${u ? " " + u : ""}`));
-      }
-      return lines.join("\n");
-    }
-
     function App() {
       const [theme, setTheme] = useState(() => {
         try {
@@ -1332,6 +1283,13 @@
         document.documentElement.classList.toggle("dark", !isLight);
         document.documentElement.style.colorScheme = isLight ? "light" : "dark";
         try { localStorage.setItem("obd2_theme_v1", theme); } catch {}
+        if (window.webkit?.messageHandlers?.obdBridge) {
+          fetch("/api/theme", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ theme }),
+          }).catch(() => {});
+        }
       }, [theme]);
       const [profiles, setProfiles] = useState({});
       const [customCars, setCustomCars] = useState(loadCustomCars);
@@ -1401,14 +1359,6 @@
       const [trendsLoading, setTrendsLoading] = useState(false);
       const [driveStoryModal, setDriveStoryModal] = useState(null);
       const [adapterTest, setAdapterTest] = useState({ running: false, results: null, error: null });
-      const [aiModal, setAiModal] = useState({ open: false, context: null });
-      const [geminiKey, setGeminiKey] = useState(() => {
-        try { return localStorage.getItem(GEMINI_KEY_STORAGE) || ""; } catch { return ""; }
-      });
-      const [geminiOpen, setGeminiOpen] = useState(false);
-      const [geminiLoading, setGeminiLoading] = useState(false);
-      const [geminiResult, setGeminiResult] = useState("");
-      const [geminiError, setGeminiError] = useState("");
       const [driveScore, setDriveScore] = useState({
         score: 100,
         smoothness: 100,
@@ -2364,76 +2314,6 @@
         showToast("Custom car removed");
       };
 
-      const openAskAi = (context = null) => {
-        setGeminiResult("");
-        setGeminiError("");
-        setAiModal({ open: true, context });
-      };
-
-      const copyAiPrompt = async () => {
-        const prompt = buildAiDiagnosticPrompt({
-          profile: activeProfile,
-          status,
-          metrics,
-          dtcData,
-          redFlags,
-          focusContext: aiModal.context,
-        });
-        try {
-          await navigator.clipboard.writeText(prompt);
-          showToast("Diagnostic prompt copied");
-        } catch {
-          setErrorMsg("Clipboard copy unavailable");
-        }
-      };
-
-      const saveGeminiKey = (val) => {
-        setGeminiKey(val);
-        try {
-          if (val.trim()) localStorage.setItem(GEMINI_KEY_STORAGE, val.trim());
-          else localStorage.removeItem(GEMINI_KEY_STORAGE);
-        } catch {}
-      };
-
-      const analyzeWithGemini = async () => {
-        const key = geminiKey.trim();
-        if (!key) {
-          setGeminiError("Enter a Gemini API key first.");
-          return;
-        }
-        setGeminiLoading(true);
-        setGeminiError("");
-        setGeminiResult("");
-        const prompt = buildAiDiagnosticPrompt({
-          profile: activeProfile,
-          status,
-          metrics,
-          dtcData,
-          redFlags,
-          focusContext: aiModal.context,
-        });
-        try {
-          const res = await fetch(
-            `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(key)}`,
-            {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({
-                contents: [{ parts: [{ text: prompt }] }],
-              }),
-            }
-          );
-          const data = await res.json();
-          if (!res.ok) throw new Error(data?.error?.message || `Gemini API error (${res.status})`);
-          const text = data?.candidates?.[0]?.content?.parts?.map((p) => p.text).filter(Boolean).join("\n") || "No response text returned.";
-          setGeminiResult(text);
-        } catch (e) {
-          setGeminiError(e.message || "Failed to analyze with Gemini");
-        } finally {
-          setGeminiLoading(false);
-        }
-      };
-
       const healthPassport = useMemo(
         () => evaluateHealthPassport(passportMode, { status, metrics, dtcData, mode06Data, profile: activeProfile }),
         [passportMode, status, metrics, dtcData, mode06Data, activeProfile]
@@ -2622,10 +2502,10 @@
       };
 
       return (
-        <div className="max-w-7xl mx-auto p-3 md:p-6 space-y-3 md:space-y-4 pb-8">
+        <div className="max-w-7xl mx-auto px-3 md:px-6 pb-24 md:pb-6 space-y-3 md:space-y-4">
           {/* Header */}
-          <header className="flex items-center justify-between gap-2 border-b border-borderc pb-3">
-            <div className="flex items-center gap-2.5 min-w-0 flex-1">
+          <header className="sticky top-0 z-30 bg-slatebg/95 backdrop-blur -mx-3 px-3 md:-mx-6 md:px-6 py-2 md:py-3 pt-[calc(0.5rem+env(safe-area-inset-top))] md:pt-3 flex items-center justify-between gap-2 border-b border-borderc">
+            <div className="flex items-center gap-2 min-w-0 flex-1">
               <span
                 role="status"
                 title={status.connected ? `Connected (${status.mode.toUpperCase()})` : "Disconnected"}
@@ -2635,17 +2515,24 @@
                 <span className={`w-2.5 h-2.5 rounded-full ${status.connected ? "bg-emerald-400 animate-pulse" : "bg-rose-500"}`} />
               </span>
               <div className="min-w-0 flex-1">
-                <h1 className="text-base md:text-xl font-bold tracking-tight text-white truncate">
-                  {status.connected ? activeProfile.name : "OBD2 Monitor"}
-                </h1>
-                <p className="text-[11px] md:text-xs text-slate-400 mt-0.5 truncate">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <h1 className="text-sm md:text-xl font-bold tracking-tight text-white truncate">
+                    {status.connected ? activeProfile.name : "OBD2 Monitor"}
+                  </h1>
+                  {status.connected && (
+                    <span className="md:hidden px-1.5 py-0.5 rounded text-[10px] font-semibold uppercase bg-emerald-950/70 border border-emerald-700/60 text-emerald-300 flex-shrink-0">
+                      {status.mode === "demo" ? "Demo" : status.mode.toUpperCase()}
+                    </span>
+                  )}
+                </div>
+                <p className="hidden md:block text-xs text-slate-400 mt-0.5 truncate">
                   {status.connected
                     ? `${status.elm_version} · ${status.protocol} · ${status.supported_pid_count} PIDs`
                     : "Disconnected. Select an adapter to connect."}
                 </p>
               </div>
             </div>
-            <div className="flex items-center gap-1.5 flex-shrink-0">
+            <div className="flex items-center gap-1 flex-shrink-0">
               {status.connected && (
                 <span className="px-2 py-1 rounded-full text-[11px] font-mono bg-sky-950/70 border border-sky-700/50 text-sky-300">
                   {metrics.hz != null ? metrics.hz.toFixed(1) : "--"} Hz
@@ -2656,27 +2543,20 @@
                 aria-pressed={alertSound}
                 title={alertSound ? "Alert sound ON" : "Alert sound OFF"}
                 aria-label={alertSound ? "Disable alert sound" : "Enable alert sound"}
-                className={`inline-flex items-center gap-1 px-2.5 h-10 rounded-lg text-[11px] font-medium border ${
+                className={`inline-flex items-center justify-center gap-1 w-9 h-9 md:w-auto md:px-2.5 md:h-10 rounded-lg text-[11px] font-medium border ${
                   alertSound
                     ? "bg-amber-950/60 border-amber-600/70 text-amber-200"
                     : "bg-transparent border-transparent md:border-slate-700/80 hover:bg-slate-800/60 text-slate-400 hover:text-slate-200"
                 }`}
               >
                 <span aria-hidden="true">{alertSound ? "🔔" : "🔕"}</span>
-                <span className="hidden sm:inline">Alert sound</span>
-              </button>
-              <button
-                onClick={() => openAskAi(null)}
-                title="Ask AI Mechanic (opt-in)"
-                className="inline-flex items-center gap-1 px-2.5 h-10 rounded-lg text-[11px] font-medium border border-slate-700/80 bg-slate-900/60 hover:bg-slate-800 text-slate-200"
-              >
-                <span>Ask AI</span>
+                <span className="hidden md:inline">Alert sound</span>
               </button>
               <button
                 onClick={() => setTheme((t) => (t === "light" ? "amoled" : "light"))}
                 title={theme === "light" ? "Switch to AMOLED dark theme" : "Switch to light theme"}
                 aria-label={theme === "light" ? "Switch to AMOLED dark theme" : "Switch to light theme"}
-                className="inline-flex items-center justify-center w-10 h-10 rounded-lg border border-slate-700/80 bg-slate-900/60 hover:bg-slate-800 text-slate-300 hover:text-white"
+                className="inline-flex items-center justify-center w-9 h-9 md:w-10 md:h-10 rounded-lg border border-slate-700/80 bg-slate-900/60 hover:bg-slate-800 text-slate-300 hover:text-white"
               >
                 {theme === "light" ? (
                   <svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="w-4 h-4">
@@ -2696,7 +2576,7 @@
                 onClick={shareSnapshot}
                 title="Share raw telemetry snapshot"
                 aria-label="Share raw telemetry snapshot"
-                className="inline-flex items-center justify-center w-10 h-10 rounded-lg bg-transparent hover:bg-slate-800/60 text-slate-300 hover:text-white"
+                className="inline-flex items-center justify-center w-9 h-9 md:w-10 md:h-10 rounded-lg bg-transparent hover:bg-slate-800/60 text-slate-300 hover:text-white"
               >
                 <svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="w-4 h-4">
                   <path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/>
@@ -2719,30 +2599,6 @@
               {shareToast}
             </div>
           )}
-
-          {/* Mobile 4-Tab Navigation Bar */}
-          <nav aria-label="Primary sections" role="tablist" className="md:hidden grid grid-cols-4 gap-1 bg-panel border border-borderc rounded-xl p-1.5 sticky top-0 z-20">
-            {[
-              { id: "passport", label: "Passport" },
-              { id: "live", label: redFlags.length + anomalies.length > 0 ? `Live·${redFlags.length + anomalies.length}` : "Live" },
-              { id: "trips", label: "Trips" },
-              { id: "garage", label: "Garage" },
-            ].map((tab) => (
-              <button
-                key={tab.id}
-                role="tab"
-                aria-selected={mobileTab === tab.id}
-                onClick={() => setMobileTab(tab.id)}
-                className={`min-h-[42px] rounded-lg text-xs font-semibold transition ${
-                  mobileTab === tab.id
-                    ? "bg-sky-700 text-white"
-                    : "text-slate-400 hover:text-slate-200"
-                }`}
-              >
-                {tab.label}
-              </button>
-            ))}
-          </nav>
 
           {/* Persistent Compact Fault Banner (visible across all tabs when error alert / MIL / active DTC) */}
           {(redFlags.some((f) => normalizeSeverity(f.severity) === "error") || dtcData?.mil_on || (dtcData?.dtcs?.length || 0) > 0 || (dtcData?.permanent_dtcs?.length || 0) > 0) && (() => {
@@ -3063,7 +2919,7 @@
                   role="tab"
                   aria-selected={liveSubTab === st.id}
                   onClick={() => setLiveSubTab(st.id)}
-                  className={`min-h-[36px] rounded-lg text-xs font-semibold transition ${
+                  className={`py-1 text-[11px] rounded-lg font-semibold transition ${
                     liveSubTab === st.id
                       ? "bg-sky-800 text-white"
                       : "text-slate-400 hover:text-slate-200"
@@ -3279,13 +3135,6 @@
                         <div className="font-semibold">{f.title}</div>
                         <div className="text-[11px] opacity-90 mt-0.5">{f.description}</div>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => openAskAi(f)}
-                        className="shrink-0 px-2 py-1 rounded bg-slate-900/70 hover:bg-slate-800 border border-slate-700/80 text-[11px] font-medium text-sky-300"
-                      >
-                        Ask AI
-                      </button>
                     </div>
                   ))}
                 </div>
@@ -3682,12 +3531,6 @@
                     className="bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-200 px-3 py-1.5 rounded-lg text-xs font-medium min-h-[34px]"
                   >
                     Share Report
-                  </button>
-                  <button
-                    onClick={() => openAskAi({ title: `Health Passport (${passportMode === "used_car" ? "Used-Car Check" : "PUC Readiness"}): ${healthPassport.verdict}`, description: healthPassport.summary })}
-                    className="bg-sky-900/60 hover:bg-sky-800/70 border border-sky-700 text-sky-200 px-3 py-1.5 rounded-lg text-xs font-medium min-h-[34px]"
-                  >
-                    Ask AI
                   </button>
                 </div>
               </div>
@@ -4354,82 +4197,83 @@
             </div>
           )}
 
-          {/* Opt-In AI Mechanic Modal */}
-          {aiModal.open && (
-            <div role="dialog" aria-modal="true" aria-label="AI Mechanic" className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
-              <div className="bg-panel border border-borderc rounded-xl w-full max-w-lg max-h-[90vh] overflow-y-auto p-4 space-y-3">
-                <div className="flex items-center justify-between border-b border-borderc pb-2.5">
-                  <div>
-                    <h3 className="text-sm font-semibold text-white">AI Mechanic (Opt-In)</h3>
-                    <p className="text-[11px] text-slate-400">
-                      {activeProfile.name} · {status.connected ? `${status.mode.toUpperCase()} connected` : "Offline / Cached"}
-                    </p>
-                  </div>
-                  <button onClick={() => setAiModal({ open: false, context: null })} className="text-xs text-slate-400 hover:text-white px-2 py-1">Close</button>
-                </div>
-
-                {aiModal.context && (
-                  <div className="bg-slatebg border border-slate-700/80 rounded-lg p-2.5 text-xs">
-                    <div className="font-semibold text-amber-300">{aiModal.context.title}</div>
-                    {aiModal.context.description && <div className="text-slate-300 text-[11px] mt-0.5">{aiModal.context.description}</div>}
-                  </div>
-                )}
-
-                <div className="space-y-2">
+          {/* Fixed Bottom Mobile Tab Bar */}
+          <nav
+            aria-label="Primary sections"
+            role="tablist"
+            className="md:hidden fixed bottom-0 inset-x-0 z-30 bg-panel/95 backdrop-blur border-t border-borderc pb-[env(safe-area-inset-bottom)]"
+          >
+            <div className="grid grid-cols-4">
+              {[
+                {
+                  id: "passport",
+                  label: "Passport",
+                  icon: (
+                    <svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="w-5 h-5">
+                      <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+                      <path d="m9 12 2 2 4-4"/>
+                    </svg>
+                  ),
+                },
+                {
+                  id: "live",
+                  label: "Live",
+                  badge: redFlags.length + anomalies.length,
+                  icon: (
+                    <svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="w-5 h-5">
+                      <path d="M22 12h-4l-3 9L9 3l-3 9H2"/>
+                    </svg>
+                  ),
+                },
+                {
+                  id: "trips",
+                  label: "Trips",
+                  icon: (
+                    <svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="w-5 h-5">
+                      <circle cx="6" cy="19" r="3"/>
+                      <path d="M9 19h8.5a3.5 3.5 0 0 0 0-7h-11a3.5 3.5 0 0 1 0-7H15"/>
+                      <circle cx="18" cy="5" r="3"/>
+                    </svg>
+                  ),
+                },
+                {
+                  id: "garage",
+                  label: "Garage",
+                  icon: (
+                    <svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="w-5 h-5">
+                      <path d="M19 17h2c.6 0 1-.4 1-1v-3c0-.9-.7-1.7-1.5-1.9C18.7 10.6 16 10 16 10s-1.3-1.4-2.2-2.3c-.5-.4-1.1-.7-1.8-.7H5c-.6 0-1.1.4-1.4.9l-1.4 2.9A3.7 3.7 0 0 0 2 12v4c0 .6.4 1 1 1h2"/>
+                      <circle cx="7" cy="17" r="2"/>
+                      <path d="M9 17h6"/>
+                      <circle cx="17" cy="17" r="2"/>
+                    </svg>
+                  ),
+                },
+              ].map((tab) => {
+                const active = mobileTab === tab.id;
+                return (
                   <button
-                    onClick={copyAiPrompt}
-                    className="w-full text-left bg-sky-900/50 hover:bg-sky-800/60 border border-sky-700/70 rounded-lg p-3 text-xs space-y-0.5"
+                    key={tab.id}
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => setMobileTab(tab.id)}
+                    className={`relative flex flex-col items-center justify-center gap-0.5 py-2 text-[10px] font-medium transition ${
+                      active ? "text-sky-400" : "text-slate-400 hover:text-slate-200"
+                    }`}
                   >
-                    <div className="font-semibold text-sky-200">1. Copy Diagnostic Prompt</div>
-                    <div className="text-[11px] text-slate-300">Copies structured prompt + live ECU readings to clipboard for ChatGPT, Gemini, or Claude.</div>
+                    <span className="relative">
+                      {tab.icon}
+                      {tab.badge > 0 && (
+                        <span className="absolute -top-1 -right-2 px-1 min-w-[14px] h-[14px] rounded-full bg-rose-600 text-white text-[9px] font-bold flex items-center justify-center">
+                          {tab.badge}
+                        </span>
+                      )}
+                    </span>
+                    <span>{tab.label}</span>
                   </button>
-
-                  <button
-                    onClick={shareSnapshot}
-                    className="w-full text-left bg-slate-800/70 hover:bg-slate-800 border border-slate-700 rounded-lg p-3 text-xs space-y-0.5"
-                  >
-                    <div className="font-semibold text-slate-100">2. Share Raw Snapshot</div>
-                    <div className="text-[11px] text-slate-400">Exports full raw telemetry markdown without driving score or timer.</div>
-                  </button>
-
-                  <div className="bg-slatebg border border-slate-700/80 rounded-lg p-3 text-xs space-y-2">
-                    <button
-                      type="button"
-                      onClick={() => setGeminiOpen((o) => !o)}
-                      className="w-full flex items-center justify-between text-left font-semibold text-slate-200"
-                    >
-                      <span>3. Optional In-App Gemini Key</span>
-                      <span className="text-[11px] text-slate-400">{geminiOpen ? "Hide" : "Configure"}</span>
-                    </button>
-                    {geminiOpen && (
-                      <div className="space-y-2 pt-1">
-                        <input
-                          type="password"
-                          value={geminiKey}
-                          onChange={(e) => saveGeminiKey(e.target.value)}
-                          placeholder="Paste Gemini API key (saved locally)"
-                          className="w-full bg-panel border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-slate-100 font-mono"
-                        />
-                        <button
-                          onClick={analyzeWithGemini}
-                          disabled={geminiLoading || !geminiKey.trim()}
-                          className="bg-emerald-700 hover:bg-emerald-600 text-white px-3.5 py-2 rounded-lg text-xs font-semibold disabled:opacity-40"
-                        >
-                          {geminiLoading ? "Analyzing with Gemini 2.5 Flash..." : "Analyze with Gemini"}
-                        </button>
-                      </div>
-                    )}
-                    {geminiError && <div className="text-rose-300 text-[11px]">{geminiError}</div>}
-                    {geminiResult && (
-                      <div className="bg-panel border border-borderc rounded-lg p-2.5 text-[11px] text-slate-200 whitespace-pre-wrap max-h-60 overflow-y-auto">
-                        {geminiResult}
-                      </div>
-                    )}
-                  </div>
-                </div>
-              </div>
+                );
+              })}
             </div>
-          )}
+          </nav>
         </div>
       );
     }

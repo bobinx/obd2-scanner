@@ -14,6 +14,7 @@ final class WebBridge: NSObject, WKScriptMessageHandler {
     private var commandWaiters: [CheckedContinuation<Void, Never>] = []
     private var lastMilOn: Bool?
     private var lastDtcCount: Int?
+    var onThemeChange: ((Bool) -> Void)?
 
     override init() {
         super.init()
@@ -259,6 +260,13 @@ final class WebBridge: NSObject, WKScriptMessageHandler {
             let text = body["text"] as? String ?? ""
             presentShareSheet(text: text)
             resolveJS(id: id, status: 200, data: ["shared": true])
+
+        case "/api/theme":
+            let theme = body["theme"] as? String ?? "amoled"
+            let isDark = (theme != "light")
+            UserDefaults.standard.set(isDark, forKey: "obd2_is_dark_theme")
+            onThemeChange?(isDark)
+            resolveJS(id: id, status: 200, data: ["theme": isDark ? "amoled" : "light"])
 
         case "/api/sessions" where method == "GET":
             resolveJS(id: id, status: 200, data: ["sessions": sessionStore.listSessions()])
