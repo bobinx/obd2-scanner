@@ -2853,75 +2853,6 @@
                 )}
               </div>
             )}
-            {/* ECU Write / Maintenance Card */}
-            <div className="bg-rose-950/20 border border-rose-800/70 rounded-xl p-3.5 space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="space-y-0.5">
-                  <div className="flex items-center gap-2">
-                    <h3 className="text-xs font-semibold text-rose-200">ECU Write / Maintenance</h3>
-                    <span className="px-2 py-0.5 rounded bg-rose-950/80 border border-rose-700/70 text-[10px] font-mono text-rose-200">
-                      ECU Write Zone · Mode 04
-                    </span>
-                  </div>
-                  <p className="text-[11px] text-slate-400">
-                    Clear Fault Codes (Mode 04) resets stored/pending DTCs, turns off MIL, and clears readiness monitors.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => { setClearArmed(!clearArmed); setClearAckChecked(false); setClearTyped(""); }}
-                  disabled={!status.connected}
-                  className="bg-rose-950 hover:bg-rose-900 border border-rose-700 text-rose-200 px-3.5 py-2 rounded-lg text-xs font-medium min-h-[38px] disabled:opacity-40"
-                >
-                  {clearArmed ? "Cancel" : "Clear codes (ECU write)"}
-                </button>
-              </div>
-
-              {clearArmed && (
-                <div className="bg-rose-950/40 border border-rose-700/70 rounded-lg p-3.5 space-y-3 text-xs">
-                  <div className="text-rose-200 font-semibold">
-                    Double confirmation required before writing to ECU (Mode 04)
-                  </div>
-                  <p className="text-slate-300">
-                    Clearing codes erases stored/pending DTCs, turns off the Check Engine Light, and resets all emissions readiness monitors (which can affect PUC until driven again).
-                  </p>
-                  <label className="flex items-center gap-2 text-slate-200 cursor-pointer py-1">
-                    <input
-                      type="checkbox"
-                      checked={clearAckChecked}
-                      onChange={(e) => setClearAckChecked(e.target.checked)}
-                      className="w-4 h-4 accent-rose-500"
-                    />
-                    1. I understand this writes to the ECU and resets readiness monitors.
-                  </label>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <label htmlFor="clear-confirm-input" className="text-slate-300">2. Type <strong>CLEAR</strong> to confirm:</label>
-                    <input
-                      id="clear-confirm-input"
-                      value={clearTyped}
-                      onChange={(e) => setClearTyped(e.target.value)}
-                      placeholder="CLEAR"
-                      className="bg-slatebg border border-rose-700 rounded-lg px-2.5 py-1.5 font-mono text-base sm:text-xs text-white w-32 min-h-[38px]"
-                    />
-                    <button
-                      type="button"
-                      onClick={clearDTCs}
-                      disabled={!clearAckChecked || clearTyped.trim().toUpperCase() !== "CLEAR"}
-                      className="bg-rose-600 hover:bg-rose-500 text-white font-semibold px-3.5 py-2 rounded-lg min-h-[38px] disabled:opacity-40"
-                    >
-                      Confirm
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => { setClearArmed(false); setClearAckChecked(false); setClearTyped(""); }}
-                      className="bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-200 px-3 py-2 rounded-lg min-h-[38px]"
-                    >
-                      Cancel
-                    </button>
-                  </div>
-                </div>
-              )}
-            </div>
           </section>
 
           {/* LIVE VIEW (always visible on lg+, or when mobileTab === 'live') */}
@@ -3952,6 +3883,79 @@
             )}
           </section>
           </div>
+
+          {/* Dedicated ECU Write / Maintenance Section (isolated from setup & read-only diagnostics) */}
+          <section
+            aria-label="ECU Write and Maintenance"
+            className={`${mobileTab === "garage" ? "block" : "hidden"} lg:block bg-rose-950/20 border-2 border-rose-800/70 rounded-xl p-3.5 md:p-4 space-y-3`}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="space-y-0.5">
+                <div className="flex items-center gap-2">
+                  <h2 className="text-sm font-semibold text-rose-200">ECU Write / Maintenance</h2>
+                  <span className="px-2 py-0.5 rounded bg-rose-950/80 border border-rose-700/70 text-[10px] font-mono text-rose-200">
+                    ECU Write Zone · Mode 04
+                  </span>
+                </div>
+                <p className="text-xs text-slate-400">
+                  Isolated from read-only diagnostics. Clear Fault Codes (Mode 04) resets stored/pending DTCs, turns off MIL, and clears readiness monitors.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => { setClearArmed(!clearArmed); setClearAckChecked(false); setClearTyped(""); }}
+                disabled={!status.connected}
+                className="bg-rose-950 hover:bg-rose-900 border border-rose-700 text-rose-200 px-3.5 py-2 rounded-lg text-xs font-medium min-h-[38px] disabled:opacity-40"
+              >
+                {clearArmed ? "Cancel" : "Clear codes (ECU write)"}
+              </button>
+            </div>
+
+            {clearArmed && (
+              <div className="bg-rose-950/40 border border-rose-700/70 rounded-lg p-3.5 space-y-3 text-xs">
+                <div className="text-rose-200 font-semibold">
+                  Double confirmation required before writing to ECU (Mode 04)
+                </div>
+                <p className="text-slate-300">
+                  Clearing codes erases stored/pending DTCs, turns off the Check Engine Light, and resets all emissions readiness monitors (which can affect PUC until driven again).
+                </p>
+                <label className="flex items-center gap-2 text-slate-200 cursor-pointer py-1">
+                  <input
+                    type="checkbox"
+                    checked={clearAckChecked}
+                    onChange={(e) => setClearAckChecked(e.target.checked)}
+                    className="w-4 h-4 accent-rose-500"
+                  />
+                  1. I understand this writes to the ECU and resets readiness monitors.
+                </label>
+                <div className="flex flex-wrap items-center gap-2">
+                  <label htmlFor="clear-confirm-input" className="text-slate-300">2. Type <strong>CLEAR</strong> to confirm:</label>
+                  <input
+                    id="clear-confirm-input"
+                    value={clearTyped}
+                    onChange={(e) => setClearTyped(e.target.value)}
+                    placeholder="CLEAR"
+                    className="bg-slatebg border border-rose-700 rounded-lg px-2.5 py-1.5 font-mono text-base sm:text-xs text-white w-32 min-h-[38px]"
+                  />
+                  <button
+                    type="button"
+                    onClick={clearDTCs}
+                    disabled={!clearAckChecked || clearTyped.trim().toUpperCase() !== "CLEAR"}
+                    className="bg-rose-600 hover:bg-rose-500 text-white font-semibold px-3.5 py-2 rounded-lg min-h-[38px] disabled:opacity-40"
+                  >
+                    Confirm
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => { setClearArmed(false); setClearAckChecked(false); setClearTyped(""); }}
+                    className="bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-200 px-3 py-2 rounded-lg min-h-[38px]"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            )}
+          </section>
           </main>
 
           {/* Custom Car Builder Modal */}
