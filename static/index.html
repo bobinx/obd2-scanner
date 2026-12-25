@@ -3033,75 +3033,74 @@
               })}
             </div>
 
-            {/* Fuel Efficiency & Trip Cost Strip */}
-            <div className="bg-panel border border-borderc rounded-xl p-3.5 grid grid-cols-2 md:flex md:items-center md:justify-between gap-3 md:gap-6 items-center">
-              <div>
-                <div className="text-[11px] text-slate-400">Fuel economy</div>
-                <div className="text-lg md:text-xl font-bold font-mono text-emerald-400">
-                  {metrics.inst_kml != null ? metrics.inst_kml.toFixed(1) : "--"} <span className="text-xs font-normal text-slate-400">km/L</span>
-                </div>
-                <div className="text-[11px] font-mono text-slate-400">
-                  avg {metrics.trip_avg_kml != null ? metrics.trip_avg_kml.toFixed(1) : "--"} km/L
-                </div>
-              </div>
-              <div>
-                <div className="text-[11px] text-slate-400">Distance</div>
-                <div className="text-lg md:text-xl font-bold font-mono text-sky-400">
-                  {metrics.trip_km != null ? metrics.trip_km.toFixed(2) : "0.00"} <span className="text-xs font-normal text-slate-400">km</span>
-                </div>
-                <div className="text-[11px] font-mono text-slate-400">
-                  used {metrics.trip_fuel_l != null ? metrics.trip_fuel_l.toFixed(3) : "0.000"} L
-                </div>
-              </div>
-              <div>
-                <div className="text-[11px] text-slate-400">Fuel cost</div>
-                <div className="text-lg md:text-xl font-bold font-mono text-rose-400">
-                  ₹ {metrics.trip_cost_inr != null ? metrics.trip_cost_inr.toFixed(2) : "0.00"}
-                </div>
-                <div className="text-[11px] font-mono text-slate-400">at ₹{confirmedPetrolPrice}/L</div>
-              </div>
-              <div className="min-w-[110px]">
-                <div className="text-[11px] text-slate-400">Fuel Level (012F)</div>
-                <div className={`text-lg md:text-xl font-bold font-mono ${
-                  metrics.fuel_level_pct == null
-                    ? "text-slate-400"
-                    : metrics.fuel_level_pct < 15
-                      ? "text-rose-400"
-                      : metrics.fuel_level_pct < 25
-                        ? "text-amber-400"
-                        : "text-emerald-400"
-                }`}>
-                  {metrics.fuel_level_pct != null ? Math.round(metrics.fuel_level_pct) : "--"}
-                  {metrics.fuel_level_pct != null && <span className="text-xs font-normal text-slate-400"> %</span>}
-                </div>
-                <BlockGauge
-                  value={metrics.fuel_level_pct}
-                  min={0}
-                  max={100}
-                  segments={10}
-                  getColor={(_, v) => (v < 15 ? "bg-rose-500" : v < 25 ? "bg-amber-400" : "bg-emerald-400")}
-                />
-                <div className="text-[10px] font-mono text-slate-400 mt-1">
-                  {metrics.fuel_level_pct == null ? "ECU N/A" : "tank remaining"}
-                </div>
-              </div>
-              <div className="flex justify-end items-center col-span-2 md:col-span-1">
-                <button
-                  onClick={resetTrip}
-                  className="w-full md:w-auto bg-slate-800 hover:bg-slate-700 border border-slate-600 rounded-lg px-3.5 py-2 text-xs text-slate-200 min-h-[38px]"
-                >
-                  Reset trip
-                </button>
-              </div>
-            </div>
-
-            {/* Driving Score & 0-100 Performance Timer */}
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-              <div className="bg-panel border border-borderc rounded-xl p-3.5 flex items-center justify-between gap-3">
+            {/* Fuel Efficiency, Trip Cost & Driving Score Card */}
+            <div className="bg-panel border border-borderc rounded-xl p-3.5 space-y-3">
+              <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3 items-center">
                 <div>
-                  <div className="text-xs text-slate-400">Driving score</div>
-                  <div className="flex items-baseline gap-2 mt-1">
-                    <span className="text-2xl font-bold font-mono text-white">{driveScore.score}</span>
+                  <div className="text-[11px] text-slate-400">Fuel economy</div>
+                  <div className="text-lg md:text-xl font-bold font-mono text-emerald-400">
+                    {metrics.inst_kml != null ? metrics.inst_kml.toFixed(1) : "--"} <span className="text-xs font-normal text-slate-400">km/L</span>
+                  </div>
+                  <div className="text-[11px] font-mono text-slate-400">
+                    avg {metrics.trip_avg_kml != null ? metrics.trip_avg_kml.toFixed(1) : "--"} km/L
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[11px] text-slate-400">Distance</div>
+                  <div className="text-lg md:text-xl font-bold font-mono text-sky-400">
+                    {metrics.trip_km != null ? metrics.trip_km.toFixed(2) : "0.00"} <span className="text-xs font-normal text-slate-400">km</span>
+                  </div>
+                  <div className="text-[11px] font-mono text-slate-400">
+                    used {metrics.trip_fuel_l != null ? metrics.trip_fuel_l.toFixed(3) : "0.000"} L
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[11px] text-slate-400">Fuel cost</div>
+                  <div className="text-lg md:text-xl font-bold font-mono text-rose-400">
+                    ₹ {metrics.trip_cost_inr != null ? metrics.trip_cost_inr.toFixed(2) : "0.00"}
+                  </div>
+                  <div className="text-[11px] font-mono text-slate-400">at ₹{confirmedPetrolPrice}/L</div>
+                </div>
+                <div className="min-w-[110px]">
+                  <div className="text-[11px] text-slate-400">Fuel Level (012F)</div>
+                  <div className={`text-lg md:text-xl font-bold font-mono ${
+                    metrics.fuel_level_pct == null
+                      ? "text-slate-400"
+                      : metrics.fuel_level_pct < 15
+                        ? "text-rose-400"
+                        : metrics.fuel_level_pct < 25
+                          ? "text-amber-400"
+                          : "text-emerald-400"
+                  }`}>
+                    {metrics.fuel_level_pct != null ? Math.round(metrics.fuel_level_pct) : "--"}
+                    {metrics.fuel_level_pct != null && <span className="text-xs font-normal text-slate-400"> %</span>}
+                  </div>
+                  <BlockGauge
+                    value={metrics.fuel_level_pct}
+                    min={0}
+                    max={100}
+                    segments={10}
+                    getColor={(_, v) => (v < 15 ? "bg-rose-500" : v < 25 ? "bg-amber-400" : "bg-emerald-400")}
+                  />
+                  <div className="text-[10px] font-mono text-slate-400 mt-1">
+                    {metrics.fuel_level_pct == null ? "ECU N/A" : "tank remaining"}
+                  </div>
+                </div>
+                <div className="flex justify-end items-center col-span-2 md:col-span-2 lg:col-span-1">
+                  <button
+                    onClick={resetTrip}
+                    className="w-full lg:w-auto bg-slate-800 hover:bg-slate-700 border border-slate-600 rounded-lg px-3.5 py-2 text-xs text-slate-200 min-h-[38px]"
+                  >
+                    Reset trip
+                  </button>
+                </div>
+              </div>
+
+              <div className="pt-3 border-t border-borderc flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <div className="text-[11px] text-slate-400">Driving score</div>
+                  <div className="flex items-baseline gap-2 mt-0.5">
+                    <span className="text-xl font-bold font-mono text-white">{driveScore.score}</span>
                     <span className="text-xs text-slate-400">/ 100</span>
                     <span className={`px-2 py-0.5 rounded text-[11px] font-semibold border ${
                       driveScore.score >= 90
@@ -3115,17 +3114,20 @@
                       {driveScore.score >= 90 ? "Gold" : driveScore.score >= 75 ? "Silver" : driveScore.score >= 60 ? "Bronze" : "Needs work"}
                     </span>
                   </div>
-                  <div className="text-[11px] font-mono text-slate-400 mt-1">
+                  <div className="text-[11px] font-mono text-slate-400 mt-0.5">
                     Smoothness {driveScore.smoothness} · Eco {driveScore.eco}
                   </div>
                 </div>
-                <div className="text-right text-[11px] font-mono text-slate-400 space-y-0.5">
+                <div className="flex flex-wrap gap-x-4 gap-y-1 text-[11px] font-mono text-slate-400">
                   <div>Harsh accel: <span className="text-slate-200">{driveScore.harshAccel}</span></div>
                   <div>Hard brake: <span className="text-slate-200">{driveScore.hardBrake}</span></div>
                   <div>High RPM: <span className="text-slate-200">{driveScore.highRpm}</span></div>
                 </div>
               </div>
+            </div>
 
+            {/* 0-100 Performance Timer */}
+            <div>
               <div className="bg-panel border border-borderc rounded-xl p-3.5 flex items-center justify-between gap-3">
                 <div>
                   <div className="text-xs text-slate-400">Acceleration timer</div>
