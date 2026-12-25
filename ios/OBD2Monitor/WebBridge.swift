@@ -135,6 +135,7 @@ final class WebBridge: NSObject, WKScriptMessageHandler {
             let mode = body["mode"] as? String ?? "ble"
             let address = body["address"] as? String ?? ""
             let vehicle = body["vehicle"] as? String ?? "i20_turbo_dct"
+            let customProfile = body["custom_profile"] as? [String: Any]
             do {
                 let st = try await withCommandLock {
                     shouldResumePolling = false
@@ -142,13 +143,18 @@ final class WebBridge: NSObject, WKScriptMessageHandler {
                     closeActiveSession(status: "completed")
                     lastMilOn = nil
                     lastDtcCount = nil
-                    let status = try await session.connect(mode: mode, address: address, vehicle: vehicle)
-                    let prof = ELM327Session.profiles[session.vehicle] ?? ELM327Session.profiles["generic"]!
+                    let status = try await session.connect(
+                        mode: mode,
+                        address: address,
+                        vehicle: vehicle,
+                        customProfile: customProfile
+                    )
+                    let vehicleName = session.statusDict()["vehicle_name"] as? String ?? vehicle
                     activeSessionId = sessionStore.startSession(
                         mode: session.mode,
                         address: session.address,
                         vehicle: session.vehicle,
-                        vehicleName: prof.name,
+                        vehicleName: vehicleName,
                         elmVersion: session.elmVersion,
                         protocolName: session.protoName,
                         supportedPids: session.supportedPids.sorted()
@@ -256,6 +262,9 @@ final class WebBridge: NSObject, WKScriptMessageHandler {
 
         case "/api/sessions" where method == "GET":
             resolveJS(id: id, status: 200, data: ["sessions": sessionStore.listSessions()])
+
+        case "/api/sessions/trends" where method == "GET":
+            resolveJS(id: id, status: 200, data: sessionStore.getSessionTrends())
 
         default:
             let comps = basePath.split(separator: "/", omittingEmptySubsequences: true)

@@ -115,6 +115,92 @@ VEHICLE_PROFILES: Dict[str, Dict[str, Any]] = {
 }
 
 
+def _clamp_float(val: Any, lo: float, hi: float, default: float) -> float:
+    try:
+        num = float(val)
+    except (TypeError, ValueError):
+        return default
+    if not math.isfinite(num):
+        return default
+    return max(lo, min(hi, num))
+
+
+def _clamp_int(val: Any, lo: int, hi: int, default: int) -> int:
+    try:
+        num = float(val)
+    except (TypeError, ValueError):
+        return default
+    if not math.isfinite(num):
+        return default
+    return max(lo, min(hi, int(round(num))))
+
+
+def _normalize_custom_profile(vehicle_id: str, raw: Dict[str, Any]) -> Dict[str, Any]:
+    """Build a validated vehicle profile dict from user-supplied custom profile data."""
+    base = VEHICLE_PROFILES["generic"]
+    raw_dict = raw if isinstance(raw, dict) else {}
+    raw_specs = raw_dict.get("specs") if isinstance(raw_dict.get("specs"), dict) else {}
+
+    def _pick(key: str, default: Any = None) -> Any:
+        if key in raw_specs and raw_specs[key] is not None:
+            return raw_specs[key]
+        if key in raw_dict and raw_dict[key] is not None:
+            return raw_dict[key]
+        return default
+
+    vid = str(vehicle_id or "").strip() or "custom"
+    name = str(raw_dict.get("name") or "").strip() or "Custom Vehicle"
+    displacement_l = round(_clamp_float(raw_dict.get("displacement_l"), 0.2, 8.0, 1.2), 3)
+
+    raw_turbo = raw_dict.get("has_turbo", False)
+    if isinstance(raw_turbo, str):
+        has_turbo = raw_turbo.strip().lower() in ("1", "true", "yes", "on")
+    else:
+        has_turbo = bool(raw_turbo)
+
+    redline_rpm = _clamp_int(raw_dict.get("redline_rpm"), 3000, 10000, 6200)
+    max_rpm = redline_rpm + 800
+    cylinders = _clamp_int(_pick("cylinders"), 1, 12, 4)
+
+    fuel_raw = str(_pick("fuel", "petrol")).strip().lower()
+    fuel = fuel_raw if fuel_raw in ("petrol", "e20", "diesel") else "petrol"
+
+    max_boost_psi = (
+        round(_clamp_float(_pick("max_boost_psi"), 0.0, 45.0, 18.0), 1)
+        if has_turbo
+        else 0.0
+    )
+
+    return {
+        "id": vid,
+        "name": name,
+        "displacement_l": displacement_l,
+        "max_rpm": max_rpm,
+        "redline_rpm": redline_rpm,
+        "max_speed": 220,
+        "has_turbo": has_turbo,
+        "specs": {
+            "cylinders": cylinders,
+            "aspiration": "Turbo" if has_turbo else "NA",
+            "fuel": fuel,
+            "max_boost_psi": max_boost_psi,
+            "ve": 0.85,
+            "idle_rpm": "700–950 rpm",
+            "idle_rpm_min": 700,
+            "idle_rpm_max": 950,
+            "coolant_normal": "85–105 °C",
+            "coolant_normal_min": 85,
+            "coolant_max": 105,
+            "iat_warn_c": 72 if has_turbo else 58,
+            "stft_warn_pct": 10,
+            "ltft_warn_pct": 10,
+            "fuel_trim_warn_pct": 10,
+        },
+        "fast_keys": set(base.get("fast_keys", set())),
+        "preferred_keys": list(base.get("preferred_keys", [])),
+    }
+
+
 def list_serial_ports() -> List[Dict[str, str]]:
     """List macOS serial ports, prioritizing likely OBD2/Bluetooth devices."""
     ports = sorted(glob.glob("/dev/cu.*"))
@@ -1366,6 +1452,7 @@ class OBD2Session:
         self.mode: str = "disconnected"
         self.address: str = ""
         self.vehicle: str = "i20_turbo_dct"
+        self._custom_profile: Optional[Dict[str, Any]] = None
         self.elm_version: str = ""
         self.protocol: str = ""
         self.supported_pids: set[str] = set()
@@ -1411,10 +1498,17 @@ class OBD2Session:
         address: str = "",
         baudrate: int = 38400,
         vehicle: str = "i20_turbo_dct",
+        custom_profile: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         await self.disconnect()
         self.last_error = None
-        self.vehicle = vehicle if vehicle in VEHICLE_PROFILES else "generic"
+        if custom_profile is not None:
+            vid = str(vehicle or "").strip() or "custom"
+            self.vehicle = vid
+            self._custom_profile = _normalize_custom_profile(vid, custom_profile)
+        else:
+            self.vehicle = vehicle if vehicle in VEHICLE_PROFILES else "generic"
+            self._custom_profile = None
         self._last_baro_kpa = 101.3
         self._last_intake_temp = 35.0
         self._last_map_kpa = None
@@ -1501,6 +1595,7 @@ class OBD2Session:
         self.transport = None
         self.mode = "disconnected"
         self.address = ""
+        self._custom_profile = None
         self.elm_version = ""
         self.protocol = ""
         self._cap_ignition = None
@@ -1532,8 +1627,13 @@ class OBD2Session:
             "has_o2_b1s2": "0115" in self.supported_pids,
         }
 
+    def _active_profile(self) -> Dict[str, Any]:
+        if self._custom_profile is not None:
+            return self._custom_profile
+        return VEHICLE_PROFILES.get(self.vehicle, VEHICLE_PROFILES["generic"])
+
     def status(self) -> Dict[str, Any]:
-        raw_profile = VEHICLE_PROFILES.get(self.vehicle, VEHICLE_PROFILES["generic"])
+        raw_profile = self._active_profile()
         profile = {
             **raw_profile,
             "fast_keys": sorted(raw_profile.get("fast_keys", ())),
@@ -1558,7 +1658,7 @@ class OBD2Session:
             raise ConnectionError("Not connected to OBD2 adapter")
 
         t_start = time.monotonic()
-        profile = VEHICLE_PROFILES.get(self.vehicle, VEHICLE_PROFILES["generic"])
+        profile = self._active_profile()
         fast_keys = profile["fast_keys"]
         metrics: Dict[str, Any] = {"timestamp": time.time()}
         is_can_hw = self._can_batch_supported and self.mode != "sim"

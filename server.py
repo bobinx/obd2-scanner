@@ -63,6 +63,7 @@ class ConnectRequest(BaseModel):
     address: str = ""
     baudrate: int = 38400
     vehicle: str = "i20_turbo_dct"
+    custom_profile: Optional[Dict[str, Any]] = None
 
 
 class RawCommandRequest(BaseModel):
@@ -209,7 +210,11 @@ async def connect_adapter(req: ConnectRequest) -> Dict[str, Any]:
 
         try:
             status = await session.connect(
-                req.mode, req.address, req.baudrate, vehicle=req.vehicle
+                req.mode,
+                req.address,
+                req.baudrate,
+                vehicle=req.vehicle,
+                custom_profile=req.custom_profile,
             )
         except Exception as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -315,6 +320,12 @@ async def reset_trip() -> Dict[str, Any]:
 @app.get("/api/sessions")
 async def get_sessions() -> Dict[str, Any]:
     return {"sessions": store.list_sessions()}
+
+
+@app.get("/api/sessions/trends")
+async def get_session_trends(limit: int = 30) -> Dict[str, Any]:
+    clamped_limit = max(1, min(200, int(limit)))
+    return store.get_session_trends(limit=clamped_limit)
 
 
 @app.get("/api/sessions/{session_id}/export")

@@ -769,8 +769,420 @@
       );
     }
 
+    const CUSTOM_CARS_KEY = "obd2_custom_cars_v1";
+    const GEMINI_KEY_STORAGE = "obd2_gemini_key";
+
+    function loadCustomCars() {
+      try {
+        const raw = JSON.parse(localStorage.getItem(CUSTOM_CARS_KEY) || "[]");
+        return Array.isArray(raw) ? raw : [];
+      } catch {
+        return [];
+      }
+    }
+
+    function saveCustomCars(list) {
+      try { localStorage.setItem(CUSTOM_CARS_KEY, JSON.stringify(list)); } catch {}
+    }
+
+    function customCarToProfile(c) {
+      const dispL = Number((Number(c.displacement_cc || 1000) / 1000).toFixed(2));
+      const isDiesel = c.fuel === "diesel";
+      const hasTurbo = Boolean(c.has_turbo);
+      return {
+        id: c.id,
+        name: c.name || "Custom Car",
+        isCustom: true,
+        customData: c,
+        displacement_l: dispL,
+        has_turbo: hasTurbo,
+        redline_rpm: Number(c.redline_rpm) || (isDiesel ? 4800 : 6500),
+        specs: {
+          cylinders: Number(c.cylinders) || 4,
+          aspiration: hasTurbo ? "Turbo" : "NA",
+          injection: isDiesel ? "CRDi" : (hasTurbo ? "GDI/MPFi" : "MPFi"),
+          fuel: c.fuel || "petrol",
+          idle_rpm_min: isDiesel ? 700 : 680,
+          idle_rpm_max: 950,
+          coolant_max: 103,
+          coolant_normal_min: 75,
+          iat_warn_c: hasTurbo ? 72 : 60,
+          max_boost_psi: hasTurbo ? (Number(c.max_boost_psi) || 18) : null,
+          idle_map_max_kpa: hasTurbo ? 45 : 40,
+          fuel_trim_warn_pct: 10,
+        },
+      };
+    }
+
+    function evaluateHealthPassport(mode, { status, metrics, dtcData, mode06Data, profile }) {
+      const hasLive = Boolean(status?.connected) || Object.keys(metrics || {}).length > 0;
+      const hasScan = Boolean(dtcData) || Boolean(mode06Data);
+      if (!hasLive && !hasScan) {
+        return {
+          verdict: "WAITING FOR DATA",
+          badgeCls: "bg-slate-800 border-slate-600 text-slate-300",
+          summary: "Connect to a vehicle or run a Demo scan to evaluate health passport checks.",
+          checks: [],
+        };
+      }
+
+      const checks = [];
+      const sp = profile?.specs || {};
+      const trimLim = sp.fuel_trim_warn_pct ?? 10;
+
+      if (mode === "used_car") {
+        // 1. Code-clear tamper (0131 / 0130 + readiness)
+        const dist = dtcData?.dist_since_clear_km ?? metrics?.dist_since_clear_km;
+        const warm = dtcData?.warmups_since_clear ?? metrics?.warmups_since_clear;
+        const monitors = dtcData?.monitors || [];
+        const incompleteCount = monitors.filter((m) => !m.ready).length;
+        if (dist != null && dist < 50 && incompleteCount > 0) {
+          checks.push({
+            label: "Code-Clear Tamper (0131)",
+            status: "RED FLAG",
+            detail: `${dist} km since clear with ${incompleteCount} incomplete readiness monitor(s) — codes may have been cleared right before sale.`,
+          });
+        } else if (dist != null && dist < 50) {
+          checks.push({
+            label: "Code-Clear Tamper (0131)",
+            status: "CAUTION",
+            detail: `Only ${dist} km (${warm ?? "?"} warm-ups) since last code clear. Drive 50+ km to confirm no hidden faults return.`,
+          });
+        } else if (dist != null) {
+          checks.push({
+            label: "Code-Clear Tamper (0131)",
+            status: "PASS",
+            detail: `${dist} km and ${warm ?? "?"} warm-up(s) since last code clear.`,
+          });
+        } else {
+          checks.push({
+            label: "Code-Clear Tamper (0131)",
+            status: "CAUTION",
+            detail: "Tap Read codes (safe) below to inspect 0131 distance since clear and readiness.",
+          });
+        }
+
+        // 2. Stored / Pending / Permanent DTCs & MIL
+        const stored = dtcData?.dtcs || [];
+        const pending = dtcData?.pending_dtcs || [];
+        const perm = dtcData?.permanent_dtcs || [];
+        if (dtcData?.mil_on || stored.length > 0 || perm.length > 0) {
+          const all = [...new Set([...stored, ...perm])];
+          checks.push({
+            label: "Fault Codes (03 / 0A / MIL)",
+            status: "RED FLAG",
+            detail: `${dtcData?.mil_on ? "MIL ON · " : ""}${all.length ? all.join(", ") : "Active fault(s) present"}.`,
+          });
+        } else if (pending.length > 0) {
+          checks.push({
+            label: "Fault Codes (07 Pending)",
+            status: "CAUTION",
+            detail: `Pending DTC(s): ${pending.join(", ")}.`,
+          });
+        } else if (dtcData) {
+          checks.push({
+            label: "Fault Codes (03 / 07 / 0A)",
+            status: "PASS",
+            detail: "MIL OFF · 0 stored, 0 pending, 0 permanent DTCs.",
+          });
+        } else {
+          checks.push({
+            label: "Fault Codes (03 / 07 / 0A)",
+            status: "CAUTION",
+            detail: "Fault codes not scanned yet — tap Read codes (safe) below.",
+          });
+        }
+
+        // 3. Mode 06 On-Board Self-Tests
+        const m6Tests = Array.isArray(mode06Data) ? mode06Data : (mode06Data?.tests || []);
+        const m6Failed = m6Tests.filter((t) => t.passed === false || t.status === "fail");
+        const m6Passed = m6Tests.filter((t) => t.passed === true || t.status === "pass");
+        if (m6Failed.length > 0) {
+          checks.push({
+            label: "Mode 06 Component Tests",
+            status: "RED FLAG",
+            detail: `${m6Failed.length} test(s) failed (${m6Failed.map((t) => `${t.mid || ""}/${t.tid || "?"}`).slice(0, 3).join(", ")}).`,
+          });
+        } else if (mode06Data?.status === "unsupported") {
+          checks.push({
+            label: "Mode 06 Component Tests",
+            status: "PASS",
+            detail: `Mode 06 not supported by this ECU${mode06Data.nrc ? ` (NRC ${mode06Data.nrc})` : ""}.`,
+          });
+        } else if (m6Tests.length > 0) {
+          checks.push({
+            label: "Mode 06 Component Tests",
+            status: "PASS",
+            detail: `${m6Passed.length} passed, 0 failed across ${m6Tests.length} test(s).`,
+          });
+        } else {
+          checks.push({
+            label: "Mode 06 Component Tests",
+            status: "CAUTION",
+            detail: "Mode 06 not run yet — tap Mode 06 On-Board Tests below.",
+          });
+        }
+
+        // 4. 12V Charging / Resting Voltage
+        const volt = metrics?.ctrl_mod_v ?? metrics?.battery_v;
+        const rpm = metrics?.rpm;
+        if (volt == null) {
+          checks.push({
+            label: "12V Battery & Alternator",
+            status: "CAUTION",
+            detail: "Waiting for 12V voltage reading.",
+          });
+        } else if ((rpm != null && rpm > 400 && (volt < 13.0 || volt > 15.0)) || volt < 11.8) {
+          checks.push({
+            label: "12V Battery & Alternator",
+            status: "RED FLAG",
+            detail: `${volt.toFixed(2)} V${rpm > 400 ? " while running (expected 13.5–14.8 V)" : " resting (low battery)"}.`,
+          });
+        } else if (rpm != null && rpm > 400 && volt < 13.4) {
+          checks.push({
+            label: "12V Battery & Alternator",
+            status: "CAUTION",
+            detail: `${volt.toFixed(2)} V while running — marginal alternator output.`,
+          });
+        } else {
+          checks.push({
+            label: "12V Battery & Alternator",
+            status: "PASS",
+            detail: `${volt.toFixed(2)} V${rpm > 400 ? " (charging normal)" : " (resting normal)"}.`,
+          });
+        }
+      } else {
+        // PUC Readiness
+        // 1. Catalyst Readiness (0101)
+        const monitors = dtcData?.monitors || [];
+        const catMon = monitors.find((m) => /cat/i.test(m.name || ""));
+        if (!dtcData) {
+          checks.push({
+            label: "Catalyst Readiness (0101)",
+            status: "CAUTION",
+            detail: "Tap Read codes (safe) below to verify 0101 Catalyst monitor.",
+          });
+        } else if (!catMon) {
+          checks.push({
+            label: "Catalyst Readiness (0101)",
+            status: "PASS",
+            detail: "Catalyst monitor not listed / N/A on this ECU.",
+          });
+        } else if (catMon.ready) {
+          checks.push({
+            label: "Catalyst Readiness (0101)",
+            status: "PASS",
+            detail: `${catMon.name}: Ready.`,
+          });
+        } else {
+          checks.push({
+            label: "Catalyst Readiness (0101)",
+            status: "RED FLAG",
+            detail: `${catMon.name}: Incomplete — complete a drive cycle before PUC test.`,
+          });
+        }
+
+        // 2. Closed-Loop Fuel (0103)
+        if (metrics?.fuel_status == null) {
+          checks.push({
+            label: "Closed-Loop Fuel (0103)",
+            status: "CAUTION",
+            detail: "Waiting for 0103 fuel system status.",
+          });
+        } else if (isClosedLoopFuel(metrics)) {
+          checks.push({
+            label: "Closed-Loop Fuel (0103)",
+            status: "PASS",
+            detail: `${metrics.fuel_status}.`,
+          });
+        } else {
+          checks.push({
+            label: "Closed-Loop Fuel (0103)",
+            status: "CAUTION",
+            detail: `${metrics.fuel_status} — warm engine to operating temp for closed-loop lambda control.`,
+          });
+        }
+
+        // 3. Catalyst Temp (013C)
+        const catT = metrics?.cat_temp_b1s1;
+        if (catT == null) {
+          checks.push({
+            label: "Catalyst Temp (013C)",
+            status: "CAUTION",
+            detail: "013C not reported by ECU yet.",
+          });
+        } else if (catT > 900) {
+          checks.push({
+            label: "Catalyst Temp (013C)",
+            status: "RED FLAG",
+            detail: `${Math.round(catT)} °C — catalyst over-temperature.`,
+          });
+        } else if (catT < 350) {
+          checks.push({
+            label: "Catalyst Temp (013C)",
+            status: "CAUTION",
+            detail: `${Math.round(catT)} °C — catalyst not yet at light-off (≥350 °C).`,
+          });
+        } else {
+          checks.push({
+            label: "Catalyst Temp (013C)",
+            status: "PASS",
+            detail: `${Math.round(catT)} °C — active light-off range.`,
+          });
+        }
+
+        // 4. Fuel Trims (STFT / LTFT)
+        const stft = metrics?.stft;
+        const ltft = metrics?.ltft;
+        if (stft == null && ltft == null) {
+          checks.push({
+            label: "Fuel Trims (STFT / LTFT)",
+            status: "CAUTION",
+            detail: "Waiting for STFT / LTFT readings.",
+          });
+        } else if ((ltft != null && Math.abs(ltft) > 20) || (stft != null && Math.abs(stft) > 20)) {
+          checks.push({
+            label: "Fuel Trims (STFT / LTFT)",
+            status: "RED FLAG",
+            detail: `STFT ${stft != null ? stft.toFixed(1) + "%" : "--"} · LTFT ${ltft != null ? ltft.toFixed(1) + "%" : "--"} (severe mixture fault >±20%).`,
+          });
+        } else if ((ltft != null && Math.abs(ltft) > trimLim) || (stft != null && Math.abs(stft) > trimLim)) {
+          checks.push({
+            label: "Fuel Trims (STFT / LTFT)",
+            status: "CAUTION",
+            detail: `STFT ${stft != null ? stft.toFixed(1) + "%" : "--"} · LTFT ${ltft != null ? ltft.toFixed(1) + "%" : "--"} (elevated >±${trimLim}%).`,
+          });
+        } else {
+          checks.push({
+            label: "Fuel Trims (STFT / LTFT)",
+            status: "PASS",
+            detail: `STFT ${stft != null ? stft.toFixed(1) + "%" : "--"} · LTFT ${ltft != null ? ltft.toFixed(1) + "%" : "--"} (within ±${trimLim}%).`,
+          });
+        }
+
+        // 5. O2 B1S1 + O2 B1S2 (with 0115 >= 1.26 V single-O2 calibration note)
+        const o1 = metrics?.o2_b1s1;
+        const o2 = metrics?.o2_b1s2;
+        if (o1 == null && o2 == null) {
+          checks.push({
+            label: "O2 Sensors (B1S1 / B1S2)",
+            status: "CAUTION",
+            detail: "Waiting for O2 voltage readings.",
+          });
+        } else {
+          const b1s2Note = o2 == null
+            ? "B1S2 not reported"
+            : o2 >= 1.26
+              ? `B1S2 ${o2.toFixed(3)} V (0xFF no signal / single-O2 calibration)`
+              : `B1S2 ${o2.toFixed(3)} V`;
+          if (o1 != null && (o1 < 0.05 || o1 > 1.1)) {
+            checks.push({
+              label: "O2 Sensors (B1S1 / B1S2)",
+              status: "CAUTION",
+              detail: `B1S1 ${o1.toFixed(3)} V (check switching) · ${b1s2Note}.`,
+            });
+          } else {
+            checks.push({
+              label: "O2 Sensors (B1S1 / B1S2)",
+              status: "PASS",
+              detail: `B1S1 ${o1 != null ? o1.toFixed(3) + " V" : "--"} · ${b1s2Note}.`,
+            });
+          }
+        }
+      }
+
+      const hasRed = checks.some((c) => c.status === "RED FLAG");
+      const hasCaution = checks.some((c) => c.status === "CAUTION");
+      if (hasRed) {
+        return {
+          verdict: "RED FLAG",
+          badgeCls: "bg-rose-950/80 border-rose-600 text-rose-200",
+          summary: mode === "used_car"
+            ? "One or more high-risk findings detected. Inspect details before buying."
+            : "One or more emissions readiness checks failed. Address before PUC test.",
+          checks,
+        };
+      }
+      if (hasCaution) {
+        return {
+          verdict: "CAUTION",
+          badgeCls: "bg-amber-950/80 border-amber-600 text-amber-200",
+          summary: "Some checks need attention or haven't been scanned yet.",
+          checks,
+        };
+      }
+      return {
+        verdict: "PASS",
+        badgeCls: "bg-emerald-950/80 border-emerald-600 text-emerald-200",
+        summary: mode === "used_car"
+          ? "No tamper, fault code, or charging red flags found."
+          : "All checked PUC emissions readiness indicators look healthy.",
+        checks,
+      };
+    }
+
+    function buildAiDiagnosticPrompt({ profile, status, metrics, dtcData, redFlags, focusContext }) {
+      const lines = [
+        `You are an expert automotive OBD2 diagnostic mechanic. Analyze the telemetry below concisely and give actionable next steps.`,
+        ``,
+        `Vehicle: ${profile?.name || "Unknown"} (${profile?.displacement_l || "?"} L, ${profile?.has_turbo ? "Turbo" : "NA"})`,
+        `Connection: ${status?.connected ? `${status.mode?.toUpperCase()} · ${status.elm_version || "ELM327"} · ${status.protocol || "Auto"}` : "Disconnected / Cached"}`,
+      ];
+      if (focusContext) {
+        lines.push(``, `Focus Issue: ${focusContext.title || focusContext.verdict || "Diagnostic Check"}`);
+        if (focusContext.description || focusContext.summary) {
+          lines.push(`Detail: ${focusContext.description || focusContext.summary}`);
+        }
+      }
+      if (redFlags?.length) {
+        lines.push(``, `Active Anomalies:`);
+        redFlags.forEach((f) => lines.push(`- [${String(f.severity || "warn").toUpperCase()}] ${f.title}: ${f.description}`));
+      }
+      if (dtcData) {
+        lines.push(
+          ``,
+          `DTCs & Readiness:`,
+          `- MIL: ${dtcData.mil_on ? "ON" : "OFF"}`,
+          `- Stored (03): ${dtcData.dtcs?.length ? dtcData.dtcs.join(", ") : "None"}`,
+          `- Pending (07): ${dtcData.pending_dtcs?.length ? dtcData.pending_dtcs.join(", ") : "None"}`,
+          `- Permanent (0A): ${dtcData.permanent_dtcs?.length ? dtcData.permanent_dtcs.join(", ") : "None"}`,
+          `- Dist since clear (0131): ${dtcData.dist_since_clear_km ?? "?"} km`
+        );
+      }
+      const keyMetrics = [
+        ["RPM", metrics?.rpm, "rpm"],
+        ["Speed", metrics?.speed, "km/h"],
+        ["Coolant", metrics?.coolant_temp, "°C"],
+        ["STFT", metrics?.stft, "%"],
+        ["LTFT", metrics?.ltft, "%"],
+        ["O2 B1S1", metrics?.o2_b1s1, "V"],
+        ["O2 B1S2", metrics?.o2_b1s2, "V"],
+        ["Cat Temp", metrics?.cat_temp_b1s1, "°C"],
+        ["MAP", metrics?.map_kpa, "kPa"],
+        ["Battery", metrics?.ctrl_mod_v ?? metrics?.battery_v, "V"],
+        ["Fuel Status", metrics?.fuel_status, ""],
+      ].filter(([, v]) => v != null);
+      if (keyMetrics.length) {
+        lines.push(``, `Live Readings:`);
+        keyMetrics.forEach(([k, v, u]) => lines.push(`- ${k}: ${v}${u ? " " + u : ""}`));
+      }
+      return lines.join("\n");
+    }
+
     function App() {
       const [profiles, setProfiles] = useState({});
+      const [customCars, setCustomCars] = useState(loadCustomCars);
+      const [carModalOpen, setCarModalOpen] = useState(false);
+      const [editingCarId, setEditingCarId] = useState(null);
+      const [carForm, setCarForm] = useState({
+        name: "",
+        displacement_cc: "1200",
+        cylinders: "4",
+        has_turbo: false,
+        fuel: "petrol",
+        redline_rpm: "6500",
+        max_boost_psi: "15",
+      });
       const [pidCatalog, setPidCatalog] = useState([]);
       const [vehicle, setVehicle] = useState("i20_turbo_dct");
       const [devices, setDevices] = useState([]);
@@ -815,11 +1227,25 @@
       const [clearArmed, setClearArmed] = useState(false);
       const [clearAckChecked, setClearAckChecked] = useState(false);
       const [clearTyped, setClearTyped] = useState("");
-      const [mobileTab, setMobileTab] = useState("setup"); // live | charts | debug | faults | sessions | setup
+      const [mobileTab, setMobileTab] = useState("garage"); // passport | live | trips | garage
+      const [liveSubTab, setLiveSubTab] = useState("overview"); // overview | charts | mechanic
+      const [passportMode, setPassportMode] = useState("used_car"); // used_car | puc
       const [sessions, setSessions] = useState([]);
       const [sessionsLoading, setSessionsLoading] = useState(false);
       const [sessionsError, setSessionsError] = useState(null);
       const [pendingDeleteId, setPendingDeleteId] = useState(null);
+      const [trends, setTrends] = useState(null);
+      const [trendsLoading, setTrendsLoading] = useState(false);
+      const [driveStoryModal, setDriveStoryModal] = useState(null);
+      const [adapterTest, setAdapterTest] = useState({ running: false, results: null, error: null });
+      const [aiModal, setAiModal] = useState({ open: false, context: null });
+      const [geminiKey, setGeminiKey] = useState(() => {
+        try { return localStorage.getItem(GEMINI_KEY_STORAGE) || ""; } catch { return ""; }
+      });
+      const [geminiOpen, setGeminiOpen] = useState(false);
+      const [geminiLoading, setGeminiLoading] = useState(false);
+      const [geminiResult, setGeminiResult] = useState("");
+      const [geminiError, setGeminiError] = useState("");
       const [driveScore, setDriveScore] = useState({
         score: 100,
         smoothness: 100,
@@ -866,10 +1292,68 @@
       const alertSoundRef = useRef(alertSound);
       const prevMilRef = useRef(false);
 
-      useEffect(() => { profilesRef.current = profiles; }, [profiles]);
+      const allProfiles = useMemo(() => {
+        const merged = { ...profiles };
+        for (const c of customCars) {
+          merged[c.id] = customCarToProfile(c);
+        }
+        return merged;
+      }, [profiles, customCars]);
+      useEffect(() => { profilesRef.current = allProfiles; }, [allProfiles]);
       useEffect(() => { vehicleRef.current = vehicle; }, [vehicle]);
       useEffect(() => { dtcDataRef.current = dtcData; }, [dtcData]);
       useEffect(() => { alertSoundRef.current = alertSound; }, [alertSound]);
+
+      const prevConnectedRef = useRef(false);
+      const liveDriveRef = useRef({
+        startedAt: null,
+        sampleCount: 0,
+        tripKm: 0,
+        tripCostInr: 0,
+        tripAvgKml: null,
+        driveScore: 100,
+        vehicleName: "",
+      });
+
+      useEffect(() => {
+        if (status.connected) {
+          if (!prevConnectedRef.current) {
+            liveDriveRef.current = {
+              startedAt: Date.now(),
+              sampleCount: 0,
+              tripKm: 0,
+              tripCostInr: 0,
+              tripAvgKml: null,
+              driveScore: 100,
+              vehicleName: allProfiles[vehicle]?.name || vehicle,
+            };
+          }
+          liveDriveRef.current.sampleCount = Math.max(
+            liveDriveRef.current.sampleCount,
+            history.labels?.length || 0
+          );
+          if (metrics.trip_km != null) liveDriveRef.current.tripKm = metrics.trip_km;
+          if (metrics.trip_cost_inr != null) liveDriveRef.current.tripCostInr = metrics.trip_cost_inr;
+          if (metrics.trip_avg_kml != null) liveDriveRef.current.tripAvgKml = metrics.trip_avg_kml;
+          liveDriveRef.current.driveScore = driveScore.score;
+          liveDriveRef.current.vehicleName = allProfiles[vehicle]?.name || vehicle;
+        } else if (prevConnectedRef.current) {
+          const snap = { ...liveDriveRef.current };
+          if (snap.sampleCount > 0) {
+            const durationS = snap.startedAt ? Math.max(1, Math.round((Date.now() - snap.startedAt) / 1000)) : 0;
+            setDriveStoryModal({
+              vehicleName: snap.vehicleName || "Vehicle",
+              durationS,
+              sampleCount: snap.sampleCount,
+              tripKm: snap.tripKm,
+              tripCostInr: snap.tripCostInr,
+              tripAvgKml: snap.tripAvgKml,
+              driveScore: snap.driveScore,
+            });
+          }
+        }
+        prevConnectedRef.current = Boolean(status.connected);
+      }, [status.connected, metrics.trip_km, metrics.trip_cost_inr, metrics.trip_avg_kml, driveScore.score, history.labels, vehicle, allProfiles]);
 
       const playAlertBeep = () => {
         if (!alertSoundRef.current) return;
@@ -1359,13 +1843,35 @@
         }
       };
 
+      const buildConnectPayload = (base) => {
+        const prof = allProfiles[vehicle];
+        if (prof?.isCustom) {
+          return {
+            ...base,
+            vehicle,
+            custom_profile: {
+              name: prof.name,
+              displacement_l: prof.displacement_l,
+              has_turbo: prof.has_turbo,
+              redline_rpm: prof.redline_rpm,
+              specs: {
+                cylinders: prof.specs.cylinders,
+                fuel: prof.specs.fuel,
+                max_boost_psi: prof.specs.max_boost_psi,
+              },
+            },
+          };
+        }
+        return { ...base, vehicle };
+      };
+
       const connectSelected = () => {
         if (!selectedDevice) return setErrorMsg("Select a Bluetooth device first.");
         const { mode, address } = JSON.parse(selectedDevice);
-        doConnect({ mode, address, baudrate: 38400, vehicle });
+        doConnect(buildConnectPayload({ mode, address, baudrate: 38400 }));
       };
 
-      const connectSim = () => doConnect({ mode: "sim", address: "", baudrate: 38400, vehicle });
+      const connectSim = () => doConnect(buildConnectPayload({ mode: "sim", address: "", baudrate: 38400 }));
 
       const disconnect = async () => {
         try {
@@ -1458,7 +1964,7 @@
         }
       };
 
-      const activeProfile = profiles[vehicle] || { name: vehicle, has_turbo: true };
+      const activeProfile = allProfiles[vehicle] || { name: vehicle, has_turbo: true };
       const supportedSet = useMemo(() => new Set(status.supported_pids || []), [status.supported_pids]);
 
       const visiblePids = useMemo(() => {
@@ -1566,6 +2072,23 @@
         return `${s}s`;
       };
 
+      const fetchTrends = async () => {
+        setTrendsLoading(true);
+        try {
+          const res = await fetch("/api/sessions/trends");
+          if (!res.ok) {
+            setTrends(null);
+            return;
+          }
+          const data = await res.json();
+          setTrends(data);
+        } catch {
+          setTrends(null);
+        } finally {
+          setTrendsLoading(false);
+        }
+      };
+
       const fetchSessions = async () => {
         setSessionsLoading(true);
         setSessionsError(null);
@@ -1583,11 +2106,175 @@
 
       useEffect(() => {
         fetchSessions();
+        fetchTrends();
       }, [status.connected]);
 
       useEffect(() => {
-        if (mobileTab === "sessions") fetchSessions();
+        if (mobileTab === "trips") {
+          fetchSessions();
+          fetchTrends();
+        }
       }, [mobileTab]);
+
+      const testAdapter = async () => {
+        if (!status.connected) return;
+        setAdapterTest({ running: true, results: null, error: null });
+        const cmds = ["ATI", "ATDP", "0100"];
+        const out = [];
+        try {
+          for (const cmd of cmds) {
+            const res = await fetch("/api/raw", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ cmd }),
+            });
+            const d = await res.json();
+            if (!res.ok) throw new Error(d.detail || `${cmd} failed`);
+            out.push(d);
+          }
+          setAdapterTest({ running: false, results: out, error: null });
+        } catch (e) {
+          setAdapterTest({ running: false, results: out.length ? out : null, error: e.message || "Adapter test failed" });
+        }
+      };
+
+      const openAddCar = () => {
+        setEditingCarId(null);
+        setCarForm({
+          name: "",
+          displacement_cc: "1200",
+          cylinders: "4",
+          has_turbo: false,
+          fuel: "petrol",
+          redline_rpm: "6500",
+          max_boost_psi: "15",
+        });
+        setCarModalOpen(true);
+      };
+
+      const openEditCar = (car) => {
+        setEditingCarId(car.id);
+        setCarForm({
+          name: car.name || "",
+          displacement_cc: String(car.displacement_cc ?? 1200),
+          cylinders: String(car.cylinders ?? 4),
+          has_turbo: Boolean(car.has_turbo),
+          fuel: car.fuel || "petrol",
+          redline_rpm: String(car.redline_rpm ?? 6500),
+          max_boost_psi: String(car.max_boost_psi ?? 15),
+        });
+        setCarModalOpen(true);
+      };
+
+      const saveCarForm = (e) => {
+        e.preventDefault();
+        const name = carForm.name.trim();
+        if (!name) return;
+        const id = editingCarId || `custom_${Date.now()}`;
+        const nextCar = {
+          id,
+          name,
+          displacement_cc: Math.max(200, Number(carForm.displacement_cc) || 1000),
+          cylinders: Math.max(1, Number(carForm.cylinders) || 4),
+          has_turbo: Boolean(carForm.has_turbo),
+          fuel: carForm.fuel || "petrol",
+          redline_rpm: Math.max(2000, Number(carForm.redline_rpm) || 6500),
+          max_boost_psi: carForm.has_turbo ? (Number(carForm.max_boost_psi) || 15) : null,
+        };
+        const updated = editingCarId
+          ? customCars.map((c) => (c.id === editingCarId ? nextCar : c))
+          : [...customCars, nextCar];
+        setCustomCars(updated);
+        saveCustomCars(updated);
+        setVehicle(id);
+        setCarModalOpen(false);
+        showToast(editingCarId ? "Custom car updated" : "Custom car added");
+      };
+
+      const deleteCustomCar = (id) => {
+        const updated = customCars.filter((c) => c.id !== id);
+        setCustomCars(updated);
+        saveCustomCars(updated);
+        if (vehicle === id) {
+          setVehicle(Object.keys(profiles)[0] || "i20_turbo_dct");
+        }
+        showToast("Custom car removed");
+      };
+
+      const openAskAi = (context = null) => {
+        setGeminiResult("");
+        setGeminiError("");
+        setAiModal({ open: true, context });
+      };
+
+      const copyAiPrompt = async () => {
+        const prompt = buildAiDiagnosticPrompt({
+          profile: activeProfile,
+          status,
+          metrics,
+          dtcData,
+          redFlags,
+          focusContext: aiModal.context,
+        });
+        try {
+          await navigator.clipboard.writeText(prompt);
+          showToast("Diagnostic prompt copied");
+        } catch {
+          setErrorMsg("Clipboard copy unavailable");
+        }
+      };
+
+      const saveGeminiKey = (val) => {
+        setGeminiKey(val);
+        try {
+          if (val.trim()) localStorage.setItem(GEMINI_KEY_STORAGE, val.trim());
+          else localStorage.removeItem(GEMINI_KEY_STORAGE);
+        } catch {}
+      };
+
+      const analyzeWithGemini = async () => {
+        const key = geminiKey.trim();
+        if (!key) {
+          setGeminiError("Enter a Gemini API key first.");
+          return;
+        }
+        setGeminiLoading(true);
+        setGeminiError("");
+        setGeminiResult("");
+        const prompt = buildAiDiagnosticPrompt({
+          profile: activeProfile,
+          status,
+          metrics,
+          dtcData,
+          redFlags,
+          focusContext: aiModal.context,
+        });
+        try {
+          const res = await fetch(
+            `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(key)}`,
+            {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                contents: [{ parts: [{ text: prompt }] }],
+              }),
+            }
+          );
+          const data = await res.json();
+          if (!res.ok) throw new Error(data?.error?.message || `Gemini API error (${res.status})`);
+          const text = data?.candidates?.[0]?.content?.parts?.map((p) => p.text).filter(Boolean).join("\n") || "No response text returned.";
+          setGeminiResult(text);
+        } catch (e) {
+          setGeminiError(e.message || "Failed to analyze with Gemini");
+        } finally {
+          setGeminiLoading(false);
+        }
+      };
+
+      const healthPassport = useMemo(
+        () => evaluateHealthPassport(passportMode, { status, metrics, dtcData, mode06Data, profile: activeProfile }),
+        [passportMode, status, metrics, dtcData, mode06Data, activeProfile]
+      );
 
       const exportSession = async (s) => {
         if (!s || s.sample_count === 0) return;
@@ -1816,6 +2503,13 @@
                 <span className="hidden sm:inline">Alert sound</span>
               </button>
               <button
+                onClick={() => openAskAi(null)}
+                title="Ask AI Mechanic (opt-in)"
+                className="inline-flex items-center gap-1 px-2.5 h-10 rounded-lg text-[11px] font-medium border border-slate-700/80 bg-slate-900/60 hover:bg-slate-800 text-slate-200"
+              >
+                <span>Ask AI</span>
+              </button>
+              <button
                 onClick={shareSnapshot}
                 title="Share raw telemetry snapshot"
                 aria-label="Share raw telemetry snapshot"
@@ -1843,22 +2537,20 @@
             </div>
           )}
 
-          {/* Mobile 6-Tab Navigation Bar */}
-          <nav aria-label="Primary sections" role="tablist" className="md:hidden grid grid-cols-6 gap-1 bg-panel border border-borderc rounded-xl p-1.5 sticky top-0 z-20">
+          {/* Mobile 4-Tab Navigation Bar */}
+          <nav aria-label="Primary sections" role="tablist" className="md:hidden grid grid-cols-4 gap-1 bg-panel border border-borderc rounded-xl p-1.5 sticky top-0 z-20">
             {[
-              { id: "live", label: "Live" },
-              { id: "charts", label: "Charts" },
-              { id: "debug", label: redFlags.length + anomalies.length > 0 ? `Debug·${redFlags.length + anomalies.length}` : "Debug" },
-              { id: "faults", label: "Faults" },
-              { id: "sessions", label: "Sessions" },
-              { id: "setup", label: "Setup" },
+              { id: "passport", label: "Passport" },
+              { id: "live", label: redFlags.length + anomalies.length > 0 ? `Live·${redFlags.length + anomalies.length}` : "Live" },
+              { id: "trips", label: "Trips" },
+              { id: "garage", label: "Garage" },
             ].map((tab) => (
               <button
                 key={tab.id}
                 role="tab"
                 aria-selected={mobileTab === tab.id}
                 onClick={() => setMobileTab(tab.id)}
-                className={`min-h-[42px] rounded-lg text-[11px] sm:text-xs font-semibold transition ${
+                className={`min-h-[42px] rounded-lg text-xs font-semibold transition ${
                   mobileTab === tab.id
                     ? "bg-sky-700 text-white"
                     : "text-slate-400 hover:text-slate-200"
@@ -1883,16 +2575,16 @@
                 </div>
                 <div className="flex items-center gap-1.5 flex-shrink-0">
                   <button
-                    onClick={() => { setMobileTab("debug"); setRightTab("anomalies"); }}
+                    onClick={() => { setMobileTab("live"); setLiveSubTab("mechanic"); setRightTab("anomalies"); }}
                     className="px-2.5 py-1 rounded-md bg-rose-900/80 hover:bg-rose-800 border border-rose-600/70 text-[11px] font-medium"
                   >
                     Debug Alerts
                   </button>
                   <button
-                    onClick={() => setMobileTab("faults")}
+                    onClick={() => setMobileTab("passport")}
                     className="px-2.5 py-1 rounded-md bg-rose-900/80 hover:bg-rose-800 border border-rose-600/70 text-[11px] font-medium"
                   >
-                    Faults
+                    Passport
                   </button>
                 </div>
               </div>
@@ -1900,17 +2592,65 @@
           })()}
 
           <main className="space-y-3 md:space-y-4">
-          {/* Connection & Vehicle Setup (always visible on md+, dedicated Setup tab on mobile) */}
+          {/* GARAGE: Connection, My Vehicles & Adapter Setup (always visible on md+, Garage tab on mobile) */}
           <section
-            aria-label="Vehicle and adapter setup"
-            className={`${mobileTab === "setup" ? "block" : "hidden"} md:block bg-panel border border-borderc rounded-xl p-4 lg:p-3.5 space-y-4 lg:space-y-3`}
+            aria-label="Garage and adapter setup"
+            className={`${mobileTab === "garage" ? "block" : "hidden"} md:block bg-panel border border-borderc rounded-xl p-4 lg:p-3.5 space-y-4 lg:space-y-3`}
           >
-            <div className="grid grid-cols-1 lg:grid-cols-[minmax(200px,240px)_1fr_auto] gap-4 lg:gap-3 lg:items-end">
-              {/* Vehicle Selection */}
+            {/* First-run onboarding banner */}
+            {!status.connected && sessions.length === 0 && !window.webkit?.messageHandlers?.obdBridge && (
+              <div className="bg-sky-950/50 border border-sky-700/60 rounded-xl p-3 flex flex-wrap items-center justify-between gap-2.5">
+                <p className="text-xs text-sky-100">
+                  No OBD2 adapter handy? Try Demo Mode to explore live gauges, Health Passport, and CSV export.
+                </p>
+                <button
+                  onClick={connectSim}
+                  disabled={connecting}
+                  className="bg-sky-700 hover:bg-sky-600 text-white text-xs font-semibold px-3.5 py-2 rounded-lg min-h-[36px] shrink-0 disabled:opacity-40"
+                >
+                  Try Demo
+                </button>
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 lg:grid-cols-[minmax(220px,280px)_1fr_auto] gap-4 lg:gap-3 lg:items-end">
+              {/* My Vehicles & Custom Car Builder */}
               <div className="space-y-1.5">
-                <label htmlFor="vehicle-select" className="block text-[11px] font-semibold uppercase tracking-wide text-slate-400">
-                  Vehicle
-                </label>
+                <div className="flex items-center justify-between gap-2">
+                  <label htmlFor="vehicle-select" className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+                    My Vehicles
+                  </label>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={openAddCar}
+                      disabled={status.connected || connecting}
+                      className="text-[11px] font-medium text-sky-300 hover:text-sky-200 px-1.5 py-0.5 rounded border border-sky-800/70 bg-sky-950/50 disabled:opacity-40"
+                    >
+                      + Add Car
+                    </button>
+                    {allProfiles[vehicle]?.isCustom && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => openEditCar(allProfiles[vehicle].customData)}
+                          disabled={status.connected || connecting}
+                          className="text-[11px] text-slate-300 hover:text-white px-1.5 py-0.5 rounded border border-slate-700 disabled:opacity-40"
+                        >
+                          Edit
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => deleteCustomCar(vehicle)}
+                          disabled={status.connected || connecting}
+                          className="text-[11px] text-rose-300 hover:text-rose-200 px-1.5 py-0.5 rounded border border-rose-800/70 disabled:opacity-40"
+                        >
+                          Delete
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </div>
                 <select
                   id="vehicle-select"
                   value={vehicle}
@@ -1918,9 +2658,11 @@
                   onChange={(e) => setVehicle(e.target.value)}
                   className="bg-slatebg border border-slate-700 rounded-lg px-3 py-2 text-base sm:text-sm text-slate-100 w-full disabled:opacity-60 min-h-[42px] lg:min-h-[38px]"
                 >
-                  {Object.keys(profiles).length > 0 ? (
-                    Object.values(profiles).map((p) => (
-                      <option key={p.id} value={p.id}>{p.name}</option>
+                  {Object.keys(allProfiles).length > 0 ? (
+                    Object.values(allProfiles).map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name}{p.isCustom ? " (Custom)" : ""}
+                      </option>
                     ))
                   ) : (
                     <>
@@ -1988,7 +2730,7 @@
                       Disconnect
                     </button>
                   </div>
-                  <div className={`grid ${!window.webkit?.messageHandlers?.obdBridge ? "grid-cols-2" : "grid-cols-1"} gap-2 lg:flex lg:gap-2`}>
+                  <div className={`grid ${!window.webkit?.messageHandlers?.obdBridge ? "grid-cols-3" : "grid-cols-2"} gap-2 lg:flex lg:gap-2`}>
                     {!window.webkit?.messageHandlers?.obdBridge && (
                       <button
                         onClick={connectSim}
@@ -2003,6 +2745,13 @@
                       </button>
                     )}
                     <button
+                      onClick={testAdapter}
+                      disabled={!status.connected || adapterTest.running}
+                      className="bg-slate-800/70 hover:bg-slate-700 border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-200 min-h-[40px] lg:min-h-[38px] whitespace-nowrap disabled:opacity-40"
+                    >
+                      {adapterTest.running ? "Testing..." : "Test Adapter"}
+                    </button>
+                    <button
                       onClick={resetPeaks}
                       className="bg-slate-800/70 hover:bg-slate-700 border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-200 min-h-[40px] lg:min-h-[38px] whitespace-nowrap"
                     >
@@ -2012,6 +2761,28 @@
                 </div>
               </div>
             </div>
+
+            {/* Test Adapter Output */}
+            {(adapterTest.results || adapterTest.error) && (
+              <div className="bg-slatebg/90 border border-slate-700/80 rounded-lg p-2.5 text-xs font-mono space-y-1">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-sans font-semibold text-sky-300">Adapter Self-Test (ATI / ATDP / 0100)</span>
+                  <button
+                    onClick={() => setAdapterTest({ running: false, results: null, error: null })}
+                    className="text-[11px] text-slate-400 hover:text-slate-200"
+                  >
+                    Close
+                  </button>
+                </div>
+                {adapterTest.error && <div className="text-rose-300">{adapterTest.error}</div>}
+                {adapterTest.results?.map((r, i) => (
+                  <div key={i} className="text-slate-300 break-all">
+                    <span className="text-sky-400">{r.cmd}</span>: <span className="text-emerald-300">{r.response || "(empty)"}</span>{" "}
+                    <span className="text-slate-500">({r.ms}ms)</span>
+                  </div>
+                ))}
+              </div>
+            )}
 
             {/* Engine Spec Chips */}
             {activeProfile.specs && (
@@ -2097,6 +2868,30 @@
 
           {/* LIVE VIEW (always visible on md+, or when mobileTab === 'live') */}
           <div className={`${mobileTab === "live" ? "block" : "hidden"} md:block space-y-3 md:space-y-4`}>
+            {/* Mobile 3-way sub-tab bar inside Live */}
+            <div role="tablist" aria-label="Live views" className="md:hidden grid grid-cols-3 gap-1 bg-panel border border-borderc rounded-xl p-1">
+              {[
+                { id: "overview", label: "Overview" },
+                { id: "charts", label: "Charts" },
+                { id: "mechanic", label: redFlags.length + anomalies.length > 0 ? `Mechanic·${redFlags.length + anomalies.length}` : "Mechanic" },
+              ].map((st) => (
+                <button
+                  key={st.id}
+                  role="tab"
+                  aria-selected={liveSubTab === st.id}
+                  onClick={() => setLiveSubTab(st.id)}
+                  className={`min-h-[36px] rounded-lg text-xs font-semibold transition ${
+                    liveSubTab === st.id
+                      ? "bg-sky-800 text-white"
+                      : "text-slate-400 hover:text-slate-200"
+                  }`}
+                >
+                  {st.label}
+                </button>
+              ))}
+            </div>
+
+            <div className={`${liveSubTab === "overview" ? "block" : "hidden"} md:block space-y-3 md:space-y-4`}>
             {/* Primary 6-Card KPI Grid (2x3 mobile, 3x2 tablet/landscape, 6-col desktop) */}
             <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-2.5 md:gap-3">
               {[
@@ -2229,7 +3024,7 @@
               </div>
             </div>
 
-            {/* Out-of-normal & Inconsistent Readings (shown at bottom of Live tab when detected) */}
+            {/* Out-of-normal & Inconsistent Readings (shown at bottom of Overview when detected) */}
             {redFlags.length > 0 && (
               <div className={`bg-panel border rounded-xl p-3.5 space-y-2 ${redFlags.some((f) => normalizeSeverity(f.severity) === "error") ? "border-rose-700/70" : "border-amber-700/60"}`}>
                 <div className="flex items-center justify-between">
@@ -2241,21 +3036,31 @@
                   {redFlags.map((f, idx) => (
                     <div
                       key={idx}
-                      className={`rounded-lg p-2.5 border text-xs ${SEVERITY_STYLES[normalizeSeverity(f.severity)] || SEVERITY_STYLES.warn}`}
+                      className={`rounded-lg p-2.5 border text-xs flex items-start justify-between gap-2 ${SEVERITY_STYLES[normalizeSeverity(f.severity)] || SEVERITY_STYLES.warn}`}
                     >
-                      <div className="font-semibold">{f.title}</div>
-                      <div className="text-[11px] opacity-90 mt-0.5">{f.description}</div>
+                      <div className="min-w-0">
+                        <div className="font-semibold">{f.title}</div>
+                        <div className="text-[11px] opacity-90 mt-0.5">{f.description}</div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => openAskAi(f)}
+                        className="shrink-0 px-2 py-1 rounded bg-slate-900/70 hover:bg-slate-800 border border-slate-700/80 text-[11px] font-medium text-sky-300"
+                      >
+                        Ask AI
+                      </button>
                     </div>
                   ))}
                 </div>
               </div>
             )}
+            </div>
           </div>
 
-          {/* CHARTS & DEBUG GRID (split by mobileTab on < md, side-by-side on md+) */}
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+          {/* CHARTS & MECHANIC WORKBENCH GRID (split by liveSubTab on < md, side-by-side on md+) */}
+          <div className={`${mobileTab === "live" ? "grid" : "hidden"} md:grid grid-cols-1 lg:grid-cols-12 gap-4 items-start`}>
             {/* Left: Vertical List of Active Charts (only groups with read metrics) */}
-            <div className={`${mobileTab === "charts" ? "block" : "hidden"} md:block lg:col-span-7 space-y-3`}>
+            <div className={`${liveSubTab === "charts" ? "block" : "hidden"} md:block lg:col-span-7 space-y-3`}>
               <div className="bg-panel border border-borderc rounded-xl px-3.5 py-2.5 flex items-center justify-between gap-2">
                 <span className="text-xs font-semibold text-slate-200">Live charts</span>
                 <div className="flex items-center gap-2">
@@ -2406,8 +3211,8 @@
               })()}
             </div>
 
-            {/* Right: Debug Workbench Tabs */}
-            <div className={`${mobileTab === "debug" ? "flex" : "hidden"} md:flex lg:col-span-5 lg:sticky lg:top-4 bg-panel border border-borderc rounded-xl p-3.5 md:p-4 flex-col`}>
+            {/* Right: Mechanic Workbench Tabs (PIDs, Alerts, Console) */}
+            <div className={`${liveSubTab === "mechanic" ? "flex" : "hidden"} md:flex lg:col-span-5 lg:sticky lg:top-4 bg-panel border border-borderc rounded-xl p-3.5 md:p-4 flex-col`}>
               <div role="tablist" aria-label="Debug views" className="flex flex-wrap gap-1.5 border-b border-borderc pb-2.5 mb-3">
                 {[
                   { id: "pids", label: "PIDs" },
@@ -2595,8 +3400,93 @@
             </div>
           </div>
 
-          {/* Dedicated Fault Codes & ECU Write Section */}
-          <div className={`${mobileTab === "faults" ? "block" : "hidden"} md:block bg-panel border border-borderc rounded-xl p-3.5 md:p-4 space-y-4`}>
+          {/* PASSPORT TAB (Health Passport + Fault Codes & Readiness + Mode 06) */}
+          <div className={`${mobileTab === "passport" ? "block" : "hidden"} md:block space-y-3 md:space-y-4`}>
+            {/* Health Passport Card */}
+            <section aria-label="Health Passport" className="bg-panel border border-borderc rounded-xl p-3.5 md:p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-borderc pb-3">
+                <div>
+                  <h2 className="text-sm font-semibold text-white">Health Passport</h2>
+                  <p className="text-xs text-slate-400">Deterministic offline inspection from live ECU &amp; Mode 01/03/06/07/0A data.</p>
+                </div>
+                <div role="tablist" aria-label="Passport check mode" className="inline-flex bg-slatebg border border-slate-700 rounded-lg p-0.5">
+                  {[
+                    { id: "used_car", label: "Used-Car Check" },
+                    { id: "puc", label: "PUC Readiness" },
+                  ].map((m) => (
+                    <button
+                      key={m.id}
+                      role="tab"
+                      aria-selected={passportMode === m.id}
+                      onClick={() => setPassportMode(m.id)}
+                      className={`px-3 py-1.5 rounded-md text-xs font-semibold transition ${
+                        passportMode === m.id
+                          ? "bg-sky-700 text-white"
+                          : "text-slate-400 hover:text-slate-200"
+                      }`}
+                    >
+                      {m.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span className={`px-2.5 py-1 rounded-md text-xs font-bold border ${healthPassport.badgeCls}`}>
+                    {healthPassport.verdict}
+                  </span>
+                  <span className="text-xs text-slate-300">{healthPassport.summary}</span>
+                </div>
+                <div className="flex items-center gap-2 flex-shrink-0">
+                  <button
+                    onClick={shareSnapshot}
+                    className="bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-200 px-3 py-1.5 rounded-lg text-xs font-medium min-h-[34px]"
+                  >
+                    Share Report
+                  </button>
+                  <button
+                    onClick={() => openAskAi({ title: `Health Passport (${passportMode === "used_car" ? "Used-Car Check" : "PUC Readiness"}): ${healthPassport.verdict}`, description: healthPassport.summary })}
+                    className="bg-sky-900/60 hover:bg-sky-800/70 border border-sky-700 text-sky-200 px-3 py-1.5 rounded-lg text-xs font-medium min-h-[34px]"
+                  >
+                    Ask AI
+                  </button>
+                </div>
+              </div>
+
+              {healthPassport.checks.length > 0 && (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                  {healthPassport.checks.map((c, idx) => {
+                    const cls =
+                      c.status === "RED FLAG"
+                        ? "bg-rose-950/50 border-rose-800/70 text-rose-200"
+                        : c.status === "CAUTION"
+                          ? "bg-amber-950/40 border-amber-800/60 text-amber-200"
+                          : "bg-emerald-950/40 border-emerald-800/60 text-emerald-200";
+                    const pillCls =
+                      c.status === "RED FLAG"
+                        ? "bg-rose-900/80 border-rose-600 text-rose-200"
+                        : c.status === "CAUTION"
+                          ? "bg-amber-900/70 border-amber-600 text-amber-200"
+                          : "bg-emerald-900/70 border-emerald-600 text-emerald-200";
+                    return (
+                      <div key={idx} className={`rounded-lg border p-2.5 text-xs space-y-1 ${cls}`}>
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-semibold">{c.label}</span>
+                          <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold border ${pillCls}`}>
+                            {c.status}
+                          </span>
+                        </div>
+                        <div className="text-[11px] opacity-90">{c.detail}</div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+
+            {/* Dedicated Fault Codes & ECU Write Section */}
+            <div className="bg-panel border border-borderc rounded-xl p-3.5 md:p-4 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-borderc pb-3">
               <div>
                 <h2 className="text-sm font-semibold text-white">Fault codes &amp; readiness</h2>
@@ -2843,12 +3733,86 @@
               })()}
             </div>
           </div>
+          </div>
 
-          {/* Recorded Sessions Section */}
-          <section
-            aria-label="Recorded sessions"
-            className={`${mobileTab === "sessions" ? "block" : "hidden"} md:block bg-panel border border-borderc rounded-xl p-3.5 md:p-4 space-y-3`}
-          >
+          {/* TRIPS TAB (30-Day Health Trends + Recorded Sessions) */}
+          <div className={`${mobileTab === "trips" ? "block" : "hidden"} md:block space-y-3 md:space-y-4`}>
+            {/* 30-Day Health Trends */}
+            <section aria-label="30-Day Health Trends" className="bg-panel border border-borderc rounded-xl p-3.5 md:p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-borderc pb-3">
+                <div>
+                  <h2 className="text-sm font-semibold text-white">30-Day Health Trends</h2>
+                  <p className="text-xs text-slate-400">Aggregated battery, fuel trim, and thermal health across recent drives.</p>
+                </div>
+                <button
+                  onClick={() => { fetchSessions(); fetchTrends(); }}
+                  disabled={trendsLoading || sessionsLoading}
+                  className="bg-slate-800 hover:bg-slate-700 border border-borderc text-slate-200 px-3 py-1.5 rounded-lg text-xs font-medium min-h-[36px] disabled:opacity-40"
+                >
+                  {trendsLoading ? "Updating..." : "Refresh"}
+                </button>
+              </div>
+
+              {(() => {
+                const s = trends?.summary || trends || {};
+                const totalDrives = s.total_sessions ?? sessions.length;
+                const battLatest = s.latest_battery_v ?? s.avg_battery_v;
+                const avgLtft = s.avg_ltft_pct ?? s.avg_ltft;
+                const maxCoolant = s.max_coolant_temp ?? s.max_coolant_c;
+                const trendRows = Array.isArray(trends?.sessions) ? trends.sessions : [];
+                return (
+                  <div className="space-y-3">
+                    <div className="grid grid-cols-2 md:grid-cols-4 gap-2.5">
+                      <div className="bg-slatebg border border-borderc rounded-lg p-2.5">
+                        <div className="text-[11px] text-slate-400">Recorded drives</div>
+                        <div className="text-lg font-bold font-mono text-white mt-0.5">{totalDrives ?? 0}</div>
+                      </div>
+                      <div className="bg-slatebg border border-borderc rounded-lg p-2.5">
+                        <div className="text-[11px] text-slate-400">Latest / Avg 12V</div>
+                        <div className="text-lg font-bold font-mono text-purple-300 mt-0.5">
+                          {battLatest != null ? `${Number(battLatest).toFixed(2)} V` : "--"}
+                        </div>
+                      </div>
+                      <div className="bg-slatebg border border-borderc rounded-lg p-2.5">
+                        <div className="text-[11px] text-slate-400">Avg LTFT</div>
+                        <div className="text-lg font-bold font-mono text-sky-300 mt-0.5">
+                          {avgLtft != null ? `${Number(avgLtft).toFixed(1)} %` : "--"}
+                        </div>
+                      </div>
+                      <div className="bg-slatebg border border-borderc rounded-lg p-2.5">
+                        <div className="text-[11px] text-slate-400">Max Coolant</div>
+                        <div className="text-lg font-bold font-mono text-amber-300 mt-0.5">
+                          {maxCoolant != null ? `${Math.round(Number(maxCoolant))} °C` : "--"}
+                        </div>
+                      </div>
+                    </div>
+
+                    {trendRows.length > 0 && (
+                      <div className="space-y-1.5">
+                        {trendRows.slice(0, 5).map((d, idx) => (
+                          <div key={d.id || idx} className="flex flex-wrap items-center justify-between gap-2 bg-slatebg/70 border border-borderc rounded-lg px-3 py-2 text-xs font-mono">
+                            <span className="text-slate-300 font-sans truncate">
+                              {d.started_at ? new Date(d.started_at * 1000).toLocaleDateString() : "--"} · {d.vehicle_name || d.vehicle || "Drive"}
+                            </span>
+                            <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-400">
+                              <span>12V: <strong className="text-purple-300">{d.avg_battery_v != null ? `${Number(d.avg_battery_v).toFixed(2)}V` : "--"}</strong></span>
+                              <span>LTFT: <strong className="text-sky-300">{d.avg_ltft != null ? `${Number(d.avg_ltft).toFixed(1)}%` : "--"}</strong></span>
+                              <span>Coolant: <strong className="text-amber-300">{d.max_coolant_temp != null ? `${Math.round(Number(d.max_coolant_temp))}°C` : "--"}</strong></span>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+            </section>
+
+            {/* Recorded Sessions Section */}
+            <section
+              aria-label="Recorded sessions"
+              className="bg-panel border border-borderc rounded-xl p-3.5 md:p-4 space-y-3"
+            >
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-borderc pb-3">
               <div>
                 <h2 className="text-sm font-semibold text-white">Recorded Sessions</h2>
@@ -2926,6 +3890,25 @@
 
                       <div className="flex flex-wrap items-center gap-2 flex-shrink-0">
                         <button
+                          onClick={() => {
+                            const tRow = (Array.isArray(trends?.sessions) ? trends.sessions : []).find((d) => d.id === s.id);
+                            setDriveStoryModal({
+                              vehicleName: vehicleLabel,
+                              durationS: s.duration_s,
+                              sampleCount,
+                              tripKm: tRow?.trip_km ?? null,
+                              tripCostInr: tRow?.trip_cost_inr ?? null,
+                              tripAvgKml: tRow?.trip_avg_kml ?? null,
+                              driveScore: tRow?.drive_score ?? null,
+                              avgBatteryV: tRow?.avg_battery_v ?? null,
+                              maxCoolantC: tRow?.max_coolant_temp ?? null,
+                            });
+                          }}
+                          className="bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-200 px-3 py-1.5 rounded-lg text-xs font-medium min-h-[34px]"
+                        >
+                          Drive Story
+                        </button>
+                        <button
                           onClick={() => exportSession(s)}
                           disabled={sampleCount === 0}
                           aria-label={`Export CSV for session ${s.id}`}
@@ -2967,7 +3950,248 @@
               </div>
             )}
           </section>
+          </div>
           </main>
+
+          {/* Custom Car Builder Modal */}
+          {carModalOpen && (
+            <div role="dialog" aria-modal="true" aria-label="Custom Car Builder" className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
+              <form onSubmit={saveCarForm} className="bg-panel border border-borderc rounded-xl w-full max-w-md p-4 space-y-3">
+                <div className="flex items-center justify-between border-b border-borderc pb-2.5">
+                  <h3 className="text-sm font-semibold text-white">{editingCarId ? "Edit Custom Car" : "Add Custom Car"}</h3>
+                  <button type="button" onClick={() => setCarModalOpen(false)} className="text-xs text-slate-400 hover:text-white px-2 py-1">Close</button>
+                </div>
+                <div className="space-y-2.5 text-xs">
+                  <div>
+                    <label className="block text-slate-400 mb-1">Car Name</label>
+                    <input
+                      required
+                      value={carForm.name}
+                      onChange={(e) => setCarForm((f) => ({ ...f, name: e.target.value }))}
+                      placeholder="e.g. Swift Dzire 1.2 K12"
+                      className="w-full bg-slatebg border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-100"
+                    />
+                  </div>
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <div>
+                      <label className="block text-slate-400 mb-1">Displacement (cc)</label>
+                      <input
+                        type="number"
+                        min="200"
+                        max="8000"
+                        value={carForm.displacement_cc}
+                        onChange={(e) => setCarForm((f) => ({ ...f, displacement_cc: e.target.value }))}
+                        className="w-full bg-slatebg border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-100 font-mono"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-slate-400 mb-1">Cylinders</label>
+                      <input
+                        type="number"
+                        min="1"
+                        max="12"
+                        value={carForm.cylinders}
+                        onChange={(e) => setCarForm((f) => ({ ...f, cylinders: e.target.value }))}
+                        className="w-full bg-slatebg border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-100 font-mono"
+                      />
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <div>
+                      <label className="block text-slate-400 mb-1">Fuel Type</label>
+                      <select
+                        value={carForm.fuel}
+                        onChange={(e) => setCarForm((f) => ({ ...f, fuel: e.target.value }))}
+                        className="w-full bg-slatebg border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-100"
+                      >
+                        <option value="petrol">Petrol</option>
+                        <option value="e20">E20</option>
+                        <option value="diesel">Diesel</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-slate-400 mb-1">Redline (RPM)</label>
+                      <input
+                        type="number"
+                        min="2000"
+                        max="12000"
+                        value={carForm.redline_rpm}
+                        onChange={(e) => setCarForm((f) => ({ ...f, redline_rpm: e.target.value }))}
+                        className="w-full bg-slatebg border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-100 font-mono"
+                      />
+                    </div>
+                  </div>
+                  <div className="flex items-center justify-between gap-3 pt-1">
+                    <label className="inline-flex items-center gap-2 text-slate-200 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={carForm.has_turbo}
+                        onChange={(e) => setCarForm((f) => ({ ...f, has_turbo: e.target.checked }))}
+                        className="w-4 h-4 accent-sky-500"
+                      />
+                      Turbocharged
+                    </label>
+                    {carForm.has_turbo && (
+                      <div className="flex items-center gap-2">
+                        <label className="text-slate-400">Max Boost (psi)</label>
+                        <input
+                          type="number"
+                          min="1"
+                          max="45"
+                          step="0.5"
+                          value={carForm.max_boost_psi}
+                          onChange={(e) => setCarForm((f) => ({ ...f, max_boost_psi: e.target.value }))}
+                          className="w-20 bg-slatebg border border-slate-700 rounded-lg px-2.5 py-1.5 text-sm text-slate-100 font-mono"
+                        />
+                      </div>
+                    )}
+                  </div>
+                </div>
+                <div className="flex justify-end gap-2 pt-2 border-t border-borderc">
+                  <button type="button" onClick={() => setCarModalOpen(false)} className="bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-200 px-3.5 py-2 rounded-lg text-xs font-medium">
+                    Cancel
+                  </button>
+                  <button type="submit" className="bg-sky-700 hover:bg-sky-600 text-white px-4 py-2 rounded-lg text-xs font-semibold">
+                    Save Car
+                  </button>
+                </div>
+              </form>
+            </div>
+          )}
+
+          {/* Drive Story Modal */}
+          {driveStoryModal && (
+            <div role="dialog" aria-modal="true" aria-label="Drive Story" className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
+              <div className="bg-panel border border-borderc rounded-xl w-full max-w-md p-4 space-y-3">
+                <div className="flex items-center justify-between border-b border-borderc pb-2.5">
+                  <div>
+                    <h3 className="text-sm font-semibold text-white">Drive Story</h3>
+                    <p className="text-[11px] text-slate-400">{driveStoryModal.vehicleName}</p>
+                  </div>
+                  <button onClick={() => setDriveStoryModal(null)} className="text-xs text-slate-400 hover:text-white px-2 py-1">Close</button>
+                </div>
+                <div className="grid grid-cols-2 gap-2.5 text-xs">
+                  <div className="bg-slatebg border border-borderc rounded-lg p-2.5">
+                    <div className="text-slate-400 text-[11px]">Duration</div>
+                    <div className="text-base font-bold font-mono text-white mt-0.5">{formatDuration(driveStoryModal.durationS)}</div>
+                  </div>
+                  <div className="bg-slatebg border border-borderc rounded-lg p-2.5">
+                    <div className="text-slate-400 text-[11px]">Raw Samples</div>
+                    <div className="text-base font-bold font-mono text-sky-300 mt-0.5">{driveStoryModal.sampleCount ?? 0}</div>
+                  </div>
+                  <div className="bg-slatebg border border-borderc rounded-lg p-2.5">
+                    <div className="text-slate-400 text-[11px]">Distance</div>
+                    <div className="text-base font-bold font-mono text-emerald-300 mt-0.5">
+                      {driveStoryModal.tripKm != null ? `${Number(driveStoryModal.tripKm).toFixed(2)} km` : "--"}
+                    </div>
+                  </div>
+                  <div className="bg-slatebg border border-borderc rounded-lg p-2.5">
+                    <div className="text-slate-400 text-[11px]">Fuel Cost</div>
+                    <div className="text-base font-bold font-mono text-rose-300 mt-0.5">
+                      {driveStoryModal.tripCostInr != null ? `₹${Number(driveStoryModal.tripCostInr).toFixed(2)}` : "--"}
+                    </div>
+                  </div>
+                  {driveStoryModal.driveScore != null && (
+                    <div className="bg-slatebg border border-borderc rounded-lg p-2.5">
+                      <div className="text-slate-400 text-[11px]">Driving Score</div>
+                      <div className="text-base font-bold font-mono text-amber-300 mt-0.5">{driveStoryModal.driveScore} / 100</div>
+                    </div>
+                  )}
+                  {driveStoryModal.tripAvgKml != null && (
+                    <div className="bg-slatebg border border-borderc rounded-lg p-2.5">
+                      <div className="text-slate-400 text-[11px]">Avg Economy</div>
+                      <div className="text-base font-bold font-mono text-emerald-300 mt-0.5">{Number(driveStoryModal.tripAvgKml).toFixed(1)} km/L</div>
+                    </div>
+                  )}
+                </div>
+                <div className="flex justify-end gap-2 pt-2 border-t border-borderc">
+                  <button
+                    onClick={() => { setDriveStoryModal(null); setMobileTab("trips"); }}
+                    className="bg-sky-700 hover:bg-sky-600 text-white px-4 py-2 rounded-lg text-xs font-semibold"
+                  >
+                    Done
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Opt-In AI Mechanic Modal */}
+          {aiModal.open && (
+            <div role="dialog" aria-modal="true" aria-label="AI Mechanic" className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
+              <div className="bg-panel border border-borderc rounded-xl w-full max-w-lg max-h-[90vh] overflow-y-auto p-4 space-y-3">
+                <div className="flex items-center justify-between border-b border-borderc pb-2.5">
+                  <div>
+                    <h3 className="text-sm font-semibold text-white">AI Mechanic (Opt-In)</h3>
+                    <p className="text-[11px] text-slate-400">
+                      {activeProfile.name} · {status.connected ? `${status.mode.toUpperCase()} connected` : "Offline / Cached"}
+                    </p>
+                  </div>
+                  <button onClick={() => setAiModal({ open: false, context: null })} className="text-xs text-slate-400 hover:text-white px-2 py-1">Close</button>
+                </div>
+
+                {aiModal.context && (
+                  <div className="bg-slatebg border border-slate-700/80 rounded-lg p-2.5 text-xs">
+                    <div className="font-semibold text-amber-300">{aiModal.context.title}</div>
+                    {aiModal.context.description && <div className="text-slate-300 text-[11px] mt-0.5">{aiModal.context.description}</div>}
+                  </div>
+                )}
+
+                <div className="space-y-2">
+                  <button
+                    onClick={copyAiPrompt}
+                    className="w-full text-left bg-sky-900/50 hover:bg-sky-800/60 border border-sky-700/70 rounded-lg p-3 text-xs space-y-0.5"
+                  >
+                    <div className="font-semibold text-sky-200">1. Copy Diagnostic Prompt</div>
+                    <div className="text-[11px] text-slate-300">Copies structured prompt + live ECU readings to clipboard for ChatGPT, Gemini, or Claude.</div>
+                  </button>
+
+                  <button
+                    onClick={shareSnapshot}
+                    className="w-full text-left bg-slate-800/70 hover:bg-slate-800 border border-slate-700 rounded-lg p-3 text-xs space-y-0.5"
+                  >
+                    <div className="font-semibold text-slate-100">2. Share Raw Snapshot</div>
+                    <div className="text-[11px] text-slate-400">Exports full raw telemetry markdown without driving score or timer.</div>
+                  </button>
+
+                  <div className="bg-slatebg border border-slate-700/80 rounded-lg p-3 text-xs space-y-2">
+                    <button
+                      type="button"
+                      onClick={() => setGeminiOpen((o) => !o)}
+                      className="w-full flex items-center justify-between text-left font-semibold text-slate-200"
+                    >
+                      <span>3. Optional In-App Gemini Key</span>
+                      <span className="text-[11px] text-slate-400">{geminiOpen ? "Hide" : "Configure"}</span>
+                    </button>
+                    {geminiOpen && (
+                      <div className="space-y-2 pt-1">
+                        <input
+                          type="password"
+                          value={geminiKey}
+                          onChange={(e) => saveGeminiKey(e.target.value)}
+                          placeholder="Paste Gemini API key (saved locally)"
+                          className="w-full bg-panel border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-slate-100 font-mono"
+                        />
+                        <button
+                          onClick={analyzeWithGemini}
+                          disabled={geminiLoading || !geminiKey.trim()}
+                          className="bg-emerald-700 hover:bg-emerald-600 text-white px-3.5 py-2 rounded-lg text-xs font-semibold disabled:opacity-40"
+                        >
+                          {geminiLoading ? "Analyzing with Gemini 2.5 Flash..." : "Analyze with Gemini"}
+                        </button>
+                      </div>
+                    )}
+                    {geminiError && <div className="text-rose-300 text-[11px]">{geminiError}</div>}
+                    {geminiResult && (
+                      <div className="bg-panel border border-borderc rounded-lg p-2.5 text-[11px] text-slate-200 whitespace-pre-wrap max-h-60 overflow-y-auto">
+                        {geminiResult}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
         </div>
       );
     }

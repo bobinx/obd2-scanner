@@ -10,6 +10,7 @@ from unittest.mock import patch
 from fastapi import HTTPException
 
 import server
+from obd_elm327 import OBD2Session, _normalize_custom_profile
 from session_store import CSV_COLUMNS, RAW_TELEMETRY_COLUMNS, SessionStore
 
 
@@ -309,6 +310,193 @@ class TestSessionStore(unittest.TestCase):
 
             del_200 = asyncio.run(server.delete_session(sid_done))
             self.assertEqual(del_200, {"deleted": True, "id": sid_done})
+
+    def test_custom_profile_normalization_fuel_math_and_status(self) -> None:
+        normalized = _normalize_custom_profile(
+            "custom_swift",
+            {
+                "name": "  Swift ZXi  ",
+                "displacement_l": 1.197,
+                "has_turbo": False,
+                "redline_rpm": 6200,
+                "cylinders": 4,
+                "fuel": "e20",
+                "max_boost_psi": 20.0,
+            },
+        )
+        self.assertEqual(normalized["id"], "custom_swift")
+        self.assertEqual(normalized["name"], "Swift ZXi")
+        self.assertEqual(normalized["displacement_l"], 1.197)
+        self.assertFalse(normalized["has_turbo"])
+        self.assertEqual(normalized["redline_rpm"], 6200)
+        self.assertEqual(normalized["max_rpm"], 7000)
+        self.assertEqual(normalized["max_speed"], 220)
+        self.assertEqual(normalized["specs"]["cylinders"], 4)
+        self.assertEqual(normalized["specs"]["fuel"], "e20")
+        self.assertEqual(normalized["specs"]["max_boost_psi"], 0.0)
+        self.assertEqual(normalized["specs"]["iat_warn_c"], 58)
+
+        clamped = _normalize_custom_profile(
+            "custom_clamp",
+            {
+                "name": "   ",
+                "displacement_l": 99.0,
+                "has_turbo": True,
+                "redline_rpm": 15000,
+                "specs": {"cylinders": 20, "fuel": "nitro", "max_boost_psi": 80.0},
+            },
+        )
+        self.assertEqual(clamped["name"], "Custom Vehicle")
+        self.assertEqual(clamped["displacement_l"], 8.0)
+        self.assertEqual(clamped["redline_rpm"], 10000)
+        self.assertEqual(clamped["max_rpm"], 10800)
+        self.assertEqual(clamped["specs"]["cylinders"], 12)
+        self.assertEqual(clamped["specs"]["fuel"], "petrol")
+        self.assertEqual(clamped["specs"]["max_boost_psi"], 45.0)
+        self.assertEqual(clamped["specs"]["iat_warn_c"], 72)
+
+        class _FakeTransport:
+            async def connect(self) -> None:
+                return None
+
+            async def close(self) -> None:
+                return None
+
+            async def send_command(self, cmd: str, timeout: float = 2.0) -> str:
+                c = cmd.strip().upper()
+                if c == "010C":
+                    # 2000 rpm -> (2000*4)=8000=0x1F40
+                    return "41 0C 1F 40"
+                if c == "010D":
+                    return "41 0D 3C"  # 60 km/h
+                if c == "010B":
+                    return "41 0B 6E"  # 110 kPa MAP
+                if c == "010F":
+                    return "41 0F 4B"  # 35 C IAT
+                if c == "0111":
+                    return "41 11 80"  # ~50% throttle
+                if c == "ATRV":
+                    return "14.1V"
+                return "NO DATA"
+
+        async def _run_poll(custom_prof: dict) -> tuple[dict, dict, dict]:
+            sess = OBD2Session()
+            sess.transport = _FakeTransport()
+            sess.mode = "serial"
+            sess.vehicle = "custom_test"
+            sess._custom_profile = _normalize_custom_profile("custom_test", custom_prof)
+            sess.supported_pids = {"010C", "010D", "010B", "010F", "0111"}
+            st = sess.status()
+            m = await sess.poll_live(fast_only=False)
+            await sess.disconnect()
+            return st, m, sess.status()
+
+        st_na, m_na, st_after = asyncio.run(
+            _run_poll({"name": "Custom 1.0 NA", "displacement_l": 1.0, "has_turbo": False})
+        )
+        self.assertEqual(st_na["vehicle_profile"]["name"], "Custom 1.0 NA")
+        self.assertNotIn("boost_psi", m_na)
+        self.assertEqual(st_after["vehicle_profile"]["id"], "generic")
+
+        st_turbo, m_turbo, _ = asyncio.run(
+            _run_poll({"name": "Custom 2.0 Turbo", "displacement_l": 2.0, "has_turbo": True})
+        )
+        self.assertEqual(st_turbo["vehicle_profile"]["name"], "Custom 2.0 Turbo")
+        self.assertIn("boost_psi", m_turbo)
+        self.assertAlmostEqual(m_turbo["fuel_lph"], m_na["fuel_lph"] * 2.0, delta=0.1)
+
+    def test_session_trends_and_api_route(self) -> None:
+        s1 = self.store.start_session(
+            mode="sim",
+            address="",
+            vehicle="alto800",
+            vehicle_name="Alto 800",
+            started_at=1700000000.0,
+        )
+        self.store.record_sample(
+            s1,
+            {
+                "timestamp": 1700000001.0,
+                "battery_v": 14.0,
+                "ctrl_mod_v": 13.8,
+                "ltft": 2.0,
+                "stft": -1.0,
+                "coolant_temp": 90.0,
+                "speed": 40.0,
+                "rpm": 2200.0,
+            },
+        )
+        self.store.record_sample(
+            s1,
+            {
+                "timestamp": 1700000003.0,
+                "battery_v": 13.6,
+                "ctrl_mod_v": 13.4,
+                "ltft": 4.0,
+                "stft": 1.0,
+                "coolant_temp": 95.0,
+                "speed": 60.0,
+                "rpm": 3100.0,
+            },
+        )
+        self.store.end_session(s1, status="completed", ended_at=1700000010.0)
+
+        # Completed session with no samples -> aggregates should be None
+        s2 = self.store.start_session(
+            mode="ble",
+            address="AA:BB",
+            vehicle="custom_car",
+            vehicle_name="Custom 1.5L",
+            started_at=1700000020.0,
+        )
+        self.store.end_session(s2, status="completed", ended_at=1700000025.0)
+
+        # Active recording session with 0 samples -> excluded from trends
+        self.store.start_session(
+            mode="sim",
+            address="",
+            vehicle="generic",
+            vehicle_name="Generic",
+            started_at=1700000030.0,
+        )
+
+        trends = self.store.get_session_trends(limit=30)
+        self.assertEqual([s["id"] for s in trends["sessions"]], [s2, s1])
+
+        first = trends["sessions"][1]
+        self.assertEqual(first["avg_battery_v"], 13.8)
+        self.assertEqual(first["min_battery_v"], 13.6)
+        self.assertEqual(first["avg_ctrl_mod_v"], 13.6)
+        self.assertEqual(first["avg_ltft"], 3.0)
+        self.assertEqual(first["avg_stft"], 0.0)
+        self.assertEqual(first["max_coolant_temp"], 95.0)
+        self.assertEqual(first["avg_speed"], 50.0)
+        self.assertEqual(first["max_speed"], 60.0)
+        self.assertEqual(first["max_rpm"], 3100.0)
+        self.assertEqual(first["duration_s"], 10.0)
+
+        empty_sess = trends["sessions"][0]
+        self.assertIsNone(empty_sess["avg_battery_v"])
+        self.assertIsNone(empty_sess["max_coolant_temp"])
+
+        summary = trends["summary"]
+        self.assertEqual(summary["total_sessions"], 2)
+        self.assertEqual(summary["latest_battery_v"], 13.8)
+        self.assertEqual(summary["avg_battery_v"], 13.8)
+        self.assertEqual(summary["avg_ltft"], 3.0)
+        self.assertEqual(summary["max_coolant_temp"], 95.0)
+
+        with patch.object(server, "store", self.store):
+            api_res = asyncio.run(server.get_session_trends(limit=1))
+            self.assertEqual(len(api_res["sessions"]), 1)
+            self.assertEqual(api_res["sessions"][0]["id"], s2)
+
+        # Verify /api/sessions/trends is registered before /api/sessions/{session_id}/export
+        route_paths = [getattr(r, "path", None) for r in server.app.routes]
+        self.assertLess(
+            route_paths.index("/api/sessions/trends"),
+            route_paths.index("/api/sessions/{session_id}/export"),
+        )
 
 
 if __name__ == "__main__":

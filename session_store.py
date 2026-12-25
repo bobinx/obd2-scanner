@@ -352,6 +352,92 @@ class SessionStore:
             )
         return result
 
+    def get_session_trends(self, limit: int = 30) -> Dict[str, Any]:
+        """Return per-session health aggregates and summary across recent sessions."""
+        safe_limit = max(1, int(limit))
+        with self._lock:
+            rows = self._conn.execute(
+                """
+                SELECT
+                    s.id,
+                    s.started_at,
+                    s.ended_at,
+                    s.vehicle,
+                    s.vehicle_name,
+                    s.mode,
+                    s.status,
+                    s.sample_count,
+                    AVG(sp.battery_v) AS avg_battery_v,
+                    MIN(sp.battery_v) AS min_battery_v,
+                    AVG(sp.ctrl_mod_v) AS avg_ctrl_mod_v,
+                    AVG(sp.ltft) AS avg_ltft,
+                    AVG(sp.stft) AS avg_stft,
+                    MAX(sp.coolant_temp) AS max_coolant_temp,
+                    AVG(sp.speed) AS avg_speed,
+                    MAX(sp.speed) AS max_speed,
+                    MAX(sp.rpm) AS max_rpm
+                FROM sessions s
+                LEFT JOIN samples sp ON sp.session_id = s.id
+                WHERE s.status IN ('completed', 'interrupted') OR s.sample_count > 0
+                GROUP BY s.id
+                ORDER BY s.started_at DESC, s.id DESC
+                LIMIT ?
+                """,
+                (safe_limit,),
+            ).fetchall()
+
+        def _round_opt(val: Any) -> Optional[float]:
+            if val is None:
+                return None
+            return round(float(val), 2)
+
+        sessions: List[Dict[str, Any]] = []
+        for row in rows:
+            started_at = float(row["started_at"])
+            ended_at = float(row["ended_at"]) if row["ended_at"] is not None else None
+            duration_s = (
+                round(max(0.0, ended_at - started_at), 3)
+                if ended_at is not None
+                else None
+            )
+            sessions.append(
+                {
+                    "id": int(row["id"]),
+                    "started_at": started_at,
+                    "started_at_iso": _format_iso_ms(started_at),
+                    "duration_s": duration_s,
+                    "vehicle": row["vehicle"],
+                    "vehicle_name": row["vehicle_name"],
+                    "mode": row["mode"],
+                    "status": row["status"],
+                    "sample_count": int(row["sample_count"]),
+                    "avg_battery_v": _round_opt(row["avg_battery_v"]),
+                    "min_battery_v": _round_opt(row["min_battery_v"]),
+                    "avg_ctrl_mod_v": _round_opt(row["avg_ctrl_mod_v"]),
+                    "avg_ltft": _round_opt(row["avg_ltft"]),
+                    "avg_stft": _round_opt(row["avg_stft"]),
+                    "max_coolant_temp": _round_opt(row["max_coolant_temp"]),
+                    "avg_speed": _round_opt(row["avg_speed"]),
+                    "max_speed": _round_opt(row["max_speed"]),
+                    "max_rpm": _round_opt(row["max_rpm"]),
+                }
+            )
+
+        batt_vals = [s["avg_battery_v"] for s in sessions if s["avg_battery_v"] is not None]
+        ltft_vals = [s["avg_ltft"] for s in sessions if s["avg_ltft"] is not None]
+        coolant_vals = [
+            s["max_coolant_temp"] for s in sessions if s["max_coolant_temp"] is not None
+        ]
+
+        summary: Dict[str, Any] = {
+            "total_sessions": len(sessions),
+            "latest_battery_v": batt_vals[0] if batt_vals else None,
+            "avg_battery_v": round(sum(batt_vals) / len(batt_vals), 2) if batt_vals else None,
+            "avg_ltft": round(sum(ltft_vals) / len(ltft_vals), 2) if ltft_vals else None,
+            "max_coolant_temp": max(coolant_vals) if coolant_vals else None,
+        }
+        return {"sessions": sessions, "summary": summary}
+
     def export_session_csv(self, session_id: int) -> Optional[Tuple[str, str]]:
         with self._lock:
             session_row = self._conn.execute(

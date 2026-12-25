@@ -27,23 +27,30 @@
 2. **PUC / Emission Readiness Check:**
    - Checks Catalyst readiness (`0101`), Catalyst temp (`013C`), Closed-Loop status (`0103`), `STFT`/`LTFT` trim health, and `O2 B1S1` oscillation vs `B1S2` stability (properly handling single-O2 `0xFF` calibration).
 
-### B. Tripper: Drive Stories & Long-Term Trends
+### B. Live Dashboard (`Overview | Charts | Mechanic` Progressive Disclosure)
+Keeps 100% of existing telemetry, charting, and debug tools while keeping mobile clean:
+- **`Overview` (default):** All 6 KPI cards, Driving Score + 0–60/0–100 Performance Timer, and Active Out-of-Normal Anomalies.
+- **`Charts`:** All 5 chart groups (`O2 & Catalyst`, `Fuel Trims & Rail`, `Drive`, `Turbo & Air`, `Temperatures`) + `Custom compare` (`Normalize 0–100%`).
+- **`Mechanic`:** Full live PIDs table (with min/max & `Show unsupported`), Alerts log, and strictly read-only Raw Console.
+- *(Desktop/iPad widths keep Overview, Charts, and Mechanic visible together.)*
+
+### C. Tripper: Drive Stories & Long-Term Trends
 Built on top of the existing `SessionStore` SQLite database (`sessions` + raw `samples`):
 1. **Post-Drive Summary ("Drive Story"):** Shown right after disconnect — duration, distance, fuel spent (₹), smoothness/eco score, harsh accel/brake events, and any anomalies flagged during the drive. (Kept strictly separate from raw CSV exports.)
 2. **Long-Term Health Trends:** Cross-session SQLite queries tracking resting battery voltage drop, LTFT drift, and fuel efficiency over weeks.
 3. **Phone-Only Trip Mode (Phase 2):** Optional CoreLocation/CoreMotion logging without an OBD dongle.
 
-### C. My Garage & Custom Car Builder
+### D. My Garage & Custom Car Builder
 - Keep `Generic` auto-detect (`supported_pids` + `0151` capabilities).
 - Replace/augment hardcoded vehicle presets with a local **Custom Car Builder** (`localStorage` / SQLite):
   - Car nickname, displacement (cc), cylinder count, Turbo/NA, Fuel type (Petrol / E20 / Diesel), Redline RPM, and Fuel price (₹/L).
   - Seamless multi-car switching for households with 2+ cars.
 
-### D. Opt-In AI Mechanic *(Secondary, Never Forced)*
-- Hidden behind an explicit **"Ask AI Mechanic"** action on a fault, Health Passport, or session.
-- Uses on-device **Apple Foundation Models** (iOS 26+) or **BYO API Key** (Gemini/OpenAI), plus the existing raw snapshot share sheet.
+### E. Opt-In AI Mechanic *(Secondary, Never Forced)*
+- Hidden behind an explicit **"Ask AI"** action on a fault, Health Passport, or anomaly.
+- Supports 1-tap **Copy Prompt for ChatGPT/Gemini/Claude**, **Share Raw Snapshot**, or optional **BYO Gemini API Key** (stored locally in `localStorage`).
 
-### E. Onboarding & Adapter Reliability
+### F. Onboarding & Adapter Reliability
 - **First-Run Demo Mode:** New users can explore Live, Charts, Health Passport, and Sessions CSV without owning a dongle yet.
 - **Adapter Compatibility Tester:** 1-tap diagnostic check for cheap ELM327 v1.5/v2.1 BLE clones with clear pairing guidance.
 
@@ -69,3 +76,4 @@ Built on top of the existing `SessionStore` SQLite database (`sessions` + raw `s
 
 ## 5. Change Log
 - **2026-12-26:** Initial product plan drafted from `/grill-me` product interview.
+- **2026-12-26 (v1 Build):** Updated `Live` tab to preserve 100% of existing KPIs, charts, Driving Score, Performance Timer, PIDs, Alerts, and Read-Only Console via `Overview | Charts | Mechanic` progressive disclosure; implementing Custom Car Builder (`custom_profile`), `Passport` (Used-Car & PUC Checkups), `Trips` (Drive Stories + Cross-Session Trends + Raw CSV), `Garage`, and Opt-In AI Mechanic.

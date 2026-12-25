@@ -431,6 +431,7 @@ final class ELM327Session {
     private(set) var mode = "disconnected"
     private(set) var address = ""
     private(set) var vehicle = "i20_turbo_dct"
+    private var customProfile: VehicleProfile?
     private(set) var elmVersion = ""
     private(set) var protoName = ""
     private static let fuelTypeMap: [Int: String] = [
@@ -489,13 +490,105 @@ final class ELM327Session {
         ]
     }
 
+    func activeProfile() -> VehicleProfile {
+        if let customProfile {
+            return customProfile
+        }
+        return Self.profiles[vehicle] ?? Self.profiles["generic"]!
+    }
+
+    func normalizeCustomProfile(id: String, raw: [String: Any]) -> VehicleProfile {
+        let generic = Self.profiles["generic"]!
+        let rawSpecs = raw["specs"] as? [String: Any] ?? [:]
+
+        func parseDouble(_ v: Any?) -> Double? {
+            if let d = v as? Double, d.isFinite { return d }
+            if let i = v as? Int { return Double(i) }
+            if let s = v as? String, let d = Double(s.trimmingCharacters(in: .whitespacesAndNewlines)), d.isFinite {
+                return d
+            }
+            if let n = v as? NSNumber, !(v is Bool) {
+                let d = n.doubleValue
+                return d.isFinite ? d : nil
+            }
+            return nil
+        }
+
+        func parseInt(_ v: Any?) -> Int? {
+            if let i = v as? Int { return i }
+            if let d = parseDouble(v) { return Int(d.rounded()) }
+            return nil
+        }
+
+        let name: String = {
+            if let s = raw["name"] as? String {
+                let trimmed = s.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmed.isEmpty { return trimmed }
+            }
+            return "Custom Vehicle"
+        }()
+
+        let displacementL = min(8.0, max(0.2, parseDouble(raw["displacement_l"]) ?? 1.2))
+        let hasTurbo = raw["has_turbo"] as? Bool ?? false
+        let redlineRpm = min(10000, max(3000, parseInt(raw["redline_rpm"]) ?? 6200))
+        let maxRpm = redlineRpm + 800
+
+        let cylinders = min(12, max(1, parseInt(rawSpecs["cylinders"] ?? raw["cylinders"]) ?? 4))
+        let rawFuel = ((rawSpecs["fuel"] ?? raw["fuel"]) as? String ?? "petrol")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+        let fuel = ["petrol", "e20", "diesel"].contains(rawFuel) ? rawFuel : "petrol"
+        let maxBoostPsi = hasTurbo
+            ? min(45.0, max(0.0, parseDouble(rawSpecs["max_boost_psi"] ?? raw["max_boost_psi"]) ?? 18.0))
+            : 0.0
+
+        var fastKeys = generic.fast_keys
+        var preferredKeys = generic.preferred_keys
+        if hasTurbo {
+            if !fastKeys.contains("boost_psi") { fastKeys.append("boost_psi") }
+            if !preferredKeys.contains("boost_psi") { preferredKeys.append("boost_psi") }
+        }
+
+        let specs: [String: Any] = [
+            "cylinders": cylinders,
+            "aspiration": hasTurbo ? "Turbo" : "NA",
+            "fuel": fuel,
+            "max_boost_psi": maxBoostPsi,
+            "ve": 0.85,
+            "idle_rpm": "700–950 rpm",
+            "idle_rpm_min": 700,
+            "idle_rpm_max": 950,
+            "coolant_normal": "85–105 °C",
+            "coolant_normal_min": 85,
+            "coolant_max": 105,
+            "iat_warn_c": hasTurbo ? 72 : 58,
+            "stft_warn_pct": 10,
+            "ltft_warn_pct": 10,
+            "fuel_trim_warn_pct": 10,
+        ]
+
+        return VehicleProfile(
+            id: id,
+            name: name,
+            displacement_l: displacementL,
+            max_rpm: maxRpm,
+            redline_rpm: redlineRpm,
+            max_speed: generic.max_speed,
+            has_turbo: hasTurbo,
+            specs: specs,
+            fast_keys: fastKeys,
+            preferred_keys: preferredKeys
+        )
+    }
+
     func statusDict() -> [String: Any] {
-        let prof = Self.profiles[vehicle] ?? Self.profiles["generic"]!
+        let prof = activeProfile()
         return [
             "connected": isConnected,
             "mode": mode,
             "address": address,
             "vehicle": vehicle,
+            "vehicle_name": prof.name,
             "vehicle_profile": [
                 "id": prof.id,
                 "name": prof.name,
@@ -518,10 +611,17 @@ final class ELM327Session {
         ]
     }
 
-    func connect(mode: String, address: String, vehicle: String) async throws -> [String: Any] {
+    func connect(mode: String, address: String, vehicle: String, customProfile: [String: Any]? = nil) async throws -> [String: Any] {
         disconnect()
         lastError = nil
-        self.vehicle = Self.profiles[vehicle] != nil ? vehicle : "generic"
+        if let rawCustom = customProfile {
+            let profileId = vehicle.isEmpty ? "custom" : vehicle
+            self.vehicle = profileId
+            self.customProfile = normalizeCustomProfile(id: profileId, raw: rawCustom)
+        } else {
+            self.customProfile = nil
+            self.vehicle = Self.profiles[vehicle] != nil ? vehicle : "generic"
+        }
         lastBaroKpa = 101.3
         lastIntakeTemp = 35.0
         lastMapKpa = nil
@@ -582,6 +682,7 @@ final class ELM327Session {
         cachedWarmupsEcu = nil
         cachedWarmupsByEcu = [:]
         supportedPids.removeAll()
+        customProfile = nil
         faultEvaluator.reset()
     }
 
@@ -635,7 +736,7 @@ final class ELM327Session {
             throw NSError(domain: "ELM327", code: 11, userInfo: [NSLocalizedDescriptionKey: "Not connected"])
         }
         let tStart = Date()
-        let prof = Self.profiles[vehicle] ?? Self.profiles["generic"]!
+        let prof = activeProfile()
         let fastSet = Set(prof.fast_keys)
         var metrics: [String: Any] = ["timestamp": Date().timeIntervalSince1970]
 
@@ -1480,7 +1581,7 @@ final class ELM327Session {
     private func simResponse(for cmd: String) -> String {
         let c = cmd.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
         let t = Date().timeIntervalSince(simStart)
-        let isTurbo = vehicle != "alto800"
+        let isTurbo = activeProfile().has_turbo
         if c == "ATZ" { return "ELM327 v2.2" }
         if c.hasPrefix("AT") && c != "ATRV" && c != "ATDP" { return "OK" }
         if c == "ATDP" { return "ISO 15765-4 (CAN 11/500)" }
