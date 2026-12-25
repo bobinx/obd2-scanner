@@ -10,7 +10,7 @@ final class SessionStore {
         "intake_temp", "map_kpa", "baro_kpa", "maf_gps", "rail_pressure_kpa",
         "timing_adv", "stft", "ltft", "o2_b1s1", "o2_b1s1_stft", "o2_b1s2",
         "o2_b1s2_stft", "ctrl_mod_v", "battery_v", "equiv_ratio", "cat_temp_b1s1",
-        "ambient_temp", "oil_temp",
+        "ambient_temp", "oil_temp", "fuel_level_pct",
         "run_time_s", "mil_dist_km", "warmups_since_clear", "dist_since_clear_km",
     ]
 
@@ -22,7 +22,7 @@ final class SessionStore {
         "intake_temp", "map_kpa", "baro_kpa", "maf_gps", "rail_pressure_kpa",
         "timing_adv", "stft", "ltft", "o2_b1s1", "o2_b1s1_stft", "o2_b1s2",
         "o2_b1s2_stft", "ctrl_mod_v", "battery_v", "equiv_ratio", "cat_temp_b1s1",
-        "ambient_temp", "oil_temp", "fuel_status", "fuel_type",
+        "ambient_temp", "oil_temp", "fuel_level_pct", "fuel_status", "fuel_type",
         "run_time_s", "mil_dist_km", "warmups_since_clear", "dist_since_clear_km",
     ]
 
@@ -126,6 +126,7 @@ final class SessionStore {
             cat_temp_b1s1 REAL,
             ambient_temp REAL,
             oil_temp REAL,
+            fuel_level_pct REAL,
             fuel_status TEXT,
             fuel_type TEXT,
             run_time_s REAL,
@@ -136,6 +137,22 @@ final class SessionStore {
         """)
 
         execSQL("CREATE INDEX IF NOT EXISTS idx_samples_session_ts ON samples(session_id, ts);")
+
+        // Migrate existing databases that lack fuel_level_pct.
+        var hasFuelLevelPct = false
+        var pragmaStmt: OpaquePointer?
+        if sqlite3_prepare_v2(db, "PRAGMA table_info(samples);", -1, &pragmaStmt, nil) == SQLITE_OK, let pragmaStmt {
+            defer { sqlite3_finalize(pragmaStmt) }
+            while sqlite3_step(pragmaStmt) == SQLITE_ROW {
+                if colText(pragmaStmt, 1) == "fuel_level_pct" {
+                    hasFuelLevelPct = true
+                    break
+                }
+            }
+        }
+        if !hasFuelLevelPct {
+            execSQL("ALTER TABLE samples ADD COLUMN fuel_level_pct REAL;")
+        }
 
         // Crash recovery: close any session left in 'recording' state from a prior run.
         execSQL("""
@@ -216,7 +233,7 @@ final class SessionStore {
                 intake_temp, map_kpa, baro_kpa, maf_gps, rail_pressure_kpa,
                 timing_adv, stft, ltft, o2_b1s1, o2_b1s1_stft, o2_b1s2,
                 o2_b1s2_stft, ctrl_mod_v, battery_v, equiv_ratio, cat_temp_b1s1,
-                ambient_temp, oil_temp,
+                ambient_temp, oil_temp, fuel_level_pct,
                 run_time_s, mil_dist_km, warmups_since_clear, dist_since_clear_km,
                 fuel_status, fuel_type
             ) VALUES (
@@ -226,7 +243,7 @@ final class SessionStore {
                 ?, ?, ?, ?, ?,
                 ?, ?, ?, ?, ?, ?,
                 ?, ?, ?, ?, ?,
-                ?, ?,
+                ?, ?, ?,
                 ?, ?, ?, ?,
                 ?, ?
             );
@@ -491,7 +508,7 @@ final class SessionStore {
                    intake_temp, map_kpa, baro_kpa, maf_gps, rail_pressure_kpa,
                    timing_adv, stft, ltft, o2_b1s1, o2_b1s1_stft, o2_b1s2,
                    o2_b1s2_stft, ctrl_mod_v, battery_v, equiv_ratio, cat_temp_b1s1,
-                   ambient_temp, oil_temp, fuel_status, fuel_type,
+                   ambient_temp, oil_temp, fuel_level_pct, fuel_status, fuel_type,
                    run_time_s, mil_dist_km, warmups_since_clear, dist_since_clear_km
             FROM samples
             WHERE session_id = ?

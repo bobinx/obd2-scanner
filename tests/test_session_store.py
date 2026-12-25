@@ -178,7 +178,7 @@ class TestSessionStore(unittest.TestCase):
         self.assertEqual(tuple(header), CSV_COLUMNS)
 
     def test_csv_export_columns_timestamps_empty_cells_and_quoting(self) -> None:
-        self.assertEqual(len(RAW_TELEMETRY_COLUMNS), 30)
+        self.assertEqual(len(RAW_TELEMETRY_COLUMNS), 31)
         self.assertEqual(
             CSV_COLUMNS,
             ("timestamp_iso", "elapsed_s", "hz", "poll_ms") + RAW_TELEMETRY_COLUMNS,
@@ -497,6 +497,90 @@ class TestSessionStore(unittest.TestCase):
             route_paths.index("/api/sessions/trends"),
             route_paths.index("/api/sessions/{session_id}/export"),
         )
+
+    def test_fuel_level_012f_decode_store_export_and_migration(self) -> None:
+        async def _poll_sim_fuel_level() -> tuple[dict, bool]:
+            sess = OBD2Session()
+            await sess.connect(mode="sim", vehicle="i20_turbo_dct")
+            try:
+                metrics = await sess.poll_live(fast_only=False)
+                return metrics, "012F" in sess.supported_pids
+            finally:
+                await sess.disconnect()
+
+        metrics, pid_supported = asyncio.run(_poll_sim_fuel_level())
+        self.assertTrue(pid_supported)
+        self.assertAlmostEqual(metrics["fuel_level_pct"], 65.1, places=1)
+
+        sid = self.store.start_session(
+            mode="sim",
+            address="",
+            vehicle="i20_turbo_dct",
+            vehicle_name="1.0L Turbo GDi DCT",
+            supported_pids=["012F"],
+            started_at=1700000000.0,
+        )
+        self.store.record_sample(
+            sid,
+            {
+                "timestamp": 1700000001.0,
+                "fuel_level_pct": metrics["fuel_level_pct"],
+            },
+        )
+        self.store.end_session(sid, ended_at=1700000002.0)
+
+        exported = self.store.export_session_csv(sid)
+        self.assertIsNotNone(exported)
+        _, csv_text = exported
+        rows = list(csv.reader(io.StringIO(csv_text)))
+        row1 = dict(zip(rows[0], rows[1]))
+        self.assertIn("fuel_level_pct", rows[0])
+        self.assertEqual(row1["fuel_level_pct"], "65.1")
+
+        # Existing DB without fuel_level_pct migrates cleanly and idempotently
+        legacy_db = Path(self._tmpdir.name) / "legacy.db"
+        conn = sqlite3.connect(legacy_db)
+        try:
+            conn.executescript(
+                """
+                CREATE TABLE sessions (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    started_at REAL NOT NULL,
+                    ended_at REAL,
+                    status TEXT NOT NULL,
+                    mode TEXT NOT NULL,
+                    address TEXT NOT NULL DEFAULT '',
+                    vehicle TEXT NOT NULL,
+                    vehicle_name TEXT NOT NULL,
+                    elm_version TEXT NOT NULL DEFAULT '',
+                    protocol TEXT NOT NULL DEFAULT '',
+                    supported_pids TEXT NOT NULL DEFAULT '[]',
+                    sample_count INTEGER NOT NULL DEFAULT 0
+                );
+                CREATE TABLE samples (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    session_id INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+                    ts REAL NOT NULL,
+                    elapsed_s REAL NOT NULL,
+                    rpm REAL
+                );
+                """
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+        migrated = SessionStore(legacy_db)
+        try:
+            migrated_cols = {
+                row[1]
+                for row in migrated._conn.execute("PRAGMA table_info(samples)").fetchall()
+            }
+            self.assertIn("fuel_level_pct", migrated_cols)
+            # Re-running _create_schema is idempotent
+            migrated._create_schema()
+        finally:
+            migrated.close()
 
 
 if __name__ == "__main__":

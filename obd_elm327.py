@@ -84,6 +84,7 @@ VEHICLE_PROFILES: Dict[str, Dict[str, Any]] = {
             "throttle", "accel_pedal", "engine_load", "rail_pressure_kpa",
             "intake_temp", "oil_temp", "cat_temp_b1s1", "ambient_temp",
             "timing_adv", "stft", "ltft", "equiv_ratio", "o2_b1s1",
+            "fuel_level_pct",
             "fuel_lph", "inst_kml", "trip_km", "trip_fuel_l", "trip_cost_inr",
         ],
     },
@@ -110,7 +111,7 @@ VEHICLE_PROFILES: Dict[str, Dict[str, Any]] = {
             "fuel_trim_warn_pct": 10,
         },
         "fast_keys": {"rpm", "speed", "throttle", "map_kpa", "engine_load"},
-        "preferred_keys": [],
+        "preferred_keys": ["fuel_level_pct"],
     },
 }
 
@@ -868,6 +869,7 @@ OBD_PIDS: List[PIDDefinition] = [
     PIDDefinition("0133", "baro_kpa", "Barometric Pressure", "kPa", _dec_u8, 1),
     PIDDefinition("0110", "maf_gps", "Mass Air Flow", "g/s", _dec_maf, 2),
     PIDDefinition("0123", "rail_pressure_kpa", "Fuel Rail Pressure", "kPa", _dec_rail_kpa, 2),
+    PIDDefinition("012F", "fuel_level_pct", "Fuel Level", "%", _dec_pct, 1),
     PIDDefinition("010E", "timing_adv", "Timing Advance", "°", _dec_timing, 1),
     PIDDefinition("0106", "stft", "Short Fuel Trim", "%", _dec_trim, 1),
     PIDDefinition("0107", "ltft", "Long Fuel Trim", "%", _dec_trim, 1),
@@ -1060,7 +1062,7 @@ class SimulatedTransport(BaseTransport):
         if c == "0100":
             return "4100BE3F9803" if is_turbo else "4100BE3E9801"
         if c == "0120":
-            return "4120A001A011" if is_turbo else "412080018001"
+            return "4120A003A011" if is_turbo else "412080018001"
         if c == "0140":
             return "414054800011" if is_turbo else "414040000000"
         if c == "0160":
@@ -1147,6 +1149,8 @@ class SimulatedTransport(BaseTransport):
         if c == "0123" and is_turbo:
             val = int(rail_kpa / 10)
             return f"4123{(val >> 8) & 0xFF:02X}{val & 0xFF:02X}"
+        if c == "012F":
+            return "412FA6"
         if c == "010E":
             return f"410E{int((timing + 64) * 2) & 0xFF:02X}"
         if c == "0106":

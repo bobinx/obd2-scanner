@@ -34,6 +34,7 @@ RAW_NUMERIC_COLUMNS: Tuple[str, ...] = (
     "cat_temp_b1s1",
     "ambient_temp",
     "oil_temp",
+    "fuel_level_pct",
     "run_time_s",
     "mil_dist_km",
     "warmups_since_clear",
@@ -70,6 +71,7 @@ RAW_TELEMETRY_COLUMNS: Tuple[str, ...] = (
     "cat_temp_b1s1",
     "ambient_temp",
     "oil_temp",
+    "fuel_level_pct",
     "fuel_status",
     "fuel_type",
     "run_time_s",
@@ -180,6 +182,7 @@ class SessionStore:
                 cat_temp_b1s1 REAL,
                 ambient_temp REAL,
                 oil_temp REAL,
+                fuel_level_pct REAL,
                 fuel_status TEXT,
                 fuel_type TEXT,
                 run_time_s REAL,
@@ -191,6 +194,12 @@ class SessionStore:
             CREATE INDEX IF NOT EXISTS idx_samples_session_ts ON samples(session_id, ts);
             """
         )
+        cols = {
+            row[1]
+            for row in self._conn.execute("PRAGMA table_info(samples)").fetchall()
+        }
+        if "fuel_level_pct" not in cols:
+            self._conn.execute("ALTER TABLE samples ADD COLUMN fuel_level_pct REAL;")
 
     def recover_interrupted(self) -> int:
         """Mark any unclosed 'recording' sessions as 'interrupted'."""

@@ -8,14 +8,23 @@
   <title>OBD2 Telemetry &amp; Debug</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <script>
+    (function () {
+      try {
+        var t = localStorage.getItem("obd2_theme_v1");
+        var isLight = t === "light";
+        document.documentElement.classList.toggle("light", isLight);
+        document.documentElement.classList.toggle("dark", !isLight);
+        document.documentElement.style.colorScheme = isLight ? "light" : "dark";
+      } catch (e) {}
+    })();
     tailwind.config = {
       darkMode: 'class',
       theme: {
         extend: {
           colors: {
-            slatebg: '#090d13',
-            panel: '#111822',
-            borderc: '#1e293b',
+            slatebg: 'var(--bg-page)',
+            panel: 'var(--bg-panel)',
+            borderc: 'var(--border-c)',
           }
         }
       }
@@ -26,9 +35,84 @@
   <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
   <style>
-    html {
+    html.dark {
+      --bg-page: #000000;
+      --bg-panel: #0a0d12;
+      --border-c: #1c2430;
       color-scheme: dark;
     }
+    html.light {
+      --bg-page: #f1f5f9;
+      --bg-panel: #ffffff;
+      --border-c: #cbd5e1;
+      color-scheme: light;
+    }
+    html.light body {
+      color: #0f172a;
+    }
+    html.light .bg-slate-900 { background-color: #f8fafc !important; }
+    html.light .bg-slate-900\/60 { background-color: rgba(248, 250, 252, 0.9) !important; }
+    html.light .bg-slate-900\/70 { background-color: rgba(248, 250, 252, 0.95) !important; }
+    html.light .bg-slate-900\/40 { background-color: rgba(241, 245, 249, 0.85) !important; }
+    html.light .bg-slate-800 { background-color: #e2e8f0 !important; }
+    html.light .bg-slate-800\/40 { background-color: rgba(226, 232, 240, 0.65) !important; }
+    html.light .bg-slate-800\/60 { background-color: rgba(226, 232, 240, 0.8) !important; }
+    html.light .bg-slate-800\/70 { background-color: rgba(226, 232, 240, 0.9) !important; }
+    html.light .bg-slate-700 { background-color: #cbd5e1 !important; }
+    html.light .hover\:bg-slate-800:hover,
+    html.light .hover\:bg-slate-800\/60:hover,
+    html.light .hover\:bg-slate-700:hover { background-color: #cbd5e1 !important; }
+    html.light .text-white:not([class*="bg-sky-"]):not([class*="bg-emerald-"]):not([class*="bg-rose-"]):not([class*="bg-amber-"]):not([class*="bg-indigo-"]) {
+      color: #0f172a !important;
+    }
+    html.light .text-slate-100 { color: #0f172a !important; }
+    html.light .text-slate-200 { color: #1e293b !important; }
+    html.light .text-slate-300 { color: #334155 !important; }
+    html.light .text-slate-400 { color: #475569 !important; }
+    html.light .hover\:text-white:hover,
+    html.light .hover\:text-slate-200:hover { color: #0f172a !important; }
+    html.light .border-slate-600,
+    html.light .border-slate-700,
+    html.light .border-slate-700\/80 { border-color: #cbd5e1 !important; }
+    html.light .border-slate-800,
+    html.light .border-slate-800\/60,
+    html.light .border-slate-800\/70,
+    html.light .border-slate-800\/80 { border-color: #e2e8f0 !important; }
+    /* Severity badges & tinted status surfaces in light mode */
+    html.light .bg-rose-950,
+    html.light .bg-rose-950\/40,
+    html.light .bg-rose-950\/50,
+    html.light .bg-rose-950\/60,
+    html.light .bg-rose-950\/70,
+    html.light .bg-rose-950\/80 { background-color: #ffe4e6 !important; }
+    html.light .text-rose-100,
+    html.light .text-rose-200,
+    html.light .text-rose-300 { color: #9f1239 !important; }
+    html.light .bg-amber-950,
+    html.light .bg-amber-950\/40,
+    html.light .bg-amber-950\/60,
+    html.light .bg-amber-950\/70,
+    html.light .bg-amber-950\/80,
+    html.light .bg-orange-950\/70 { background-color: #fef3c7 !important; }
+    html.light .text-amber-100,
+    html.light .text-amber-200,
+    html.light .text-amber-300,
+    html.light .text-orange-300 { color: #92400e !important; }
+    html.light .bg-sky-950\/40,
+    html.light .bg-sky-950\/50,
+    html.light .bg-sky-950\/70,
+    html.light .bg-sky-900\/60,
+    html.light .bg-sky-800\/70 { background-color: #e0f2fe !important; }
+    html.light .text-sky-100,
+    html.light .text-sky-200,
+    html.light .text-sky-300 { color: #075985 !important; }
+    html.light .bg-emerald-950,
+    html.light .bg-emerald-950\/40,
+    html.light .bg-emerald-950\/60,
+    html.light .bg-emerald-950\/70,
+    html.light .bg-emerald-950\/80 { background-color: #d1fae5 !important; }
+    html.light .text-emerald-200,
+    html.light .text-emerald-300 { color: #065f46 !important; }
     button:focus-visible, select:focus-visible, input:focus-visible {
       outline: 2px solid #38bdf8;
       outline-offset: 2px;
@@ -65,6 +149,7 @@
       ambient_temp: "Outside air temperature.",
       oil_temp: "Engine oil temperature.",
       fuel_status: "Fuel system loop status (Open loop vs Closed loop O2 feedback).",
+      fuel_level_pct: "Fuel tank level from ECU (012F, %). Some ECUs do not expose this PID.",
       ctrl_mod_v: "ECU control module supply voltage (0142); running ~13.5–14.5 V.",
       run_time_s: "Seconds since engine started.",
       mil_dist_km: "Distance driven with Check Engine Light on.",
@@ -95,6 +180,7 @@
 
     const EXTRA_PIDS = [
       { pid: "0103", key: "fuel_status", label: "Fuel System Status", unit: "" },
+      { pid: "012F", key: "fuel_level_pct", label: "Fuel Level", unit: "%" },
       { pid: "0142", key: "ctrl_mod_v", label: "Control Module Voltage", unit: "V" },
       { pid: "0151", key: "fuel_type", label: "Fuel Type", unit: "" },
     ];
@@ -560,13 +646,66 @@
       });
     }
 
-    function TelemetryChart({ history, chartGroup, paused, label, hasTurbo }) {
+    function getChartThemeColors(theme) {
+      const isLight = theme === "light";
+      return {
+        tick: isLight ? "#475569" : "#94a3b8",
+        grid: isLight ? "#e2e8f0" : "#1c2430",
+        legend: isLight ? "#334155" : "#94a3b8",
+      };
+    }
+
+    function applyChartTheme(chart, theme) {
+      if (!chart) return;
+      const c = getChartThemeColors(theme);
+      if (chart.options.plugins?.legend?.labels) {
+        chart.options.plugins.legend.labels.color = c.legend;
+      }
+      const { x, y, y1 } = chart.options.scales || {};
+      if (x) {
+        if (x.ticks) x.ticks.color = c.tick;
+        if (x.grid) x.grid.color = c.grid;
+      }
+      if (y) {
+        if (y.ticks) y.ticks.color = c.tick;
+        if (y.grid) y.grid.color = c.grid;
+        if (y.title) y.title.color = c.tick;
+      }
+      if (y1) {
+        if (y1.ticks) y1.ticks.color = c.tick;
+        if (y1.title) y1.title.color = c.tick;
+      }
+      chart.update("none");
+    }
+
+    function BlockGauge({ value, min = 0, max = 100, segments = 10, getColor }) {
+      const hasVal = typeof value === "number" && Number.isFinite(value);
+      const rawPct = hasVal && max > min ? (value - min) / (max - min) : 0;
+      const pct = Math.max(0, Math.min(1, rawPct));
+      const activeCount = hasVal ? Math.round(pct * segments) : 0;
+      const activeColor = hasVal ? (getColor ? getColor(pct, value) : "bg-sky-400") : "";
+      return (
+        <div className="flex items-center gap-1 mt-1.5" aria-hidden="true">
+          {Array.from({ length: segments }, (_, idx) => (
+            <span
+              key={idx}
+              className={`h-2 rounded-[2px] flex-1 transition-colors duration-150 ${
+                idx < activeCount ? activeColor : "bg-slate-200 dark:bg-slate-800/80"
+              }`}
+            />
+          ))}
+        </div>
+      );
+    }
+
+    function TelemetryChart({ history, chartGroup, paused, label, hasTurbo, theme }) {
       const canvasRef = useRef(null);
       const chartRef = useRef(null);
 
       useEffect(() => {
         const ctx = canvasRef.current.getContext("2d");
         const grp = CHART_GROUPS[chartGroup] || CHART_GROUPS.drive;
+        const c = getChartThemeColors(theme);
         chartRef.current = new Chart(ctx, {
           type: "line",
           data: { labels: [], datasets: [] },
@@ -577,29 +716,29 @@
             interaction: { mode: "index", intersect: false },
             plugins: {
               legend: {
-                labels: { color: "#94a3b8", boxWidth: 12, font: { size: 11 } },
+                labels: { color: c.legend, boxWidth: 12, font: { size: 11 } },
               },
             },
             scales: {
               x: {
-                ticks: { color: "#94a3b8", maxTicksLimit: 8, font: { size: 10 } },
-                grid: { color: "#1e293b" },
+                ticks: { color: c.tick, maxTicksLimit: 8, font: { size: 10 } },
+                grid: { color: c.grid },
               },
               y: {
                 type: "linear",
                 position: "left",
                 min: grp.yMin,
                 max: grp.yMax,
-                title: grp.yLabel ? { display: true, text: grp.yLabel, color: "#94a3b8", font: { size: 10 } } : { display: false },
-                ticks: { color: "#94a3b8", font: { size: 10 } },
-                grid: { color: "#1e293b" },
+                title: grp.yLabel ? { display: true, text: grp.yLabel, color: c.tick, font: { size: 10 } } : { display: false },
+                ticks: { color: c.tick, font: { size: 10 } },
+                grid: { color: c.grid },
               },
               y1: {
                 type: "linear",
                 position: "right",
                 display: false,
-                title: grp.y1Label ? { display: true, text: grp.y1Label, color: "#94a3b8", font: { size: 10 } } : { display: false },
-                ticks: { color: "#94a3b8", font: { size: 10 } },
+                title: grp.y1Label ? { display: true, text: grp.y1Label, color: c.tick, font: { size: 10 } } : { display: false },
+                ticks: { color: c.tick, font: { size: 10 } },
                 grid: { drawOnChartArea: false },
               },
             },
@@ -607,6 +746,10 @@
         });
         return () => chartRef.current?.destroy();
       }, [chartGroup]);
+
+      useEffect(() => {
+        applyChartTheme(chartRef.current, theme);
+      }, [theme, chartGroup]);
 
       useEffect(() => {
         if (paused || !chartRef.current) return;
@@ -637,13 +780,14 @@
       );
     }
 
-    function CustomCompareChart({ history, selectedKeys, normalize, paused, pidCatalog }) {
+    function CustomCompareChart({ history, selectedKeys, normalize, paused, pidCatalog, theme }) {
       const canvasRef = useRef(null);
       const chartRef = useRef(null);
       const rawMapRef = useRef({});
 
       useEffect(() => {
         const ctx = canvasRef.current.getContext("2d");
+        const c = getChartThemeColors(theme);
         chartRef.current = new Chart(ctx, {
           type: "line",
           data: { labels: [], datasets: [] },
@@ -654,7 +798,7 @@
             interaction: { mode: "index", intersect: false },
             plugins: {
               legend: {
-                labels: { color: "#94a3b8", boxWidth: 12, font: { size: 11 } },
+                labels: { color: c.legend, boxWidth: 12, font: { size: 11 } },
               },
               tooltip: {
                 callbacks: {
@@ -670,20 +814,20 @@
             },
             scales: {
               x: {
-                ticks: { color: "#94a3b8", maxTicksLimit: 8, font: { size: 10 } },
-                grid: { color: "#1e293b" },
+                ticks: { color: c.tick, maxTicksLimit: 8, font: { size: 10 } },
+                grid: { color: c.grid },
               },
               y: {
                 type: "linear",
                 position: "left",
-                ticks: { color: "#94a3b8", font: { size: 10 } },
-                grid: { color: "#1e293b" },
+                ticks: { color: c.tick, font: { size: 10 } },
+                grid: { color: c.grid },
               },
               y1: {
                 type: "linear",
                 position: "right",
                 display: false,
-                ticks: { color: "#94a3b8", font: { size: 10 } },
+                ticks: { color: c.tick, font: { size: 10 } },
                 grid: { drawOnChartArea: false },
               },
             },
@@ -691,6 +835,10 @@
         });
         return () => chartRef.current?.destroy();
       }, []);
+
+      useEffect(() => {
+        applyChartTheme(chartRef.current, theme);
+      }, [theme]);
 
       useEffect(() => {
         if (paused || !chartRef.current) return;
@@ -742,25 +890,26 @@
           };
         });
         rawMapRef.current = rawMap;
+        const tickColor = getChartThemeColors(theme).tick;
         const ySc = chartRef.current.options.scales.y;
         const y1Sc = chartRef.current.options.scales.y1;
         if (useNorm) {
           ySc.min = 0;
           ySc.max = 100;
-          ySc.title = { display: true, text: "%", color: "#94a3b8", font: { size: 10 } };
+          ySc.title = { display: true, text: "%", color: tickColor, font: { size: 10 } };
           y1Sc.display = false;
         } else {
           ySc.min = undefined;
           ySc.max = undefined;
-          ySc.title = unitOrder[0] ? { display: true, text: unitOrder[0], color: "#94a3b8", font: { size: 10 } } : { display: false };
+          ySc.title = unitOrder[0] ? { display: true, text: unitOrder[0], color: tickColor, font: { size: 10 } } : { display: false };
           const hasY1 = datasets.some((d) => d.yAxisID === "y1");
           y1Sc.display = hasY1;
-          y1Sc.title = unitOrder[1] ? { display: true, text: unitOrder[1], color: "#94a3b8", font: { size: 10 } } : { display: false };
+          y1Sc.title = unitOrder[1] ? { display: true, text: unitOrder[1], color: tickColor, font: { size: 10 } } : { display: false };
         }
         chartRef.current.data.labels = labels;
         chartRef.current.data.datasets = datasets;
         chartRef.current.update("none");
-      }, [history, selectedKeys, normalize, paused, pidCatalog]);
+      }, [history, selectedKeys, normalize, paused, pidCatalog, theme]);
 
       return (
         <div className="h-56 md:h-60 w-full">
@@ -1170,6 +1319,20 @@
     }
 
     function App() {
+      const [theme, setTheme] = useState(() => {
+        try {
+          return localStorage.getItem("obd2_theme_v1") === "light" ? "light" : "amoled";
+        } catch {
+          return "amoled";
+        }
+      });
+      useEffect(() => {
+        const isLight = theme === "light";
+        document.documentElement.classList.toggle("light", isLight);
+        document.documentElement.classList.toggle("dark", !isLight);
+        document.documentElement.style.colorScheme = isLight ? "light" : "dark";
+        try { localStorage.setItem("obd2_theme_v1", theme); } catch {}
+      }, [theme]);
       const [profiles, setProfiles] = useState({});
       const [customCars, setCustomCars] = useState(loadCustomCars);
       const [carModalOpen, setCarModalOpen] = useState(false);
@@ -2510,6 +2673,26 @@
                 <span>Ask AI</span>
               </button>
               <button
+                onClick={() => setTheme((t) => (t === "light" ? "amoled" : "light"))}
+                title={theme === "light" ? "Switch to AMOLED dark theme" : "Switch to light theme"}
+                aria-label={theme === "light" ? "Switch to AMOLED dark theme" : "Switch to light theme"}
+                className="inline-flex items-center justify-center w-10 h-10 rounded-lg border border-slate-700/80 bg-slate-900/60 hover:bg-slate-800 text-slate-300 hover:text-white"
+              >
+                {theme === "light" ? (
+                  <svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="w-4 h-4">
+                    <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>
+                  </svg>
+                ) : (
+                  <svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="w-4 h-4">
+                    <circle cx="12" cy="12" r="4"/>
+                    <path d="M12 2v2"/><path d="M12 20v2"/>
+                    <path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/>
+                    <path d="M2 12h2"/><path d="M20 12h2"/>
+                    <path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/>
+                  </svg>
+                )}
+              </button>
+              <button
                 onClick={shareSnapshot}
                 title="Share raw telemetry snapshot"
                 aria-label="Share raw telemetry snapshot"
@@ -2895,14 +3078,42 @@
             {/* Primary 6-Card KPI Grid (2x3 mobile, 3x2 tablet/landscape, 6-col desktop) */}
             <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-2.5 md:gap-3">
               {[
-                { key: "rpm", label: "Engine RPM", unit: "rpm", fmt: (v) => Math.round(v), color: "text-sky-400" },
-                { key: "speed", label: "Speed", unit: "km/h", fmt: (v) => Math.round(v), color: "text-emerald-400" },
+                {
+                  key: "rpm", label: "Engine RPM", unit: "rpm", fmt: (v) => Math.round(v), color: "text-sky-400",
+                  min: 0, max: activeProfile.redline_rpm || 6500,
+                  getColor: (pct) => (pct > 0.9 ? "bg-rose-500" : pct > 0.78 ? "bg-amber-400" : "bg-sky-400"),
+                },
+                {
+                  key: "speed", label: "Speed", unit: "km/h", fmt: (v) => Math.round(v), color: "text-emerald-400",
+                  min: 0, max: 160,
+                  getColor: () => "bg-emerald-400",
+                },
                 ...(activeProfile.has_turbo
-                  ? [{ key: "boost_psi", label: "Boost", unit: "psi", fmt: (v) => v.toFixed(1), color: "text-rose-400" }]
-                  : [{ key: "engine_load", label: "Load", unit: "%", fmt: (v) => Math.round(v), color: "text-rose-400" }]),
-                { key: "coolant_temp", label: "Coolant", unit: "°C", fmt: (v) => Math.round(v), color: "text-amber-400" },
-                { key: "battery_v", label: "Battery", unit: "V", fmt: (v) => v.toFixed(1), color: "text-purple-400" },
-                { key: "fuel_lph", label: "Burn rate", unit: "L/h", fmt: (v) => v.toFixed(2), color: "text-cyan-400" },
+                  ? [{
+                      key: "boost_psi", label: "Boost", unit: "psi", fmt: (v) => v.toFixed(1), color: "text-rose-400",
+                      min: -10, max: activeProfile.specs?.max_boost_psi || 18,
+                      getColor: (pct) => (pct > 0.85 ? "bg-rose-500" : pct > 0.65 ? "bg-amber-400" : "bg-rose-400"),
+                    }]
+                  : [{
+                      key: "engine_load", label: "Load", unit: "%", fmt: (v) => Math.round(v), color: "text-rose-400",
+                      min: 0, max: 100,
+                      getColor: (pct) => (pct > 0.85 ? "bg-rose-500" : pct > 0.65 ? "bg-amber-400" : "bg-rose-400"),
+                    }]),
+                {
+                  key: "coolant_temp", label: "Coolant", unit: "°C", fmt: (v) => Math.round(v), color: "text-amber-400",
+                  min: 40, max: 115,
+                  getColor: (_, v) => (v > 103 ? "bg-rose-500" : v < 70 ? "bg-sky-400" : "bg-emerald-400"),
+                },
+                {
+                  key: "battery_v", label: "Battery", unit: "V", fmt: (v) => v.toFixed(1), color: "text-purple-400",
+                  min: 11.5, max: 15.0,
+                  getColor: (_, v) => (v < 12.1 ? "bg-rose-500" : v > 14.7 ? "bg-amber-400" : v >= 13.0 && v <= 14.6 ? "bg-emerald-400" : "bg-sky-400"),
+                },
+                {
+                  key: "fuel_lph", label: "Burn rate", unit: "L/h", fmt: (v) => v.toFixed(2), color: "text-cyan-400",
+                  min: 0, max: 12,
+                  getColor: (pct) => (pct > 0.8 ? "bg-rose-500" : pct > 0.5 ? "bg-amber-400" : "bg-cyan-400"),
+                },
               ].map((k) => {
                 const val = metrics[k.key];
                 const st = stats[k.key];
@@ -2912,7 +3123,8 @@
                     <div className={`text-xl md:text-2xl font-bold font-mono mt-0.5 ${k.color}`}>
                       {val != null ? k.fmt(val) : "--"} <span className="text-[11px] font-normal text-slate-400">{k.unit}</span>
                     </div>
-                    <div className="text-[10px] font-mono text-slate-400 mt-0.5">
+                    <BlockGauge value={val} min={k.min} max={k.max} segments={10} getColor={k.getColor} />
+                    <div className="text-[10px] font-mono text-slate-400 mt-1">
                       {st ? `min ${k.fmt(st.min)} / max ${k.fmt(st.max)}` : "min -- / max --"}
                     </div>
                   </div>
@@ -2947,7 +3159,32 @@
                 </div>
                 <div className="text-[11px] font-mono text-slate-400">at ₹{confirmedPetrolPrice}/L</div>
               </div>
-              <div className="flex justify-end items-center">
+              <div className="min-w-[110px]">
+                <div className="text-[11px] text-slate-400">Fuel Level (012F)</div>
+                <div className={`text-lg md:text-xl font-bold font-mono ${
+                  metrics.fuel_level_pct == null
+                    ? "text-slate-400"
+                    : metrics.fuel_level_pct < 15
+                      ? "text-rose-400"
+                      : metrics.fuel_level_pct < 25
+                        ? "text-amber-400"
+                        : "text-emerald-400"
+                }`}>
+                  {metrics.fuel_level_pct != null ? Math.round(metrics.fuel_level_pct) : "--"}
+                  {metrics.fuel_level_pct != null && <span className="text-xs font-normal text-slate-400"> %</span>}
+                </div>
+                <BlockGauge
+                  value={metrics.fuel_level_pct}
+                  min={0}
+                  max={100}
+                  segments={10}
+                  getColor={(_, v) => (v < 15 ? "bg-rose-500" : v < 25 ? "bg-amber-400" : "bg-emerald-400")}
+                />
+                <div className="text-[10px] font-mono text-slate-400 mt-1">
+                  {metrics.fuel_level_pct == null ? "ECU N/A" : "tank remaining"}
+                </div>
+              </div>
+              <div className="flex justify-end items-center col-span-2 md:col-span-1">
                 <button
                   onClick={resetTrip}
                   className="w-full md:w-auto bg-slate-800 hover:bg-slate-700 border border-slate-600 rounded-lg px-3.5 py-2 text-xs text-slate-200 min-h-[38px]"
@@ -3163,6 +3400,7 @@
                             normalize={customNorm}
                             paused={chartPaused}
                             pidCatalog={pidCatalog}
+                            theme={theme}
                           />
                         )}
                       </>
@@ -3204,7 +3442,7 @@
                           {b1s2Note}
                         </div>
                       )}
-                      <TelemetryChart history={history} chartGroup={key} paused={chartPaused} label={g.label} hasTurbo={activeProfile.has_turbo} />
+                      <TelemetryChart history={history} chartGroup={key} paused={chartPaused} label={g.label} hasTurbo={activeProfile.has_turbo} theme={theme} />
                     </div>
                   );
                 });

@@ -364,7 +364,7 @@ final class ELM327Session {
                 "rpm", "speed", "coolant_temp", "battery_v",
                 "boost_psi", "map_kpa", "baro_kpa", "maf_gps",
                 "throttle", "accel_pedal", "engine_load", "rail_pressure_kpa",
-                "intake_temp", "oil_temp", "cat_temp_b1s1", "ambient_temp",
+                "intake_temp", "oil_temp", "fuel_level_pct", "cat_temp_b1s1", "ambient_temp",
                 "timing_adv", "stft", "ltft", "equiv_ratio", "o2_b1s1",
                 "fuel_lph", "inst_kml", "trip_km", "trip_fuel_l", "trip_cost_inr",
             ]
@@ -384,7 +384,7 @@ final class ELM327Session {
                 "iat_warn_c": 70, "fuel_trim_warn_pct": 10,
             ],
             fast_keys: ["engine_load", "map_kpa", "rpm", "speed", "throttle"],
-            preferred_keys: []
+            preferred_keys: ["fuel_level_pct"]
         ),
     ]
 
@@ -411,6 +411,7 @@ final class ELM327Session {
         PIDCatalogItem(pid: "0146", key: "ambient_temp", label: "Ambient Air Temp", unit: "°C"),
         PIDCatalogItem(pid: "0151", key: "fuel_type", label: "Fuel Type", unit: ""),
         PIDCatalogItem(pid: "015C", key: "oil_temp", label: "Engine Oil Temp", unit: "°C"),
+        PIDCatalogItem(pid: "012F", key: "fuel_level_pct", label: "Fuel Level", unit: "%"),
         PIDCatalogItem(pid: "011F", key: "run_time_s", label: "Engine Run Time", unit: "s"),
         PIDCatalogItem(pid: "0121", key: "mil_dist_km", label: "Distance With MIL", unit: "km"),
         PIDCatalogItem(pid: "0142", key: "ctrl_mod_v", label: "Control Module Voltage", unit: "V"),
@@ -544,6 +545,7 @@ final class ELM327Session {
 
         var fastKeys = generic.fast_keys
         var preferredKeys = generic.preferred_keys
+        if !preferredKeys.contains("fuel_level_pct") { preferredKeys.append("fuel_level_pct") }
         if hasTurbo {
             if !fastKeys.contains("boost_psi") { fastKeys.append("boost_psi") }
             if !preferredKeys.contains("boost_psi") { preferredKeys.append("boost_psi") }
@@ -1565,7 +1567,7 @@ final class ELM327Session {
         case "speed", "map_kpa", "baro_kpa", "warmups_since_clear": return Double(b[0])
         case "run_time_s", "mil_dist_km", "dist_since_clear_km": return b.count >= 2 ? Double(b[0] * 256 + b[1]) : nil
         case "coolant_temp", "intake_temp", "ambient_temp", "oil_temp": return Double(b[0] - 40)
-        case "throttle", "accel_pedal", "engine_load": return round((Double(b[0]) * 100.0 / 255.0) * 10) / 10
+        case "throttle", "accel_pedal", "engine_load", "fuel_level_pct": return round((Double(b[0]) * 100.0 / 255.0) * 10) / 10
         case "timing_adv": return round(((Double(b[0]) / 2.0) - 64.0) * 10) / 10
         case "stft", "ltft": return round((Double(b[0] - 128) * 100.0 / 128.0) * 10) / 10
         case "o2_b1s1", "o2_b1s2": return round((Double(b[0]) / 200.0) * 1000) / 1000
@@ -1587,7 +1589,8 @@ final class ELM327Session {
         if c == "ATDP" { return "ISO 15765-4 (CAN 11/500)" }
         if c == "ATRV" { return String(format: "%.1fV", 14.2 + 0.1 * sin(t * 0.7)) }
         if c == "0100" { return isTurbo ? "4100BE3F9803" : "4100BE3E9801" }
-        if c == "0120" { return isTurbo ? "4120A001A011" : "412080018001" }
+        if c == "0120" { return isTurbo ? "4120A003A011" : "412080018001" }
+        if c == "012F" { return "412FA6" }
         if c == "0140" { return isTurbo ? "414054800011" : "414040000000" }
         if c == "0160" { return "416000000000" }
         if c == "0101" { return "410100076500" }
