@@ -231,6 +231,20 @@ export function App() {
     [obd.history, chartWindowSec]
   );
 
+  const isChartViewVisible = landscapeHudActive
+    ? hudPage === "charts"
+    : isDesktopLg
+      ? mobileTab === "live"
+      : mobileTab === "live" && liveSubTab === "charts";
+  const prevChartVisibleRef = useRef(isChartViewVisible);
+  useEffect(() => {
+    if (prevChartVisibleRef.current && !isChartViewVisible && !recording) {
+      obd.clearHistory();
+      setChartPaused(false);
+    }
+    prevChartVisibleRef.current = isChartViewVisible;
+  }, [isChartViewVisible, recording]);
+
   const activeProfile = mergedProfiles[vehicle] || { name: vehicle, has_turbo: true };
   const supportedSet = useMemo(() => new Set(obd.status.supported_pids || []), [obd.status.supported_pids]);
 

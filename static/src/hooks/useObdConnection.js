@@ -341,5 +341,6 @@ export function useObdConnection({
     resetTrip,
     resetPeaks,
     resetPerfRun: sock.resetPerfRun,
+    clearHistory: () => sock.setHistory({ labels: [], timestamps: [] }),
   };
 }
