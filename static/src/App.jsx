@@ -370,7 +370,6 @@ export function App() {
           rawLog={obd.rawLog}
           onRawCmdChange={obd.setRawCmd}
           onSendRaw={obd.sendRaw}
-          onGoToGarage={() => setMobileTab("garage")}
           onResetTrip={obd.resetTrip}
           onResetPerfRun={obd.resetPerfRun}
         />

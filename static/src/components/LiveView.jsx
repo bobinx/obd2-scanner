@@ -38,7 +38,6 @@ export function LiveView({
   rawLog,
   onRawCmdChange,
   onSendRaw,
-  onGoToGarage,
   onResetTrip,
   onResetPerfRun,
 }) {
@@ -85,19 +84,10 @@ export function LiveView({
     <>
       <div className={`${isMobileLandscape || mobileTab === "live" ? "block" : "hidden"} lg:block space-y-3 md:space-y-4`}>
         {!status.connected && (
-          <div className="bg-sky-950/50 border border-sky-700/60 rounded-xl p-2.5 md:p-3 flex flex-wrap items-center justify-between gap-2">
+          <div className="bg-sky-950/50 border border-sky-700/60 rounded-xl p-2.5 md:p-3 flex items-center justify-between gap-2">
             <div className="text-xs text-sky-100 min-w-0">
               <span className="font-semibold text-white">{activeProfile.name}</span>
-              <span className="text-sky-200/80"> · Not connected</span>
-            </div>
-            <div className="flex items-center gap-2 shrink-0 lg:hidden">
-              <button
-                type="button"
-                onClick={onGoToGarage}
-                className="bg-sky-700 hover:bg-sky-600 text-white text-xs font-semibold px-3 py-1.5 rounded-lg min-h-[34px]"
-              >
-                Connect Adapter
-              </button>
+              <span className="text-sky-200/80"> · Connect adapter from Garage</span>
             </div>
           </div>
         )}
