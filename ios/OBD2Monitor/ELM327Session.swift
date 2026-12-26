@@ -201,21 +201,29 @@ final class ELM327Session {
         let isCanHw = canBatchSupported && mode != "sim" && (protoUp.contains("CAN") || protoUp.contains("15765"))
         let useOneSuffix = isCanHw && !isMultiEcu
 
-        var targetPids = Self.pidCatalog.filter { item in
+        let activeCatalog = Self.pidCatalog.filter { item in
             if item.pid == "CALC" || item.pid == "ATRV" { return false }
             if deadPids.contains(item.pid) { return false }
-            if let onlyKeys {
-                if !onlyKeys.contains(item.key) { return false }
-            } else {
-                if fastOnly && !fastSet.contains(item.key) { return false }
-                if !fastOnly {
-                    if Self.staticPids.contains(item.pid) && polledStaticPids.contains(item.pid) { return false }
-                    if Self.slowPids.contains(item.pid) && !includeSlow { return false }
-                }
-            }
             if !supportedPids.isEmpty && !supportedPids.contains(item.pid) { return false }
             if isMultiEcu && (item.pid == "0130" || item.pid == "0131") { return false }
+            if Self.staticPids.contains(item.pid) && polledStaticPids.contains(item.pid) { return false }
+            if let onlyKeys, !onlyKeys.contains(item.key) { return false }
             return true
+        }
+
+        var targetPids = activeCatalog
+        if let onlyKeys {
+            let fastSubset = activeCatalog.filter { fastSet.contains($0.key) }
+            if fastOnly && !fastSubset.isEmpty {
+                targetPids = fastSubset
+            }
+            _ = onlyKeys
+        } else {
+            targetPids = activeCatalog.filter { item in
+                if fastOnly { return fastSet.contains(item.key) }
+                if Self.slowPids.contains(item.pid) && !includeSlow { return false }
+                return true
+            }
         }
 
         if isCanHw && (fastOnly || onlyKeys != nil) && targetPids.count > 1 {

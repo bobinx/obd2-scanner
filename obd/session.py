@@ -300,23 +300,21 @@ class OBD2Session:
         metrics: Dict[str, Any] = {"timestamp": time.time()}
         is_can_hw = self._rt.can_batch_supported and self.mode != "sim"
         use_one_suffix = is_can_hw and not self._rt.multi_ecu
-        target_pids = [
+        active_pids = [
             p for p in OBD_PIDS
             if p.pid not in self._rt.dead_pids
             and (not self.supported_pids or p.pid in self.supported_pids)
-            and (
-                (p.key in only_keys)
-                if only_keys is not None
-                else (
-                    (p.key in fast_keys)
-                    if fast_only
-                    else (
-                        (p.pid not in STATIC_PIDS or p.pid not in self._rt.polled_static_pids)
-                        and (include_slow or p.pid not in SLOW_PIDS)
-                    )
-                )
-            )
+            and (p.pid not in STATIC_PIDS or p.pid not in self._rt.polled_static_pids)
+            and (only_keys is None or p.key in only_keys)
         ]
+        if only_keys is not None:
+            fast_subset = [p for p in active_pids if p.key in fast_keys]
+            target_pids = fast_subset if (fast_only and fast_subset) else active_pids
+        else:
+            target_pids = [
+                p for p in active_pids
+                if (p.key in fast_keys if fast_only else (include_slow or p.pid not in SLOW_PIDS))
+            ]
         if is_can_hw and (fast_only or only_keys is not None) and len(target_pids) > 1:
             batch = target_pids[:4]
             batch_suffix = "1" if (use_one_suffix and (1 + sum(1 + p.n_bytes for p in batch)) <= 7) else ""
