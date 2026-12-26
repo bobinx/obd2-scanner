@@ -10,6 +10,8 @@ export function useObdConnection({
   setMobileTab,
   setErrorMsg,
   setDriveStoryModal,
+  recording,
+  activeKeys,
 }) {
   const sock = useObdSocket({
     vehicle,
@@ -50,6 +52,19 @@ export function useObdConnection({
 
   useEffect(() => { scanDevices(); }, []);
 
+  const activeKeysKey = activeKeys ? activeKeys.join(",") : "";
+  useEffect(() => {
+    if (!sock.status.connected) return;
+    fetch("/api/polling", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        recording,
+        active_keys: recording ? null : activeKeys,
+      }),
+    }).catch(() => {});
+  }, [sock.status.connected, recording, activeKeysKey]);
+
   const doConnect = async (payload) => {
     setErrorMsg("");
     setConnecting(true);
@@ -82,9 +97,14 @@ export function useObdConnection({
 
   const buildConnectPayload = (base) => {
     const prof = allProfiles[vehicle];
+    const pollCfg = {
+      recording,
+      active_keys: recording ? null : activeKeys,
+    };
     if (prof?.isCustom) {
       return {
         ...base,
+        ...pollCfg,
         vehicle,
         custom_profile: {
           name: prof.name,
@@ -95,7 +115,7 @@ export function useObdConnection({
         },
       };
     }
-    return { ...base, vehicle };
+    return { ...base, ...pollCfg, vehicle };
   };
 
   const connectSelected = () => {

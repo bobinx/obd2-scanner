@@ -14,6 +14,8 @@ final class WebBridge: NSObject, WKScriptMessageHandler {
     private var commandWaiters: [CheckedContinuation<Void, Never>] = []
     private var lastMilOn: Bool?
     private var lastDtcCount: Int?
+    private var recording = true
+    private var activeKeys: Set<String>?
     var onThemeChange: ((Bool) -> Void)?
 
     override init() {
@@ -165,15 +167,21 @@ final class WebBridge: NSObject, WKScriptMessageHandler {
                         customProfile: customProfile
                     )
                     let vehicleName = session.statusDict()["vehicle_name"] as? String ?? vehicle
-                    activeSessionId = sessionStore.startSession(
-                        mode: session.mode,
-                        address: session.address,
-                        vehicle: session.vehicle,
-                        vehicleName: vehicleName,
-                        elmVersion: session.elmVersion,
-                        protocolName: session.protoName,
-                        supportedPids: session.supportedPids.sorted()
-                    )
+                    let rec = body["recording"] as? Bool ?? true
+                    let reqKeys = body["active_keys"] as? [String]
+                    recording = rec
+                    activeKeys = (!rec && reqKeys != nil) ? Set(reqKeys!) : nil
+                    if rec {
+                        activeSessionId = sessionStore.startSession(
+                            mode: session.mode,
+                            address: session.address,
+                            vehicle: session.vehicle,
+                            vehicleName: vehicleName,
+                            elmVersion: session.elmVersion,
+                            protocolName: session.protoName,
+                            supportedPids: session.supportedPids.sorted()
+                        )
+                    }
                     startPolling()
                     return status
                 }
@@ -192,6 +200,32 @@ final class WebBridge: NSObject, WKScriptMessageHandler {
                 session.disconnect()
             }
             resolveJS(id: id, status: 200, data: session.statusDict())
+
+        case "/api/polling":
+            let rec = body["recording"] as? Bool ?? true
+            let reqKeys = body["active_keys"] as? [String]
+            recording = rec
+            activeKeys = (!rec && reqKeys != nil) ? Set(reqKeys!) : nil
+            if session.isConnected {
+                if !rec && activeSessionId != nil {
+                    closeActiveSession(status: "completed")
+                } else if rec && activeSessionId == nil {
+                    let vehicleName = session.statusDict()["vehicle_name"] as? String ?? session.vehicle
+                    activeSessionId = sessionStore.startSession(
+                        mode: session.mode,
+                        address: session.address,
+                        vehicle: session.vehicle,
+                        vehicleName: vehicleName,
+                        elmVersion: session.elmVersion,
+                        protocolName: session.protoName,
+                        supportedPids: session.supportedPids.sorted()
+                    )
+                }
+            }
+            resolveJS(id: id, status: 200, data: [
+                "recording": recording,
+                "active_keys": activeKeys.map { Array($0).sorted() } as Any,
+            ])
 
         case "/api/dtcs":
             do {
@@ -394,7 +428,8 @@ final class WebBridge: NSObject, WKScriptMessageHandler {
             var lastT = Date()
             while session.isConnected && !Task.isCancelled {
                 do {
-                    var m = try await session.pollLive(fastOnly: (tick % 6) != 0, includeSlow: (tick % 60) == 0)
+                    let onlyKeys = recording ? nil : activeKeys
+                    var m = try await session.pollLive(fastOnly: (tick % 6) != 0, includeSlow: (tick % 60) == 0, onlyKeys: onlyKeys)
                     let now = Date()
                     let dt = max(0.001, now.timeIntervalSince(lastT))
                     lastT = now

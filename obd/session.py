@@ -286,7 +286,12 @@ class OBD2Session:
             if profile.get("has_turbo"):
                 metrics["boost_psi"] = round(boost_kpa * 0.145038, 2)
 
-    async def poll_live(self, fast_only: bool = False, include_slow: bool = False) -> Dict[str, Any]:
+    async def poll_live(
+        self,
+        fast_only: bool = False,
+        include_slow: bool = False,
+        only_keys: Optional[Set[str]] = None,
+    ) -> Dict[str, Any]:
         if not self.transport:
             raise ConnectionError("Not connected to OBD2 adapter")
         t_start = time.monotonic()
@@ -300,15 +305,19 @@ class OBD2Session:
             if p.pid not in self._rt.dead_pids
             and (not self.supported_pids or p.pid in self.supported_pids)
             and (
-                (p.key in fast_keys)
-                if fast_only
+                (p.key in only_keys)
+                if only_keys is not None
                 else (
-                    (p.pid not in STATIC_PIDS or p.pid not in self._rt.polled_static_pids)
-                    and (include_slow or p.pid not in SLOW_PIDS)
+                    (p.key in fast_keys)
+                    if fast_only
+                    else (
+                        (p.pid not in STATIC_PIDS or p.pid not in self._rt.polled_static_pids)
+                        and (include_slow or p.pid not in SLOW_PIDS)
+                    )
                 )
             )
         ]
-        if is_can_hw and fast_only and len(target_pids) > 1:
+        if is_can_hw and (fast_only or only_keys is not None) and len(target_pids) > 1:
             batch = target_pids[:4]
             batch_suffix = "1" if (use_one_suffix and (1 + sum(1 + p.n_bytes for p in batch)) <= 7) else ""
             raw = await self.transport.send_command("01" + "".join(p.pid[2:] for p in batch) + batch_suffix, timeout=0.9)
@@ -340,7 +349,7 @@ class OBD2Session:
 
         self._update_runtime_from_metrics(metrics, profile)
         TripFuelEstimator.update(self._rt, metrics, profile, self.petrol_price_inr)
-        if not fast_only:
+        if not fast_only and (only_keys is None or "battery_v" in only_keys):
             rv = await self.transport.send_command("ATRV", timeout=0.8)
             m = re.search(r"(\d+\.\d+|\d+)", rv)
             if m:

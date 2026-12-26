@@ -33,6 +33,8 @@ class AppState:
         self.ws_clients: Set[WebSocket] = set()
         self.poll_task: Optional[asyncio.Task] = None
         self.active_session_id: Optional[int] = None
+        self.recording: bool = True
+        self.active_keys: Optional[Set[str]] = None
         self.conn_lock = asyncio.Lock()
         self._diag_lock = asyncio.Lock()
         self._io_lock = asyncio.Lock()
@@ -96,6 +98,13 @@ class ConnectRequest(BaseModel):
     baudrate: int = 38400
     vehicle: str = "i20_turbo_dct"
     custom_profile: Optional[Dict[str, Any]] = None
+    recording: bool = True
+    active_keys: Optional[List[str]] = None
+
+
+class PollingConfigRequest(BaseModel):
+    recording: bool = True
+    active_keys: Optional[List[str]] = None
 
 
 class RawCommandRequest(BaseModel):
@@ -120,7 +129,8 @@ async def _poll_loop() -> None:
             async with st._io_lock:
                 fast_only = (tick % 6) != 0
                 include_slow = (tick % 60) == 0
-                metrics = await sess.poll_live(fast_only=fast_only, include_slow=include_slow)
+                only_keys = None if st.recording else st.active_keys
+                metrics = await sess.poll_live(fast_only=fast_only, include_slow=include_slow, only_keys=only_keys)
             now = time.monotonic()
             dt = max(0.001, now - last_t)
             last_t = now
@@ -239,17 +249,50 @@ async def connect_adapter(req: ConnectRequest) -> Dict[str, Any]:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
         profile = status.get("vehicle_profile") or {}
-        st.active_session_id = cur_store.start_session(
-            mode=str(status.get("mode", req.mode)),
-            address=str(status.get("address", req.address)),
-            vehicle=str(status.get("vehicle", req.vehicle)),
-            vehicle_name=str(profile.get("name", req.vehicle)),
-            elm_version=str(status.get("elm_version", "")),
-            protocol=str(status.get("protocol", "")),
-            supported_pids=status.get("supported_pids", []),
-        )
+        st.recording = bool(req.recording)
+        st.active_keys = set(req.active_keys) if (not st.recording and req.active_keys is not None) else None
+        if st.recording:
+            st.active_session_id = cur_store.start_session(
+                mode=str(status.get("mode", req.mode)),
+                address=str(status.get("address", req.address)),
+                vehicle=str(status.get("vehicle", req.vehicle)),
+                vehicle_name=str(profile.get("name", req.vehicle)),
+                elm_version=str(status.get("elm_version", "")),
+                protocol=str(status.get("protocol", "")),
+                supported_pids=status.get("supported_pids", []),
+            )
         st.poll_task = asyncio.create_task(_poll_loop())
         return status
+
+
+@app.post("/api/polling")
+async def update_polling_config(req: PollingConfigRequest) -> Dict[str, Any]:
+    st: AppState = app.state.obd
+    sess = _active_session()
+    cur_store = _active_store()
+    async with st.conn_lock:
+        st.recording = bool(req.recording)
+        st.active_keys = set(req.active_keys) if (not st.recording and req.active_keys is not None) else None
+        if sess.is_connected:
+            if not st.recording and st.active_session_id is not None:
+                cur_store.end_session(st.active_session_id, status="completed")
+                st.active_session_id = None
+            elif st.recording and st.active_session_id is None:
+                st_dict = sess.status()
+                profile = st_dict.get("vehicle_profile") or {}
+                st.active_session_id = cur_store.start_session(
+                    mode=str(st_dict.get("mode", sess.mode)),
+                    address=str(st_dict.get("address", sess.address)),
+                    vehicle=str(st_dict.get("vehicle", sess.vehicle)),
+                    vehicle_name=str(profile.get("name", sess.vehicle)),
+                    elm_version=str(st_dict.get("elm_version", "")),
+                    protocol=str(st_dict.get("protocol", "")),
+                    supported_pids=st_dict.get("supported_pids", []),
+                )
+    return {
+        "recording": st.recording,
+        "active_keys": sorted(st.active_keys) if st.active_keys is not None else None,
+    }
 
 
 @app.post("/api/disconnect")

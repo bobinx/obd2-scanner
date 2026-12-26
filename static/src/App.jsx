@@ -1,4 +1,5 @@
 import {
+  CHART_GROUPS,
   normalizeSeverity,
   loadCustomCars,
   saveCustomCars,
@@ -91,7 +92,59 @@ export function App() {
   });
   const [mobileTab, setMobileTab] = useState("live");
   const [liveSubTab, setLiveSubTab] = useState("overview");
+  const [recording, setRecording] = useState(() => {
+    try { return localStorage.getItem("obd2_recording_v1") !== "0"; } catch { return true; }
+  });
+  const toggleRecording = () => setRecording((prev) => {
+    const next = !prev;
+    try { localStorage.setItem("obd2_recording_v1", next ? "1" : "0"); } catch {}
+    return next;
+  });
   const [driveStoryModal, setDriveStoryModal] = useState(null);
+
+  const activeKeys = useMemo(() => {
+    if (recording) return null;
+    if (isDesktopLg) return null;
+    if (isMobileLandscape || (mobileTab === "live" && liveSubTab === "overview")) {
+      return [
+        "rpm",
+        "speed",
+        "map_kpa",
+        "baro_kpa",
+        "coolant_temp",
+        "intake_temp",
+        "maf_gps",
+        "ctrl_mod_v",
+        "battery_v",
+      ];
+    }
+    if (mobileTab === "live" && liveSubTab === "charts") {
+      if (customOpen && customKeys.length > 0) {
+        return Array.from(new Set([...customKeys, "rpm", "speed", "map_kpa", "baro_kpa", "maf_gps", "intake_temp"]));
+      }
+      const allChartKeys = Object.values(CHART_GROUPS).flatMap((g) => g.series.map((s) => s.key));
+      return Array.from(new Set([...allChartKeys, "baro_kpa", "maf_gps"]));
+    }
+    if (mobileTab === "live" && liveSubTab === "mechanic") {
+      return null;
+    }
+    if (mobileTab === "passport") {
+      return [
+        "coolant_temp",
+        "fuel_status",
+        "cat_temp_b1s1",
+        "stft",
+        "ltft",
+        "o2_b1s1",
+        "o2_b1s1_wb_lambda",
+        "o2_b1s2",
+        "ctrl_mod_v",
+        "battery_v",
+        "run_time_s",
+      ];
+    }
+    return ["rpm", "coolant_temp", "battery_v"];
+  }, [recording, isDesktopLg, isMobileLandscape, mobileTab, liveSubTab, customOpen, customKeys]);
 
   const garageTapRef = useRef({ count: 0, lastAt: 0 });
   const toastTimerRef = useRef(null);
@@ -112,6 +165,8 @@ export function App() {
     setMobileTab,
     setErrorMsg,
     setDriveStoryModal,
+    recording,
+    activeKeys,
   });
 
   const mergedProfiles = useMemo(() => {
@@ -320,6 +375,8 @@ export function App() {
           petrolPrice={obd.petrolPrice}
           confirmedPetrolPrice={obd.confirmedPetrolPrice}
           petrolInputRef={petrolInputRef}
+          recording={recording}
+          onToggleRecording={toggleRecording}
           onSelectVehicle={setVehicle}
           onOpenAddCar={() => { setEditingCar(null); setCarModalOpen(true); }}
           onOpenEditCar={(car) => { setEditingCar(car); setCarModalOpen(true); }}

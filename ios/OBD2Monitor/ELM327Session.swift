@@ -188,7 +188,7 @@ final class ELM327Session {
         return found
     }
 
-    func pollLive(fastOnly: Bool, includeSlow: Bool = false) async throws -> [String: Any] {
+    func pollLive(fastOnly: Bool, includeSlow: Bool = false, onlyKeys: Set<String>? = nil) async throws -> [String: Any] {
         guard isConnected else {
             throw NSError(domain: "ELM327", code: 11, userInfo: [NSLocalizedDescriptionKey: "Not connected"])
         }
@@ -204,17 +204,21 @@ final class ELM327Session {
         var targetPids = Self.pidCatalog.filter { item in
             if item.pid == "CALC" || item.pid == "ATRV" { return false }
             if deadPids.contains(item.pid) { return false }
-            if fastOnly && !fastSet.contains(item.key) { return false }
-            if !fastOnly {
-                if Self.staticPids.contains(item.pid) && polledStaticPids.contains(item.pid) { return false }
-                if Self.slowPids.contains(item.pid) && !includeSlow { return false }
+            if let onlyKeys {
+                if !onlyKeys.contains(item.key) { return false }
+            } else {
+                if fastOnly && !fastSet.contains(item.key) { return false }
+                if !fastOnly {
+                    if Self.staticPids.contains(item.pid) && polledStaticPids.contains(item.pid) { return false }
+                    if Self.slowPids.contains(item.pid) && !includeSlow { return false }
+                }
             }
             if !supportedPids.isEmpty && !supportedPids.contains(item.pid) { return false }
             if isMultiEcu && (item.pid == "0130" || item.pid == "0131") { return false }
             return true
         }
 
-        if isCanHw && fastOnly && targetPids.count > 1 {
+        if isCanHw && (fastOnly || onlyKeys != nil) && targetPids.count > 1 {
             let batch = Array(targetPids.prefix(4))
             let totalBytes = 1 + batch.reduce(0) { $0 + 1 + $1.nBytes }
             let suffix = (useOneSuffix && totalBytes <= 7) ? "1" : ""
@@ -276,7 +280,7 @@ final class ELM327Session {
             capTurboDetected: &capTurboDetected
         )
 
-        if !fastOnly {
+        if !fastOnly && (onlyKeys == nil || onlyKeys?.contains("battery_v") == true) {
             let rv = try await sendCommand("ATRV", timeout: 0.8)
             if let range = rv.range(of: #"\d+\.\d+|\d+"#, options: .regularExpression), let v = Double(rv[range]) {
                 metrics["battery_v"] = v

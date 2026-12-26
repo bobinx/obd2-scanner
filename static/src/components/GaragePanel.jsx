@@ -12,6 +12,8 @@ export function GaragePanel({
   adapterTest,
   petrolPrice,
   petrolInputRef,
+  recording,
+  onToggleRecording,
   onSelectVehicle,
   onOpenAddCar,
   onOpenEditCar,
@@ -280,22 +282,38 @@ export function GaragePanel({
           </div>
         )}
 
-        <div className="flex items-center justify-between lg:justify-start w-full lg:w-auto gap-3">
-          <label htmlFor="petrol-price" className="text-[11px] font-semibold uppercase tracking-wide text-slate-400 whitespace-nowrap">
-            Fuel price (₹/L)
-          </label>
-          <input
-            ref={petrolInputRef}
-            id="petrol-price"
-            type="number"
-            min="1"
-            step="0.5"
-            value={petrolPrice}
-            onChange={(e) => onPetrolPriceChange(e.target.value)}
-            onBlur={(e) => onUpdatePetrolPrice(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && onUpdatePetrolPrice(e.target.value)}
-            className="w-24 bg-slatebg border border-slate-700 rounded-lg px-2.5 py-1.5 font-mono text-slate-100 text-base sm:text-sm min-h-[38px] lg:min-h-[34px]"
-          />
+        <div className="flex flex-wrap items-center justify-between lg:justify-end w-full lg:w-auto gap-3">
+          <button
+            type="button"
+            role="switch"
+            aria-checked={recording}
+            onClick={onToggleRecording}
+            className={`inline-flex items-center gap-2 rounded-lg px-3 py-1.5 text-xs font-medium border min-h-[38px] lg:min-h-[34px] transition ${
+              recording
+                ? "bg-emerald-950/60 border-emerald-700/70 text-emerald-200"
+                : "bg-slatebg border-slate-700 text-slate-300"
+            }`}
+          >
+            <span className={`w-2 h-2 rounded-full ${recording ? "bg-emerald-400" : "bg-slate-500"}`} />
+            <span>{recording ? "Recording: ON" : "Recording: OFF (fast)"}</span>
+          </button>
+          <div className="flex items-center gap-2">
+            <label htmlFor="petrol-price" className="text-[11px] font-semibold uppercase tracking-wide text-slate-400 whitespace-nowrap">
+              Fuel price (₹/L)
+            </label>
+            <input
+              ref={petrolInputRef}
+              id="petrol-price"
+              type="number"
+              min="1"
+              step="0.5"
+              value={petrolPrice}
+              onChange={(e) => onPetrolPriceChange(e.target.value)}
+              onBlur={(e) => onUpdatePetrolPrice(e.target.value)}
+              onKeyDown={(e) => e.key === "Enter" && onUpdatePetrolPrice(e.target.value)}
+              className="w-24 bg-slatebg border border-slate-700 rounded-lg px-2.5 py-1.5 font-mono text-slate-100 text-base sm:text-sm min-h-[38px] lg:min-h-[34px]"
+            />
+          </div>
         </div>
       </div>
     </section>
