@@ -33,6 +33,68 @@ class TestEcuCapabilities(unittest.TestCase):
 
         asyncio.run(run())
 
+    def test_pid_cadence_and_dead_pid_blacklisting(self):
+        class _RecordingTransport:
+            def __init__(self):
+                self.commands = []
+
+            async def send_command(self, cmd: str, timeout: float = 0.8) -> str:
+                self.commands.append(cmd)
+                responses = {
+                    "010C": "41 0C 1A F8",
+                    "0151": "41 51 01",
+                    "012F": "41 2F A6",
+                    "0133": "41 33 65",
+                    "0146": "NO DATA",
+                    "0123": "7F 01 12",
+                    "ATRV": "13.8V",
+                }
+                return responses.get(cmd, "NO DATA")
+
+            async def close(self):
+                pass
+
+        async def run():
+            s = OBD2Session()
+            transport = _RecordingTransport()
+            s.transport = transport
+            s.mode = "serial"
+            s.vehicle = "generic"
+            s.supported_pids = {"010C", "0151", "012F", "0133", "0146", "0123"}
+
+            m1 = await s.poll_live(fast_only=False, include_slow=True)
+            self.assertEqual(m1["fuel_type"], "Petrol")
+            self.assertIn("fuel_level_pct", m1)
+            self.assertIn("baro_kpa", m1)
+            self.assertEqual(s._rt.dead_pids, {"0146", "0123"})
+            self.assertEqual(s._rt.polled_static_pids, {"0151"})
+
+            transport.commands.clear()
+            m2 = await s.poll_live(fast_only=False, include_slow=False)
+            self.assertNotIn("0151", transport.commands)
+            self.assertNotIn("012F", transport.commands)
+            self.assertNotIn("0133", transport.commands)
+            self.assertNotIn("0146", transport.commands)
+            self.assertNotIn("0123", transport.commands)
+            self.assertNotIn("fuel_level_pct", m2)
+            self.assertNotIn("baro_kpa", m2)
+
+            transport.commands.clear()
+            m3 = await s.poll_live(fast_only=False, include_slow=True)
+            self.assertNotIn("0151", transport.commands)
+            self.assertIn("012F", transport.commands)
+            self.assertIn("0133", transport.commands)
+            self.assertNotIn("0146", transport.commands)
+            self.assertNotIn("0123", transport.commands)
+            self.assertIn("fuel_level_pct", m3)
+            self.assertIn("baro_kpa", m3)
+
+            await s.disconnect()
+            self.assertEqual(s._rt.dead_pids, set())
+            self.assertEqual(s._rt.polled_static_pids, set())
+
+        asyncio.run(run())
+
 
 if __name__ == "__main__":
     unittest.main()

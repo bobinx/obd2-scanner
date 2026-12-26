@@ -435,6 +435,32 @@ enum OBDParsers {
         return decodePID(key, bytes: b)
     }
 
+    static func parseMultiPid(dataBytes: [Int], pids: [PIDCatalogItem]) -> [String: Any] {
+        var out: [String: Any] = [:]
+        var pidMap: [Int: PIDCatalogItem] = [:]
+        for item in pids {
+            if let pidByte = Int(item.pid.dropFirst(2), radix: 16) {
+                pidMap[pidByte] = item
+            }
+        }
+        var idx = 0
+        while idx < dataBytes.count {
+            let pidByte = dataBytes[idx]
+            idx += 1
+            guard let item = pidMap[pidByte] else { return [:] }
+            if idx + item.nBytes > dataBytes.count { break }
+            let slice = Array(dataBytes[idx..<(idx + item.nBytes)])
+            if let val = decodePIDValue(item.key, bytes: slice) {
+                out[item.key] = val
+            }
+            if (item.key == "o2_b1s1" || item.key == "o2_b1s2") && slice.count >= 2 && slice[1] != 0xFF {
+                out["\(item.key)_stft"] = round((Double(slice[1] - 128) * 100.0 / 128.0) * 10) / 10
+            }
+            idx += item.nBytes
+        }
+        return out
+    }
+
     static func decodePID(_ key: String, bytes b: [Int]) -> Double? {
         guard !b.isEmpty else { return nil }
         switch key {

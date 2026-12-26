@@ -154,36 +154,45 @@ struct PIDCatalogItem {
     let key: String
     let label: String
     let unit: String
+    let nBytes: Int
+
+    init(pid: String, key: String, label: String, unit: String, nBytes: Int = 1) {
+        self.pid = pid
+        self.key = key
+        self.label = label
+        self.unit = unit
+        self.nBytes = nBytes
+    }
 
     static let all: [PIDCatalogItem] = [
-        PIDCatalogItem(pid: "0103", key: "fuel_status", label: "Fuel System Status", unit: ""),
-        PIDCatalogItem(pid: "010C", key: "rpm", label: "Engine RPM", unit: "rpm"),
-        PIDCatalogItem(pid: "010D", key: "speed", label: "Vehicle Speed", unit: "km/h"),
-        PIDCatalogItem(pid: "0105", key: "coolant_temp", label: "Coolant Temp", unit: "°C"),
-        PIDCatalogItem(pid: "0111", key: "throttle", label: "Throttle Position", unit: "%"),
-        PIDCatalogItem(pid: "0149", key: "accel_pedal", label: "Accelerator Pedal", unit: "%"),
-        PIDCatalogItem(pid: "0104", key: "engine_load", label: "Engine Load", unit: "%"),
-        PIDCatalogItem(pid: "010F", key: "intake_temp", label: "Intake Air Temp", unit: "°C"),
-        PIDCatalogItem(pid: "010B", key: "map_kpa", label: "Manifold Pressure", unit: "kPa"),
-        PIDCatalogItem(pid: "0133", key: "baro_kpa", label: "Barometric Pressure", unit: "kPa"),
-        PIDCatalogItem(pid: "0110", key: "maf_gps", label: "Mass Air Flow", unit: "g/s"),
-        PIDCatalogItem(pid: "0123", key: "rail_pressure_kpa", label: "Fuel Rail Pressure", unit: "kPa"),
-        PIDCatalogItem(pid: "010E", key: "timing_adv", label: "Timing Advance", unit: "°"),
-        PIDCatalogItem(pid: "0106", key: "stft", label: "Short Fuel Trim", unit: "%"),
-        PIDCatalogItem(pid: "0107", key: "ltft", label: "Long Fuel Trim", unit: "%"),
-        PIDCatalogItem(pid: "0114", key: "o2_b1s1", label: "O2 Sensor B1S1", unit: "V"),
-        PIDCatalogItem(pid: "0115", key: "o2_b1s2", label: "O2 Sensor B1S2 (Post-Cat)", unit: "V"),
-        PIDCatalogItem(pid: "0144", key: "equiv_ratio", label: "Cmd Lambda (Equiv)", unit: "λ"),
-        PIDCatalogItem(pid: "013C", key: "cat_temp_b1s1", label: "Catalyst Temp", unit: "°C"),
-        PIDCatalogItem(pid: "0146", key: "ambient_temp", label: "Ambient Air Temp", unit: "°C"),
-        PIDCatalogItem(pid: "0151", key: "fuel_type", label: "Fuel Type", unit: ""),
-        PIDCatalogItem(pid: "015C", key: "oil_temp", label: "Engine Oil Temp", unit: "°C"),
-        PIDCatalogItem(pid: "012F", key: "fuel_level_pct", label: "Fuel Level", unit: "%"),
-        PIDCatalogItem(pid: "011F", key: "run_time_s", label: "Engine Run Time", unit: "s"),
-        PIDCatalogItem(pid: "0121", key: "mil_dist_km", label: "Distance With MIL", unit: "km"),
-        PIDCatalogItem(pid: "0142", key: "ctrl_mod_v", label: "Control Module Voltage", unit: "V"),
-        PIDCatalogItem(pid: "0130", key: "warmups_since_clear", label: "Warm-ups Since Clear", unit: "cnt"),
-        PIDCatalogItem(pid: "0131", key: "dist_since_clear_km", label: "Distance Since Clear", unit: "km"),
+        PIDCatalogItem(pid: "0103", key: "fuel_status", label: "Fuel System Status", unit: "", nBytes: 2),
+        PIDCatalogItem(pid: "010C", key: "rpm", label: "Engine RPM", unit: "rpm", nBytes: 2),
+        PIDCatalogItem(pid: "010D", key: "speed", label: "Vehicle Speed", unit: "km/h", nBytes: 1),
+        PIDCatalogItem(pid: "0105", key: "coolant_temp", label: "Coolant Temp", unit: "°C", nBytes: 1),
+        PIDCatalogItem(pid: "0111", key: "throttle", label: "Throttle Position", unit: "%", nBytes: 1),
+        PIDCatalogItem(pid: "0149", key: "accel_pedal", label: "Accelerator Pedal", unit: "%", nBytes: 1),
+        PIDCatalogItem(pid: "0104", key: "engine_load", label: "Engine Load", unit: "%", nBytes: 1),
+        PIDCatalogItem(pid: "010F", key: "intake_temp", label: "Intake Air Temp", unit: "°C", nBytes: 1),
+        PIDCatalogItem(pid: "010B", key: "map_kpa", label: "Manifold Pressure", unit: "kPa", nBytes: 1),
+        PIDCatalogItem(pid: "0133", key: "baro_kpa", label: "Barometric Pressure", unit: "kPa", nBytes: 1),
+        PIDCatalogItem(pid: "0110", key: "maf_gps", label: "Mass Air Flow", unit: "g/s", nBytes: 2),
+        PIDCatalogItem(pid: "0123", key: "rail_pressure_kpa", label: "Fuel Rail Pressure", unit: "kPa", nBytes: 2),
+        PIDCatalogItem(pid: "010E", key: "timing_adv", label: "Timing Advance", unit: "°", nBytes: 1),
+        PIDCatalogItem(pid: "0106", key: "stft", label: "Short Fuel Trim", unit: "%", nBytes: 1),
+        PIDCatalogItem(pid: "0107", key: "ltft", label: "Long Fuel Trim", unit: "%", nBytes: 1),
+        PIDCatalogItem(pid: "0114", key: "o2_b1s1", label: "O2 Sensor B1S1", unit: "V", nBytes: 2),
+        PIDCatalogItem(pid: "0115", key: "o2_b1s2", label: "O2 Sensor B1S2 (Post-Cat)", unit: "V", nBytes: 2),
+        PIDCatalogItem(pid: "0144", key: "equiv_ratio", label: "Cmd Lambda (Equiv)", unit: "λ", nBytes: 2),
+        PIDCatalogItem(pid: "013C", key: "cat_temp_b1s1", label: "Catalyst Temp", unit: "°C", nBytes: 2),
+        PIDCatalogItem(pid: "0146", key: "ambient_temp", label: "Ambient Air Temp", unit: "°C", nBytes: 1),
+        PIDCatalogItem(pid: "0151", key: "fuel_type", label: "Fuel Type", unit: "", nBytes: 1),
+        PIDCatalogItem(pid: "015C", key: "oil_temp", label: "Engine Oil Temp", unit: "°C", nBytes: 1),
+        PIDCatalogItem(pid: "012F", key: "fuel_level_pct", label: "Fuel Level", unit: "%", nBytes: 1),
+        PIDCatalogItem(pid: "011F", key: "run_time_s", label: "Engine Run Time", unit: "s", nBytes: 2),
+        PIDCatalogItem(pid: "0121", key: "mil_dist_km", label: "Distance With MIL", unit: "km", nBytes: 2),
+        PIDCatalogItem(pid: "0142", key: "ctrl_mod_v", label: "Control Module Voltage", unit: "V", nBytes: 2),
+        PIDCatalogItem(pid: "0130", key: "warmups_since_clear", label: "Warm-ups Since Clear", unit: "cnt", nBytes: 1),
+        PIDCatalogItem(pid: "0131", key: "dist_since_clear_km", label: "Distance Since Clear", unit: "km", nBytes: 2),
         PIDCatalogItem(pid: "CALC", key: "boost_psi", label: "Turbo Boost", unit: "psi"),
         PIDCatalogItem(pid: "ATRV", key: "battery_v", label: "Battery Voltage", unit: "V"),
         PIDCatalogItem(pid: "CALC", key: "fuel_lph", label: "Fuel Rate", unit: "L/h"),

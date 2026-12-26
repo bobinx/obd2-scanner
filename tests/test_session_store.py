@@ -410,7 +410,7 @@ class TestSessionStore(unittest.TestCase):
             sess = OBD2Session()
             await sess.connect(mode="sim", vehicle="i20_turbo_dct")
             try:
-                metrics = await sess.poll_live(fast_only=False)
+                metrics = await sess.poll_live(fast_only=False, include_slow=True)
                 return metrics, "012F" in sess.supported_pids
             finally:
                 await sess.disconnect()

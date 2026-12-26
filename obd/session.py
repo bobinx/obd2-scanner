@@ -1,7 +1,7 @@
 import re
 import time
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 from obd.faults import FaultEvaluator
 from obd.pids import OBD_PIDS, PID_BY_CODE, PIDDefinition
@@ -16,6 +16,8 @@ from obd.transports import BLETransport, BaseTransport, SerialTransport, Simulat
 _DIESEL_MONITORS = ((0, "NMHC Cat"), (1, "NOx/SCR"), (3, "Boost Pres"), (5, "Exhaust Gas"), (6, "PM Filter"), (7, "EGR/VVT"))
 _SPARK_MONITORS = ((0, "Catalyst"), (1, "Heated Catalyst"), (2, "Evap System"), (3, "Secondary Air"), (5, "O2 Sensor"), (6, "O2 Heater"), (7, "EGR/VVT"))
 _FF_PID_NUMS = (0x03, 0x04, 0x05, 0x06, 0x07, 0x0B, 0x0C, 0x0D, 0x0F, 0x10, 0x11, 0x23, 0x42)
+STATIC_PIDS = frozenset({"0151"})
+SLOW_PIDS = frozenset({"0133", "012F", "0146", "0121", "0130", "0131"})
 
 
 @dataclass
@@ -43,6 +45,8 @@ class SessionRuntimeState:
     cap_fuel_type: Optional[str] = None
     cap_direct_injection: Optional[bool] = None
     cap_turbo_detected: Optional[bool] = None
+    polled_static_pids: Set[str] = field(default_factory=set)
+    dead_pids: Set[str] = field(default_factory=set)
 
 
 class TripFuelEstimator:
@@ -282,7 +286,7 @@ class OBD2Session:
             if profile.get("has_turbo"):
                 metrics["boost_psi"] = round(boost_kpa * 0.145038, 2)
 
-    async def poll_live(self, fast_only: bool = False) -> Dict[str, Any]:
+    async def poll_live(self, fast_only: bool = False, include_slow: bool = False) -> Dict[str, Any]:
         if not self.transport:
             raise ConnectionError("Not connected to OBD2 adapter")
         t_start = time.monotonic()
@@ -293,7 +297,16 @@ class OBD2Session:
         use_one_suffix = is_can_hw and not self._rt.multi_ecu
         target_pids = [
             p for p in OBD_PIDS
-            if (not fast_only or p.key in fast_keys) and (not self.supported_pids or p.pid in self.supported_pids)
+            if p.pid not in self._rt.dead_pids
+            and (not self.supported_pids or p.pid in self.supported_pids)
+            and (
+                (p.key in fast_keys)
+                if fast_only
+                else (
+                    (p.pid not in STATIC_PIDS or p.pid not in self._rt.polled_static_pids)
+                    and (include_slow or p.pid not in SLOW_PIDS)
+                )
+            )
         ]
         if is_can_hw and fast_only and len(target_pids) > 1:
             batch = target_pids[:4]
@@ -315,7 +328,11 @@ class OBD2Session:
                 continue
             allow_one = use_one_suffix and p.pid not in ("0101", "0130", "0131") and (1 + 1 + p.n_bytes) <= 7
             raw = await self.transport.send_command(f"{p.pid}1" if allow_one else p.pid, timeout=0.8)
-            if "NO DATA" in raw.upper() or "ERROR" in raw.upper():
+            raw_upper = raw.upper()
+            if p.pid in STATIC_PIDS:
+                self._rt.polled_static_pids.add(p.pid)
+            if any(tok in raw_upper for tok in ("NO DATA", "ERROR", "7F 01 11", "7F 01 12", "7F0111", "7F0112")):
+                self._rt.dead_pids.add(p.pid)
                 continue
             data = parse_hex_bytes(raw, "41" + p.pid[2:], protocol=self.protocol)
             if data:

@@ -119,7 +119,8 @@ async def _poll_loop() -> None:
                 break
             async with st._io_lock:
                 fast_only = (tick % 6) != 0
-                metrics = await sess.poll_live(fast_only=fast_only)
+                include_slow = (tick % 60) == 0
+                metrics = await sess.poll_live(fast_only=fast_only, include_slow=include_slow)
             now = time.monotonic()
             dt = max(0.001, now - last_t)
             last_t = now

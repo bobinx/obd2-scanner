@@ -394,7 +394,7 @@ final class WebBridge: NSObject, WKScriptMessageHandler {
             var lastT = Date()
             while session.isConnected && !Task.isCancelled {
                 do {
-                    var m = try await session.pollLive(fastOnly: (tick % 6) != 0)
+                    var m = try await session.pollLive(fastOnly: (tick % 6) != 0, includeSlow: (tick % 60) == 0)
                     let now = Date()
                     let dt = max(0.001, now.timeIntervalSince(lastT))
                     lastT = now

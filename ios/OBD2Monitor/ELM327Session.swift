@@ -4,6 +4,8 @@ import Foundation
 final class ELM327Session {
     static let profiles: [String: VehicleProfile] = GeneratedSchema.vehicleProfiles
     static let pidCatalog: [PIDCatalogItem] = PIDCatalogItem.all
+    static let staticPids: Set<String> = ["0151"]
+    static let slowPids: Set<String> = ["0133", "012F", "0146", "0121", "0130", "0131"]
 
     let ble = BLEOBDManager()
     private lazy var sim = SimTransport { [weak self] in
@@ -27,6 +29,9 @@ final class ELM327Session {
     private var capDirectInjection: Bool?
     private var capTurboDetected: Bool?
     var isMultiEcu = false
+    private var canBatchSupported = true
+    private var deadPids: Set<String> = []
+    private var polledStaticPids: Set<String> = []
     var cachedDistSinceClear: Int?
     var cachedDistEcu: String?
     var cachedDistByEcu: [String: Int] = [:]
@@ -49,6 +54,9 @@ final class ELM327Session {
         capDirectInjection = nil
         capTurboDetected = nil
         isMultiEcu = false
+        canBatchSupported = true
+        deadPids.removeAll()
+        polledStaticPids.removeAll()
         cachedDistSinceClear = nil
         cachedDistEcu = nil
         cachedDistByEcu = [:]
@@ -180,7 +188,7 @@ final class ELM327Session {
         return found
     }
 
-    func pollLive(fastOnly: Bool) async throws -> [String: Any] {
+    func pollLive(fastOnly: Bool, includeSlow: Bool = false) async throws -> [String: Any] {
         guard isConnected else {
             throw NSError(domain: "ELM327", code: 11, userInfo: [NSLocalizedDescriptionKey: "Not connected"])
         }
@@ -189,14 +197,56 @@ final class ELM327Session {
         let fastSet = Set(prof.fast_keys)
         var metrics: [String: Any] = ["timestamp": Date().timeIntervalSince1970]
 
-        for item in Self.pidCatalog {
-            if item.pid == "CALC" || item.pid == "ATRV" { continue }
-            if fastOnly && !fastSet.contains(item.key) { continue }
-            if !supportedPids.isEmpty && !supportedPids.contains(item.pid) { continue }
-            if isMultiEcu && (item.pid == "0130" || item.pid == "0131") { continue }
-            let raw = try await sendCommand(item.pid, timeout: 0.9)
+        let protoUp = protoName.uppercased()
+        let isCanHw = canBatchSupported && mode != "sim" && (protoUp.contains("CAN") || protoUp.contains("15765"))
+        let useOneSuffix = isCanHw && !isMultiEcu
+
+        var targetPids = Self.pidCatalog.filter { item in
+            if item.pid == "CALC" || item.pid == "ATRV" { return false }
+            if deadPids.contains(item.pid) { return false }
+            if fastOnly && !fastSet.contains(item.key) { return false }
+            if !fastOnly {
+                if Self.staticPids.contains(item.pid) && polledStaticPids.contains(item.pid) { return false }
+                if Self.slowPids.contains(item.pid) && !includeSlow { return false }
+            }
+            if !supportedPids.isEmpty && !supportedPids.contains(item.pid) { return false }
+            if isMultiEcu && (item.pid == "0130" || item.pid == "0131") { return false }
+            return true
+        }
+
+        if isCanHw && fastOnly && targetPids.count > 1 {
+            let batch = Array(targetPids.prefix(4))
+            let totalBytes = 1 + batch.reduce(0) { $0 + 1 + $1.nBytes }
+            let suffix = (useOneSuffix && totalBytes <= 7) ? "1" : ""
+            let cmd = "01" + batch.map { String($0.pid.dropFirst(2)) }.joined() + suffix
+            let raw = try await sendCommand(cmd, timeout: 0.9)
             let up = raw.uppercased()
-            if up.contains("NO DATA") || up.contains("ERROR") { continue }
+            if !["NO DATA", "ERROR", "UNABLE", "?"].contains(where: { up.contains($0) }),
+               let data41 = OBDParsers.parseHexBytes(raw, prefix: "41", protocol: protoName) {
+                let parsed = OBDParsers.parseMultiPid(dataBytes: data41, pids: batch)
+                if !parsed.isEmpty {
+                    for (k, v) in parsed { metrics[k] = v }
+                    targetPids = Array(targetPids.dropFirst(4))
+                } else {
+                    canBatchSupported = false
+                }
+            } else {
+                canBatchSupported = false
+            }
+        }
+
+        for item in targetPids {
+            if Self.staticPids.contains(item.pid) {
+                polledStaticPids.insert(item.pid)
+            }
+            let allowOne = useOneSuffix && item.pid != "0101" && item.pid != "0130" && item.pid != "0131" && (1 + 1 + item.nBytes) <= 7
+            let cmd = allowOne ? "\(item.pid)1" : item.pid
+            let raw = try await sendCommand(cmd, timeout: 0.9)
+            let up = raw.uppercased()
+            if ["NO DATA", "ERROR", "7F 01 11", "7F 01 12", "7F0111", "7F0112"].contains(where: { up.contains($0) }) {
+                deadPids.insert(item.pid)
+                continue
+            }
             let expected = "41" + item.pid.dropFirst(2)
             if let data = OBDParsers.parseHexBytes(raw, prefix: expected, protocol: protoName) {
                 if let val = OBDParsers.decodePIDValue(item.key, bytes: data) {
