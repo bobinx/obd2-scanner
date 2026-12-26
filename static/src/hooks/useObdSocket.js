@@ -1,4 +1,4 @@
-import { MAX_POINTS, EXTRA_PIDS, CUMULATIVE_STATS_KEYS, normalizeSeverity } from "../domain/constants.js";
+import { MAX_CHART_WINDOW_SEC, MAX_HISTORY_POINTS, EXTRA_PIDS, CUMULATIVE_STATS_KEYS, normalizeSeverity } from "../domain/constants.js";
 import { INITIAL_DRIVE_SCORE, INITIAL_PREV_DRIVE, INITIAL_PERF_TIMER, stepDriveScore, stepPerfTimer } from "../domain/driveMetrics.js";
 
 const { useState, useEffect, useRef } = React;
@@ -166,17 +166,31 @@ export function useObdSocket({
           });
 
           setHistory((prev) => {
-            const lbl = new Date().toLocaleTimeString([], { minute: "2-digit", second: "2-digit" });
-            const next = { ...prev, labels: [...(prev.labels || []), lbl].slice(-MAX_POINTS) };
+            const nowMs = Date.now();
+            const lbl = new Date(nowMs).toLocaleTimeString([], { minute: "2-digit", second: "2-digit" });
+            const timestamps = [...(prev.timestamps || []), nowMs];
+            const labels = [...(prev.labels || []), lbl];
+            const cutoff = nowMs - MAX_CHART_WINDOW_SEC * 1000;
+            let start = 0;
+            while (start < timestamps.length && timestamps[start] < cutoff) start++;
+            if (timestamps.length - start > MAX_HISTORY_POINTS) {
+              start = timestamps.length - MAX_HISTORY_POINTS;
+            }
+            const trim = (arr) => (start > 0 ? arr.slice(start) : arr);
+            const next = {
+              ...prev,
+              labels: trim(labels),
+              timestamps: trim(timestamps),
+            };
             const seen = new Set();
             for (const [k, v] of Object.entries(m)) {
               if (typeof v !== "number" || !Number.isFinite(v) || k === "timestamp") continue;
               seen.add(k);
-              next[k] = [...(prev[k] || []), v].slice(-MAX_POINTS);
+              next[k] = trim([...(prev[k] || []), v]);
             }
             for (const k of Object.keys(prev)) {
-              if (k === "labels" || seen.has(k)) continue;
-              next[k] = [...prev[k], null].slice(-MAX_POINTS);
+              if (k === "labels" || k === "timestamps" || seen.has(k)) continue;
+              next[k] = trim([...prev[k], null]);
             }
             return next;
           });

@@ -4,6 +4,7 @@ import { CHART_GROUPS } from "../domain/constants.js";
 export function LiveChartsPanel({
   liveSubTab,
   history,
+  chartWindowLabel = "5m",
   chartPaused,
   onToggleChartPaused,
   customOpen,
@@ -17,7 +18,7 @@ export function LiveChartsPanel({
   theme,
 }) {
   const availKeys = Object.keys(history).filter(
-    (k) => k !== "labels" && Array.isArray(history[k]) && history[k].some((v) => typeof v === "number" && Number.isFinite(v))
+    (k) => k !== "labels" && k !== "timestamps" && Array.isArray(history[k]) && history[k].some((v) => typeof v === "number" && Number.isFinite(v))
   );
   const selectedActive = customKeys.filter((k) => availKeys.includes(k));
   const distinctUnits = new Set(selectedActive.map((k) => pidCatalog.find((p) => p.key === k)?.unit || ""));
@@ -30,7 +31,7 @@ export function LiveChartsPanel({
       <div className="bg-panel border border-borderc rounded-xl px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 min-w-0">
           <span className="text-xs font-semibold text-slate-200">Live charts</span>
-          <span className="text-[11px] text-slate-400">Last 120 samples · Pause freezes display only</span>
+          <span className="text-[11px] text-slate-400">Last {chartWindowLabel} · Pause freezes display only</span>
         </div>
         <div className="flex items-center gap-2">
           <button

@@ -1,5 +1,8 @@
 import {
   CHART_GROUPS,
+  CHART_WINDOWS,
+  DEFAULT_CHART_WINDOW_SEC,
+  sliceHistoryByWindow,
   normalizeSeverity,
   loadCustomCars,
   saveCustomCars,
@@ -149,6 +152,19 @@ export function App() {
   const [recording, setRecording] = useState(() => {
     try { return localStorage.getItem("obd2_recording_v1") !== "0"; } catch { return true; }
   });
+  const [chartWindowSec, setChartWindowSec] = useState(() => {
+    try {
+      const saved = Number(localStorage.getItem("obd2_chart_window_sec_v1"));
+      return CHART_WINDOWS.some((w) => w.sec === saved) ? saved : DEFAULT_CHART_WINDOW_SEC;
+    } catch {
+      return DEFAULT_CHART_WINDOW_SEC;
+    }
+  });
+  const selectChartWindowSec = (sec) => {
+    if (!CHART_WINDOWS.some((w) => w.sec === sec)) return;
+    setChartWindowSec(sec);
+    try { localStorage.setItem("obd2_chart_window_sec_v1", String(sec)); } catch {}
+  };
   const toggleRecording = () => setRecording((prev) => {
     const next = !prev;
     try { localStorage.setItem("obd2_recording_v1", next ? "1" : "0"); } catch {}
@@ -208,6 +224,12 @@ export function App() {
     onToast: showToast,
     onError: setErrorMsg,
   });
+
+  const chartWindowLabel = CHART_WINDOWS.find((w) => w.sec === chartWindowSec)?.label || "5m";
+  const windowedHistory = useMemo(
+    () => sliceHistoryByWindow(obd.history, chartWindowSec),
+    [obd.history, chartWindowSec]
+  );
 
   const activeProfile = mergedProfiles[vehicle] || { name: vehicle, has_turbo: true };
   const supportedSet = useMemo(() => new Set(obd.status.supported_pids || []), [obd.status.supported_pids]);
@@ -456,6 +478,8 @@ export function App() {
           petrolPrice={obd.petrolPrice}
           petrolInputRef={petrolInputRef}
           recording={recording}
+          chartWindowSec={chartWindowSec}
+          onSelectChartWindowSec={selectChartWindowSec}
           ecuWriteOpen={ecuWriteUnlocked}
           onToggleEcuWrite={() => setEcuWriteUnlocked((v) => !v)}
           onToggleRecording={toggleRecording}
@@ -496,7 +520,8 @@ export function App() {
           perfTimer={obd.perfTimer}
           redFlags={redFlags}
           anomalies={obd.anomalies}
-          history={obd.history}
+          history={windowedHistory}
+          chartWindowLabel={chartWindowLabel}
           chartPaused={chartPaused}
           onToggleChartPaused={() => setChartPaused((p) => !p)}
           customOpen={customOpen}

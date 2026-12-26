@@ -1,3 +1,5 @@
+import { CHART_WINDOWS } from "../domain/constants.js";
+
 const { useState, useEffect } = React;
 
 export function GaragePanel({
@@ -16,6 +18,8 @@ export function GaragePanel({
   petrolPrice,
   petrolInputRef,
   recording,
+  chartWindowSec = 300,
+  onSelectChartWindowSec,
   ecuWriteOpen,
   onToggleEcuWrite,
   onToggleRecording,
@@ -359,7 +363,7 @@ export function GaragePanel({
           </div>
         )}
 
-        <div className="flex items-center justify-between lg:justify-end w-full lg:w-auto gap-3">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between lg:justify-end w-full lg:w-auto gap-3">
           <button
             type="button"
             role="switch"
@@ -379,6 +383,31 @@ export function GaragePanel({
                 : (recording ? "Recording: ON" : "Recording: OFF (fast)")}
             </span>
           </button>
+          <div className="flex items-center justify-between lg:justify-start w-full lg:w-auto gap-2">
+            <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-400 whitespace-nowrap">
+              Chart window
+            </span>
+            <div role="group" aria-label="Chart time window" className="inline-flex rounded-lg border border-slate-700 bg-slatebg p-0.5">
+              {CHART_WINDOWS.map((w) => {
+                const active = chartWindowSec === w.sec;
+                return (
+                  <button
+                    key={w.sec}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => onSelectChartWindowSec?.(w.sec)}
+                    className={`px-3 py-1 rounded-md text-xs font-mono font-semibold min-h-[34px] lg:min-h-[28px] transition ${
+                      active
+                        ? "bg-sky-700 text-white"
+                        : "text-slate-300 hover:text-white"
+                    }`}
+                  >
+                    {w.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
           <div className="flex items-center justify-between lg:justify-start w-full lg:w-auto gap-2">
             <label htmlFor="petrol-price" className="text-[11px] font-semibold uppercase tracking-wide text-slate-400 whitespace-nowrap">
               Fuel price (₹/L)

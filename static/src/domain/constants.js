@@ -1,4 +1,25 @@
 export const MAX_POINTS = 120;
+export const DEFAULT_CHART_WINDOW_SEC = 300;
+export const MAX_CHART_WINDOW_SEC = 300;
+export const MAX_HISTORY_POINTS = 4000;
+export const CHART_WINDOWS = [
+  { sec: 120, label: "2m" },
+  { sec: 300, label: "5m" },
+];
+
+export function sliceHistoryByWindow(history, windowSec) {
+  const ts = history?.timestamps;
+  if (!Array.isArray(ts) || ts.length === 0) return history;
+  const cutoff = ts[ts.length - 1] - windowSec * 1000;
+  let start = 0;
+  while (start < ts.length && ts[start] < cutoff) start++;
+  if (start <= 0) return history;
+  const out = {};
+  for (const [k, v] of Object.entries(history)) {
+    out[k] = Array.isArray(v) ? v.slice(start) : v;
+  }
+  return out;
+}
 
 export const PID_GUIDE = {
   rpm: "Engine speed. Warm idle is 750–950 rpm.",

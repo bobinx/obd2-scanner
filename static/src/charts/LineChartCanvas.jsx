@@ -2,6 +2,23 @@ import { CHART_GROUPS, CUSTOM_PALETTE } from "../domain/constants.js";
 
 const { useEffect, useRef } = React;
 
+const MAX_RENDER_POINTS = 360;
+
+function pickSampleIndices(len, maxPoints = MAX_RENDER_POINTS) {
+  if (len <= maxPoints) return null;
+  const out = [];
+  const step = (len - 1) / (maxPoints - 1);
+  for (let i = 0; i < maxPoints; i++) {
+    out.push(Math.round(i * step));
+  }
+  return out;
+}
+
+function takeIndices(arr, indices) {
+  if (!indices) return arr;
+  return indices.map((i) => arr[i]);
+}
+
 export function filterActiveSeries(series, history, hasTurbo) {
   return series.filter((s) => {
     if (s.onlyTurbo && !hasTurbo) return false;
@@ -149,7 +166,9 @@ export function LineChartCanvas({
 
   useEffect(() => {
     if (paused || !chartRef.current) return;
-    const labels = history.labels || [];
+    const rawLabels = history.labels || [];
+    const sampleIdx = pickSampleIndices(rawLabels.length);
+    const labels = takeIndices(rawLabels, sampleIdx);
 
     if (!isCustom) {
       const grp = CHART_GROUPS[chartGroup] || CHART_GROUPS.drive;
@@ -159,7 +178,7 @@ export function LineChartCanvas({
       chartRef.current.data.labels = labels;
       chartRef.current.data.datasets = activeSeries.map((s) => ({
         label: s.label,
-        data: history[s.key] || [],
+        data: takeIndices(history[s.key] || [], sampleIdx),
         borderColor: s.color,
         backgroundColor: s.color + "22",
         borderWidth: 2,
@@ -190,7 +209,7 @@ export function LineChartCanvas({
     }
     const rawMap = {};
     const datasets = activeMeta.map((m) => {
-      const arr = history[m.key] || [];
+      const arr = takeIndices(history[m.key] || [], sampleIdx);
       rawMap[m.key] = arr;
       let data = arr;
       let yAxisID = "y";

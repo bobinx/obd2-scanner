@@ -37,6 +37,7 @@ export function LiveView({
   redFlags,
   anomalies,
   history,
+  chartWindowLabel = "5m",
   chartPaused,
   onToggleChartPaused,
   customOpen,
@@ -424,6 +425,7 @@ export function LiveView({
         <LiveChartsPanel
           liveSubTab={liveSubTab}
           history={history}
+          chartWindowLabel={chartWindowLabel}
           chartPaused={chartPaused}
           onToggleChartPaused={onToggleChartPaused}
           customOpen={customOpen}
