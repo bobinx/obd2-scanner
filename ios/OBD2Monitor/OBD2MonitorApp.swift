@@ -7,7 +7,7 @@ struct OBDWebView: UIViewRepresentable {
 
     @MainActor
     final class Coordinator {
-        let bridge = WebBridge.shared
+        let bridge = WebBridge()
     }
 
     func makeCoordinator() -> Coordinator {
@@ -46,6 +46,7 @@ struct OBDWebView: UIViewRepresentable {
     }
 
     static func dismantleUIView(_ uiView: WKWebView, coordinator: Coordinator) {
+        coordinator.bridge.disconnect()
         uiView.configuration.userContentController.removeScriptMessageHandler(forName: "obdBridge")
     }
 }

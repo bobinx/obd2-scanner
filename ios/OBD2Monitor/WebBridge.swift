@@ -4,8 +4,6 @@ import WebKit
 
 @MainActor
 final class WebBridge: NSObject, WKScriptMessageHandler {
-    static let shared = WebBridge()
-
     private let session = ELM327Session()
     private let sessionStore = SessionStore()
     private var activeSessionId: Int64?
@@ -16,10 +14,7 @@ final class WebBridge: NSObject, WKScriptMessageHandler {
     private var commandWaiters: [CheckedContinuation<Void, Never>] = []
     private var lastMilOn: Bool?
     private var lastDtcCount: Int?
-    private(set) var latestMetrics: [String: Any] = [:]
-    private(set) var latestDtcData: [String: Any]?
     var onThemeChange: ((Bool) -> Void)?
-    var onCarPlayUpdate: (() -> Void)?
 
     override init() {
         super.init()
@@ -31,53 +26,10 @@ final class WebBridge: NSObject, WKScriptMessageHandler {
                     await self.stopPollingAndWait()
                     self.closeActiveSession(status: "interrupted")
                     self.session.disconnect()
-                    self.latestMetrics = [:]
                 }
                 self.pushJS(payload: ["type": "error", "message": msg, "status": self.session.statusDict()])
-                self.onCarPlayUpdate?()
             }
         }
-    }
-
-    var isConnected: Bool { session.isConnected }
-    var currentStatusDict: [String: Any] { session.statusDict() }
-    var activeProfile: VehicleProfile { session.activeProfile() }
-
-    func carPlayScanDTCs() async -> [String: Any]? {
-        guard session.isConnected else { return nil }
-        do {
-            let res = try await withPollingPaused {
-                try await session.readDTCs()
-            }
-            latestDtcData = res
-            if let m = res["mil_on"] as? Bool { lastMilOn = m }
-            if let c = res["dtc_count"] as? Int { lastDtcCount = c }
-            pushJS(payload: ["type": "dtcs", "data": res])
-            onCarPlayUpdate?()
-            return res
-        } catch {
-            return nil
-        }
-    }
-
-    func carPlayResetTrip() {
-        session.resetTrip()
-        onCarPlayUpdate?()
-    }
-
-    func carPlayDisconnect() async {
-        await withCommandLock {
-            shouldResumePolling = false
-            await stopPollingAndWait()
-            closeActiveSession(status: "completed")
-            lastMilOn = nil
-            lastDtcCount = nil
-            latestMetrics = [:]
-            latestDtcData = nil
-            session.disconnect()
-        }
-        pushJS(payload: ["type": "status", "status": session.statusDict()])
-        onCarPlayUpdate?()
     }
 
     func disconnect() {
@@ -223,7 +175,6 @@ final class WebBridge: NSObject, WKScriptMessageHandler {
                         supportedPids: session.supportedPids.sorted()
                     )
                     startPolling()
-                    onCarPlayUpdate?()
                     return status
                 }
                 resolveJS(id: id, status: 200, data: st)
@@ -238,11 +189,8 @@ final class WebBridge: NSObject, WKScriptMessageHandler {
                 closeActiveSession(status: "completed")
                 lastMilOn = nil
                 lastDtcCount = nil
-                latestMetrics = [:]
-                latestDtcData = nil
                 session.disconnect()
             }
-            onCarPlayUpdate?()
             resolveJS(id: id, status: 200, data: session.statusDict())
 
         case "/api/dtcs":
@@ -250,10 +198,8 @@ final class WebBridge: NSObject, WKScriptMessageHandler {
                 let res = try await withPollingPaused {
                     try await session.readDTCs()
                 }
-                latestDtcData = res
                 if let m = res["mil_on"] as? Bool { lastMilOn = m }
                 if let c = res["dtc_count"] as? Int { lastDtcCount = c }
-                onCarPlayUpdate?()
                 resolveJS(id: id, status: 200, data: res)
             } catch {
                 resolveJS(id: id, status: 400, data: ["detail": error.localizedDescription])
@@ -453,12 +399,10 @@ final class WebBridge: NSObject, WKScriptMessageHandler {
                     let dt = max(0.001, now.timeIntervalSince(lastT))
                     lastT = now
                     m["hz"] = round((1.0 / dt) * 10) / 10
-                    latestMetrics = m
                     if let sid = activeSessionId {
                         sessionStore.recordSample(sessionId: sid, metrics: m)
                     }
                     pushJS(payload: ["type": "telemetry", "status": session.statusDict(), "metrics": m])
-                    onCarPlayUpdate?()
 
                     if (tick == 5 || (tick > 0 && tick % 60 == 0)) && !Task.isCancelled {
                         if let st = try? await session.readMilStatus() {
@@ -466,9 +410,7 @@ final class WebBridge: NSObject, WKScriptMessageHandler {
                             lastMilOn = st.milOn
                             lastDtcCount = st.dtcCount
                             if changed, let dtcData = try? await session.readDTCs() {
-                                latestDtcData = dtcData
                                 pushJS(payload: ["type": "dtcs", "data": dtcData])
-                                onCarPlayUpdate?()
                             }
                         }
                     }
