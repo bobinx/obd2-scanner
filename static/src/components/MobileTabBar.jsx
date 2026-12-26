@@ -49,7 +49,7 @@ export function MobileTabBar({ isMobileLandscape, mobileTab, badgeCount, onSelec
     <nav
       aria-label="Primary sections"
       role="tablist"
-      className={`${isMobileLandscape ? "hidden" : "lg:hidden"} fixed bottom-0 inset-x-0 z-30 bg-panel/95 backdrop-blur border-t border-borderc px-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] pb-[max(0.25rem,calc(env(safe-area-inset-bottom)-12px))]`}
+      className={`${isMobileLandscape ? "hidden" : "lg:hidden"} fixed bottom-0 inset-x-0 z-30 bg-panel/95 backdrop-blur border-t border-borderc px-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] pb-[max(0.25rem,env(safe-area-inset-bottom))]`}
     >
       <div className="grid grid-cols-4">
         {tabs.map((tab) => {
