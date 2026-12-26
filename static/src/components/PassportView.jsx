@@ -3,7 +3,7 @@ import { explainDTC } from "../domain/faults.js";
 const EMPTY_PASSPORT = {
   verdict: "WAITING FOR DATA",
   badgeCls: "bg-slate-800 border-slate-600 text-slate-300",
-  summary: "Connect to a vehicle or run a Demo scan to evaluate vehicle health checks.",
+  summary: "Connect to a vehicle or start Demo to run checks.",
   groups: [],
   checks: [],
 };

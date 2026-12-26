@@ -7,7 +7,7 @@ export function evaluateHealthPassport({ status, metrics, dtcData, mode06Data, p
     return {
       verdict: "WAITING FOR DATA",
       badgeCls: "bg-slate-800 border-slate-600 text-slate-300",
-      summary: "Connect to a vehicle or run a Demo scan to evaluate vehicle health checks.",
+      summary: "Connect to a vehicle or start Demo to run checks.",
       groups: [],
       checks: [],
     };
@@ -28,7 +28,7 @@ export function evaluateHealthPassport({ status, metrics, dtcData, mode06Data, p
     tamperFaultChecks.push({
       label: "Code-Clear Tamper (0131)",
       status: "RED FLAG",
-      detail: `${dist} km since clear with ${incompleteCount} incomplete readiness monitor(s) — codes may have been cleared right before sale.`,
+      detail: `${dist} km since clear, ${incompleteCount} monitor(s) incomplete. Codes may have been cleared right before sale.`,
     });
   } else if (dist != null && dist < 50) {
     tamperFaultChecks.push({
@@ -46,7 +46,7 @@ export function evaluateHealthPassport({ status, metrics, dtcData, mode06Data, p
     tamperFaultChecks.push({
       label: "Code-Clear Tamper (0131)",
       status: "CAUTION",
-      detail: "Tap Read codes (safe) below to inspect 0131 distance since clear and readiness.",
+      detail: "Tap Read codes below to check 0131 distance and readiness.",
     });
   }
 
@@ -76,7 +76,7 @@ export function evaluateHealthPassport({ status, metrics, dtcData, mode06Data, p
     tamperFaultChecks.push({
       label: "Fault Codes (03 / 07 / 0A)",
       status: "CAUTION",
-      detail: "Fault codes not scanned yet — tap Read codes (safe) below.",
+      detail: "Not scanned yet. Tap Read codes below.",
     });
   }
 
@@ -105,7 +105,7 @@ export function evaluateHealthPassport({ status, metrics, dtcData, mode06Data, p
     tamperFaultChecks.push({
       label: "Mode 06 Component Tests",
       status: "CAUTION",
-      detail: "Mode 06 not run yet — tap Mode 06 On-Board Tests below.",
+      detail: "Not run yet. Tap Read Mode 06 below.",
     });
   }
 
@@ -116,7 +116,7 @@ export function evaluateHealthPassport({ status, metrics, dtcData, mode06Data, p
     emissionsChecks.push({
       label: "Catalyst Readiness (0101)",
       status: "CAUTION",
-      detail: "Tap Read codes (safe) below to verify 0101 Catalyst monitor.",
+      detail: "Tap Read codes below to check 0101 Catalyst monitor.",
     });
   } else if (!catMon) {
     emissionsChecks.push({
@@ -134,7 +134,7 @@ export function evaluateHealthPassport({ status, metrics, dtcData, mode06Data, p
     emissionsChecks.push({
       label: "Catalyst Readiness (0101)",
       status: "RED FLAG",
-      detail: `${catMon.name}: Incomplete — complete a drive cycle before PUC test.`,
+      detail: `${catMon.name} incomplete. Complete a drive cycle before PUC test.`,
     });
   }
 
@@ -154,7 +154,7 @@ export function evaluateHealthPassport({ status, metrics, dtcData, mode06Data, p
     emissionsChecks.push({
       label: "Closed-Loop Fuel (0103)",
       status: "CAUTION",
-      detail: `${metrics.fuel_status} — warm engine to operating temp for closed-loop lambda control.`,
+      detail: `${metrics.fuel_status}. Warm engine to operating temp for closed-loop control.`,
     });
   }
 
@@ -169,19 +169,19 @@ export function evaluateHealthPassport({ status, metrics, dtcData, mode06Data, p
     emissionsChecks.push({
       label: "Catalyst Temp (013C)",
       status: "RED FLAG",
-      detail: `${Math.round(catT)} °C — catalyst over-temperature.`,
+      detail: `${Math.round(catT)} °C, over-temperature.`,
     });
   } else if (catT < 350) {
     emissionsChecks.push({
       label: "Catalyst Temp (013C)",
       status: "CAUTION",
-      detail: `${Math.round(catT)} °C — catalyst not yet at light-off (≥350 °C).`,
+      detail: `${Math.round(catT)} °C, below light-off (≥350 °C).`,
     });
   } else {
     emissionsChecks.push({
       label: "Catalyst Temp (013C)",
       status: "PASS",
-      detail: `${Math.round(catT)} °C — active light-off range.`,
+      detail: `${Math.round(catT)} °C, active light-off range.`,
     });
   }
 
@@ -269,7 +269,7 @@ export function evaluateHealthPassport({ status, metrics, dtcData, mode06Data, p
     electricalThermalChecks.push({
       label: "12V Battery & Alternator",
       status: "CAUTION",
-      detail: `${volt.toFixed(2)} V while running — marginal alternator output.`,
+      detail: `${volt.toFixed(2)} V while running, marginal alternator output.`,
     });
   } else {
     electricalThermalChecks.push({
@@ -290,25 +290,25 @@ export function evaluateHealthPassport({ status, metrics, dtcData, mode06Data, p
     electricalThermalChecks.push({
       label: "Coolant Temp (0105)",
       status: "RED FLAG",
-      detail: `${Math.round(coolant)} °C — overheating (max ${coolantMax} °C).`,
+      detail: `${Math.round(coolant)} °C, overheating (max ${coolantMax} °C).`,
     });
   } else if ((metrics?.run_time_s ?? 0) > 420 && coolant < coolantMin - 10) {
     electricalThermalChecks.push({
       label: "Coolant Temp (0105)",
       status: "CAUTION",
-      detail: `${Math.round(coolant)} °C after 7+ min — slow warm-up (thermostat may be stuck open).`,
+      detail: `${Math.round(coolant)} °C after 7+ min, slow warm-up (thermostat may be stuck open).`,
     });
   } else if (coolant < coolantMin) {
     electricalThermalChecks.push({
       label: "Coolant Temp (0105)",
       status: "CAUTION",
-      detail: `${Math.round(coolant)} °C — warming up (normal ≥${coolantMin} °C).`,
+      detail: `${Math.round(coolant)} °C, warming up (normal ≥${coolantMin} °C).`,
     });
   } else {
     electricalThermalChecks.push({
       label: "Coolant Temp (0105)",
       status: "PASS",
-      detail: `${Math.round(coolant)} °C — normal operating range.`,
+      detail: `${Math.round(coolant)} °C, normal.`,
     });
   }
 
@@ -325,7 +325,7 @@ export function evaluateHealthPassport({ status, metrics, dtcData, mode06Data, p
     return {
       verdict: "RED FLAG",
       badgeCls: "bg-rose-950/80 border-rose-600 text-rose-200",
-      summary: "One or more high-risk findings detected. Inspect tamper, fault, emissions, or thermal details.",
+      summary: "High-risk findings detected. Check the flagged items below.",
       groups,
       checks,
     };
@@ -334,7 +334,7 @@ export function evaluateHealthPassport({ status, metrics, dtcData, mode06Data, p
     return {
       verdict: "CAUTION",
       badgeCls: "bg-amber-950/80 border-amber-600 text-amber-200",
-      summary: "Some checks need attention or haven't been scanned yet.",
+      summary: "Some checks need attention or a scan.",
       groups,
       checks,
     };
