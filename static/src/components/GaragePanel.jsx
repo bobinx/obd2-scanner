@@ -274,7 +274,35 @@ export function GaragePanel({
         </div>
       )}
 
-      {/* Settings Card (Mobile) & Compact Footer (Desktop) */}
+      {/* Recording Mode Card (Mobile) */}
+      <div className="lg:hidden bg-panel border border-borderc rounded-xl p-3.5 flex items-center justify-between gap-3">
+        <div className="min-w-0">
+          <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+            Session Recording
+          </div>
+          <div className="text-xs text-slate-300 mt-1">
+            {recording
+              ? "Polls all supported PIDs and saves raw time-series to Trips."
+              : "Skips saving and polls only the current screen's metrics for higher Hz."}
+          </div>
+        </div>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={recording}
+          onClick={onToggleRecording}
+          className={`shrink-0 inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-semibold border min-h-[38px] transition ${
+            recording
+              ? "bg-emerald-950/60 border-emerald-700/70 text-emerald-200"
+              : "bg-slatebg border-slate-700 text-slate-300"
+          }`}
+        >
+          <span className={`w-2 h-2 rounded-full ${recording ? "bg-emerald-400" : "bg-slate-500"}`} />
+          <span>{recording ? "ON" : "OFF"}</span>
+        </button>
+      </div>
+
+      {/* Fuel Price Card (Mobile) & Compact Footer (Desktop) */}
       <div className="bg-panel border border-borderc rounded-xl p-3.5 lg:bg-transparent lg:border-0 lg:border-t lg:border-slate-800/80 lg:rounded-none lg:p-0 lg:pt-2.5 flex flex-wrap items-center justify-between gap-3">
         {sp && (
           <div className="hidden lg:block text-xs text-slate-400 font-mono">
@@ -282,13 +310,14 @@ export function GaragePanel({
           </div>
         )}
 
-        <div className="flex flex-wrap items-center justify-between lg:justify-end w-full lg:w-auto gap-3">
+        <div className="flex items-center justify-between lg:justify-end w-full lg:w-auto gap-3">
           <button
             type="button"
             role="switch"
             aria-checked={recording}
             onClick={onToggleRecording}
-            className={`inline-flex items-center gap-2 rounded-lg px-3 py-1.5 text-xs font-medium border min-h-[38px] lg:min-h-[34px] transition ${
+            title={recording ? "Polls all supported PIDs and saves session to Trips" : "Skips saving and polls only active screen metrics for higher Hz"}
+            className={`hidden lg:inline-flex items-center gap-2 rounded-lg px-3 py-1.5 text-xs font-medium border min-h-[34px] transition ${
               recording
                 ? "bg-emerald-950/60 border-emerald-700/70 text-emerald-200"
                 : "bg-slatebg border-slate-700 text-slate-300"
@@ -297,7 +326,7 @@ export function GaragePanel({
             <span className={`w-2 h-2 rounded-full ${recording ? "bg-emerald-400" : "bg-slate-500"}`} />
             <span>{recording ? "Recording: ON" : "Recording: OFF (fast)"}</span>
           </button>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center justify-between lg:justify-start w-full lg:w-auto gap-2">
             <label htmlFor="petrol-price" className="text-[11px] font-semibold uppercase tracking-wide text-slate-400 whitespace-nowrap">
               Fuel price (₹/L)
             </label>
