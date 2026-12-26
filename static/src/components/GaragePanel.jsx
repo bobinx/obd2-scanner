@@ -97,8 +97,22 @@ export function GaragePanel({
           </select>
 
           {sp && (
-            <div className="lg:hidden text-xs text-slate-400 font-mono leading-relaxed">
-              {sp.cylinders}-cyl · {activeProfile.displacement_l}L · {sp.aspiration} {sp.injection} · Idle {sp.idle_rpm_min}–{sp.idle_rpm_max} rpm · Coolant ≤{sp.coolant_max}°C · {activeProfile.has_turbo && sp.max_boost_psi ? `Boost ≤${sp.max_boost_psi} psi` : `Idle MAP ≤${sp.idle_map_max_kpa} kPa`}
+            <div className="lg:hidden grid grid-cols-2 gap-x-4 gap-y-1 pt-1 text-xs">
+              {[
+                { k: "Engine", v: `${sp.cylinders}-cyl · ${activeProfile.displacement_l}L` },
+                { k: "Setup", v: `${sp.aspiration} ${sp.injection}` },
+                { k: "Idle", v: `${sp.idle_rpm_min}–${sp.idle_rpm_max} rpm` },
+                { k: "Coolant", v: `≤${sp.coolant_max}°C` },
+                { k: "IAT warn", v: `>${sp.iat_warn_c}°C` },
+                activeProfile.has_turbo && sp.max_boost_psi
+                  ? { k: "Boost", v: `≤${sp.max_boost_psi} psi` }
+                  : { k: "Idle MAP", v: `≤${sp.idle_map_max_kpa} kPa` },
+              ].map((s) => (
+                <div key={s.k} className="flex items-baseline justify-between gap-2 min-w-0">
+                  <span className="text-slate-400 shrink-0">{s.k}</span>
+                  <span className="font-mono text-slate-200 truncate tabular-nums">{s.v}</span>
+                </div>
+              ))}
             </div>
           )}
 
