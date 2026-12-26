@@ -235,42 +235,72 @@ export function PassportView({
                   </div>
                 )}
                 {tests.length > 0 ? (
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-xs font-mono">
-                      <thead className="text-slate-400 border-b border-borderc">
-                        <tr>
-                          {showEcu && <th className="text-left py-1.5 pr-2 whitespace-nowrap">ECU</th>}
-                          <th className="text-left py-1.5 pr-2 whitespace-nowrap">MID / TID</th>
-                          <th className="text-left py-1.5 pr-2">Unit / UASID</th>
-                          <th className="text-right py-1.5 pr-2 whitespace-nowrap">Value</th>
-                          <th className="text-right py-1.5 pr-2 whitespace-nowrap">Min / Max</th>
-                          <th className="text-right py-1.5 whitespace-nowrap">Status</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-800/70">
-                        {tests.map((t, idx) => {
-                          const badge = statusMeta(t);
-                          const testId = t.mid ? `${t.mid} / ${t.tid || "--"}` : (t.tid || t.test_id || "--");
-                          const unitLabel = t.unit
-                            ? `${t.unit}${t.uasid ? ` (${t.uasid})` : ""}`
-                            : (t.uasid ? `UASID ${t.uasid} (raw)` : (t.cid ? `CID ${t.cid} (raw)` : "--"));
-                          return (
-                            <tr key={idx} title={t.raw_hex ? `Raw: ${t.raw_hex}` : undefined} className="hover:bg-slate-800/40">
-                              {showEcu && <td className="py-1.5 pr-2 text-slate-400 whitespace-nowrap">{t.ecu_id || "--"}</td>}
-                              <td className="py-1.5 pr-2 text-slate-300 whitespace-nowrap">{testId}</td>
-                              <td className="py-1.5 pr-2 font-sans text-slate-200">{unitLabel}</td>
-                              <td className="py-1.5 pr-2 text-right text-sky-300 whitespace-nowrap">{t.value ?? t.val ?? "--"}</td>
-                              <td className="py-1.5 pr-2 text-right text-slate-400 whitespace-nowrap">{t.min ?? "--"} / {t.max ?? "--"}</td>
-                              <td className="py-1.5 text-right whitespace-nowrap">
-                                <span className={`px-2 py-0.5 rounded text-[10px] font-semibold border ${badge.cls}`}>
-                                  {badge.label}
-                                </span>
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
+                  <div>
+                    <div className="md:hidden space-y-2">
+                      {tests.map((t, idx) => {
+                        const badge = statusMeta(t);
+                        const testId = t.mid ? `${t.mid} / ${t.tid || "--"}` : (t.tid || t.test_id || "--");
+                        const unitLabel = t.unit
+                          ? `${t.unit}${t.uasid ? ` (${t.uasid})` : ""}`
+                          : (t.uasid ? `UASID ${t.uasid} (raw)` : (t.cid ? `CID ${t.cid} (raw)` : "--"));
+                        return (
+                          <div key={idx} className="rounded-lg bg-slatebg border border-borderc p-2.5 text-xs space-y-1">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-mono font-semibold text-slate-200">
+                                {showEcu && t.ecu_id ? `[${t.ecu_id}] ` : ""}{testId}
+                              </span>
+                              <span className={`px-2 py-0.5 rounded text-[10px] font-semibold border ${badge.cls}`}>
+                                {badge.label}
+                              </span>
+                            </div>
+                            <div className="flex items-center justify-between gap-2 font-mono text-[11px]">
+                              <span className="font-sans text-slate-400">{unitLabel}</span>
+                              <span className="text-sky-300 font-semibold">{t.value ?? t.val ?? "--"}</span>
+                            </div>
+                            <div className="text-[11px] font-mono text-slate-400">
+                              Min / Max: {t.min ?? "--"} / {t.max ?? "--"}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                    <div className="hidden md:block overflow-x-auto">
+                      <table className="w-full text-xs font-mono">
+                        <thead className="text-slate-400 border-b border-borderc">
+                          <tr>
+                            {showEcu && <th className="text-left py-1.5 pr-2 whitespace-nowrap">ECU</th>}
+                            <th className="text-left py-1.5 pr-2 whitespace-nowrap">MID / TID</th>
+                            <th className="text-left py-1.5 pr-2">Unit / UASID</th>
+                            <th className="text-right py-1.5 pr-2 whitespace-nowrap">Value</th>
+                            <th className="text-right py-1.5 pr-2 whitespace-nowrap">Min / Max</th>
+                            <th className="text-right py-1.5 whitespace-nowrap">Status</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-800/70">
+                          {tests.map((t, idx) => {
+                            const badge = statusMeta(t);
+                            const testId = t.mid ? `${t.mid} / ${t.tid || "--"}` : (t.tid || t.test_id || "--");
+                            const unitLabel = t.unit
+                              ? `${t.unit}${t.uasid ? ` (${t.uasid})` : ""}`
+                              : (t.uasid ? `UASID ${t.uasid} (raw)` : (t.cid ? `CID ${t.cid} (raw)` : "--"));
+                            return (
+                              <tr key={idx} title={t.raw_hex ? `Raw: ${t.raw_hex}` : undefined} className="hover:bg-slate-800/40">
+                                {showEcu && <td className="py-1.5 pr-2 text-slate-400 whitespace-nowrap">{t.ecu_id || "--"}</td>}
+                                <td className="py-1.5 pr-2 text-slate-300 whitespace-nowrap">{testId}</td>
+                                <td className="py-1.5 pr-2 font-sans text-slate-200">{unitLabel}</td>
+                                <td className="py-1.5 pr-2 text-right text-sky-300 whitespace-nowrap">{t.value ?? t.val ?? "--"}</td>
+                                <td className="py-1.5 pr-2 text-right text-slate-400 whitespace-nowrap">{t.min ?? "--"} / {t.max ?? "--"}</td>
+                                <td className="py-1.5 text-right whitespace-nowrap">
+                                  <span className={`px-2 py-0.5 rounded text-[10px] font-semibold border ${badge.cls}`}>
+                                    {badge.label}
+                                  </span>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
                   </div>
                 ) : (
                   <div className="text-xs text-slate-400">

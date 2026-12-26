@@ -251,7 +251,7 @@ def _to_s16(val_u16: int) -> int:
 
 
 def _is_pad_only(data: List[int]) -> bool:
-    return all(b in (0x00, 0xFF) for b in data)
+    return all(b in (0x00, 0xFF, 0xAA, 0x55) for b in data)
 
 
 def parse_mode06_can_payload(

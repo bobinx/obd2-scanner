@@ -222,7 +222,6 @@ export function useObdSocket({
               return incoming.length > 0 ? [...incoming, ...prev].slice(0, 50) : prev;
             });
           }
-          if (m.poll_ms > 1500) addAnomaly("info", `Slow poll cycle: ${m.poll_ms}ms`, "slow_poll");
 
           const nowMs = Date.now();
           setDriveScore((ds) => {

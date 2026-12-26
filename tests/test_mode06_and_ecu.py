@@ -171,6 +171,14 @@ class TestMode06Parsing(unittest.TestCase):
         self.assertTrue(tests[0]["is_max_limit"])
         self.assertEqual((tests[0]["raw_value"], tests[0]["raw_max"], tests[0]["raw_min"]), (256, 512, None))
 
+    def test_mode06_ignores_0xaa_isotp_padding(self):
+        # Hyundai/Kia CAN ECUs pad ISO-TP Mode 06 frames with trailing 0xAA bytes
+        payload = [0x9C, 0x0A, 0x01, 0x90, 0x00, 0x0C, 0x1F, 0xF8] + [0xAA] * 5
+        tests, errs = parse_mode06_can_payload(0x01, payload, ecu_id="7E8")
+        self.assertEqual(len(tests), 1)
+        self.assertEqual(errs, [])
+        self.assertTrue(tests[0]["passed"])
+
     def test_sim_session_mode06_multirecord(self):
         async def run():
             s = OBD2Session()

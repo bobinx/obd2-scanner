@@ -32,7 +32,7 @@ enum OBDParsers {
     }
 
     private static func isPadOnly(_ data: [Int]) -> Bool {
-        data.allSatisfy { $0 == 0x00 || $0 == 0xFF }
+        data.allSatisfy { $0 == 0x00 || $0 == 0xFF || $0 == 0xAA || $0 == 0x55 }
     }
 
     private static func findAlignedHexPrefix(_ hex: String, prefix: String) -> String.Index? {

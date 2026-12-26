@@ -1493,7 +1493,6 @@
                 ].slice(0, 50) : prev;
               });
             }
-            if (m.poll_ms > 1500) addAnomaly("info", `Slow poll cycle: ${m.poll_ms}ms`, "slow_poll");
             const nowMs = Date.now();
             setDriveScore((ds) => {
               const res = stepDriveScore(ds, prevDriveRef.current, m, profNow, nowMs);
@@ -3383,8 +3382,32 @@
         className: "font-sans font-semibold"
       }, "Mode 06 frame warnings (", parseErrors.length, "):"), parseErrors.map((e, i) => /* @__PURE__ */ React.createElement("div", {
         key: i
-      }, e.ecu_id ? `[${e.ecu_id}] ` : "", e.mid, ": ", e.reason, " (", e.raw_hex, ")"))), tests.length > 0 ? /* @__PURE__ */ React.createElement("div", {
-        className: "overflow-x-auto"
+      }, e.ecu_id ? `[${e.ecu_id}] ` : "", e.mid, ": ", e.reason, " (", e.raw_hex, ")"))), tests.length > 0 ? /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("div", {
+        className: "md:hidden space-y-2"
+      }, tests.map((t, idx) => {
+        const badge = statusMeta(t);
+        const testId = t.mid ? `${t.mid} / ${t.tid || "--"}` : t.tid || t.test_id || "--";
+        const unitLabel = t.unit ? `${t.unit}${t.uasid ? ` (${t.uasid})` : ""}` : t.uasid ? `UASID ${t.uasid} (raw)` : t.cid ? `CID ${t.cid} (raw)` : "--";
+        return /* @__PURE__ */ React.createElement("div", {
+          key: idx,
+          className: "rounded-lg bg-slatebg border border-borderc p-2.5 text-xs space-y-1"
+        }, /* @__PURE__ */ React.createElement("div", {
+          className: "flex items-center justify-between gap-2"
+        }, /* @__PURE__ */ React.createElement("span", {
+          className: "font-mono font-semibold text-slate-200"
+        }, showEcu && t.ecu_id ? `[${t.ecu_id}] ` : "", testId), /* @__PURE__ */ React.createElement("span", {
+          className: `px-2 py-0.5 rounded text-[10px] font-semibold border ${badge.cls}`
+        }, badge.label)), /* @__PURE__ */ React.createElement("div", {
+          className: "flex items-center justify-between gap-2 font-mono text-[11px]"
+        }, /* @__PURE__ */ React.createElement("span", {
+          className: "font-sans text-slate-400"
+        }, unitLabel), /* @__PURE__ */ React.createElement("span", {
+          className: "text-sky-300 font-semibold"
+        }, t.value ?? t.val ?? "--")), /* @__PURE__ */ React.createElement("div", {
+          className: "text-[11px] font-mono text-slate-400"
+        }, "Min / Max: ", t.min ?? "--", " / ", t.max ?? "--"));
+      })), /* @__PURE__ */ React.createElement("div", {
+        className: "hidden md:block overflow-x-auto"
       }, /* @__PURE__ */ React.createElement("table", {
         className: "w-full text-xs font-mono"
       }, /* @__PURE__ */ React.createElement("thead", {
@@ -3426,7 +3449,7 @@
         }, /* @__PURE__ */ React.createElement("span", {
           className: `px-2 py-0.5 rounded text-[10px] font-semibold border ${badge.cls}`
         }, badge.label)));
-      })))) : /* @__PURE__ */ React.createElement("div", {
+      }))))) : /* @__PURE__ */ React.createElement("div", {
         className: "text-xs text-slate-400"
       }, mode06Data.status === "unsupported" ? `Mode 06 is not supported by this ECU${mode06Data.nrc ? ` (NRC ${mode06Data.nrc})` : ""}.` : "No Mode 06 test results returned by ECU."));
     })())));
