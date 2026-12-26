@@ -65,3 +65,10 @@ deno bundle --platform=browser --minify=false -o static/app.bundle.js static/src
 **Raw trip logging.** Every connected drive saves raw ECU samples to SQLite and exports plain time-series CSVs with no derived columns. Turning **Session Recording** off in Garage skips SQLite writes and polls only the metrics shown on the active tab.
 
 **Shared schema.** `shared/obd_schema.json` and `shared/vehicle_profiles.json` define the SQLite columns, PIDs, and vehicle limits (`cylinders`, `displacement`, `aspiration`, `redline`, `coolant/boost` thresholds) used by Python, Swift, and React.
+
+## Build notes
+
+Vibecoded from scratch.
+
+- **Model:** Gemini Hydrogen (medium), Antigravity
+- **Skills:** `grill-me`, `pstack-code-review`, `pstack-unslop`
