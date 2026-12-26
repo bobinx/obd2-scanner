@@ -3,6 +3,72 @@ import { CHART_GROUPS, CUSTOM_PALETTE } from "../domain/constants.js";
 const { useEffect, useRef } = React;
 
 const MAX_RENDER_POINTS = 360;
+const STREAM_GAP_MS = 10_000;
+const SLOW_METRIC_GAP_MS = 60_000;
+const SLOW_METRIC_KEYS = new Set([
+  "baro_kpa",
+  "ambient_temp",
+  "fuel_level_pct",
+  "mil_dist_km",
+  "warmups_since_clear",
+  "dist_since_clear_km",
+]);
+
+function buildStreamGapPrefix(timestamps, thresholdMs = STREAM_GAP_MS) {
+  const n = timestamps.length;
+  const prefix = new Array(n).fill(0);
+  for (let i = 1; i < n; i++) {
+    const t0 = timestamps[i - 1];
+    const t1 = timestamps[i];
+    prefix[i] = prefix[i - 1] + (t0 != null && t1 != null && t1 - t0 > thresholdMs ? 1 : 0);
+  }
+  return prefix;
+}
+
+function makeGapSegment(baseColor, timestamps, gapPrefix, metricGapMs) {
+  return {
+    borderColor: (ctx) => {
+      const i0 = ctx.p0DataIndex;
+      const i1 = ctx.p1DataIndex;
+      if (!timestamps.length || i0 == null || i1 == null || i1 <= i0) return baseColor;
+      if (gapPrefix[i1] > gapPrefix[i0]) return "transparent";
+      const t0 = timestamps[i0];
+      const t1 = timestamps[i1];
+      if (t0 != null && t1 != null && t1 - t0 > metricGapMs) return "transparent";
+      return baseColor;
+    },
+  };
+}
+
+function makeIsolatedPointRadius(data, timestamps, gapPrefix, metricGapMs) {
+  const isBreak = (i0, i1) => {
+    if (!timestamps.length || i0 < 0 || i1 >= timestamps.length || i1 <= i0) return true;
+    if (gapPrefix[i1] > gapPrefix[i0]) return true;
+    const t0 = timestamps[i0];
+    const t1 = timestamps[i1];
+    return t0 != null && t1 != null && t1 - t0 > metricGapMs;
+  };
+  const findPrev = (idx) => {
+    for (let i = idx - 1; i >= 0; i--) {
+      if (typeof data[i] === "number" && Number.isFinite(data[i])) return i;
+    }
+    return -1;
+  };
+  const findNext = (idx) => {
+    for (let i = idx + 1; i < data.length; i++) {
+      if (typeof data[i] === "number" && Number.isFinite(data[i])) return i;
+    }
+    return -1;
+  };
+  return (ctx) => {
+    const idx = ctx.dataIndex;
+    const v = data[idx];
+    if (typeof v !== "number" || !Number.isFinite(v)) return 0;
+    const prev = findPrev(idx);
+    const next = findNext(idx);
+    return isBreak(prev, idx) && isBreak(idx, next) ? 2.5 : 0;
+  };
+}
 
 function pickSampleIndices(len, maxPoints = MAX_RENDER_POINTS) {
   if (len <= maxPoints) return null;
@@ -167,8 +233,11 @@ export function LineChartCanvas({
   useEffect(() => {
     if (paused || !chartRef.current) return;
     const rawLabels = history.labels || [];
+    const rawTimestamps = history.timestamps || [];
     const sampleIdx = pickSampleIndices(rawLabels.length);
     const labels = takeIndices(rawLabels, sampleIdx);
+    const timestamps = takeIndices(rawTimestamps, sampleIdx);
+    const gapPrefix = buildStreamGapPrefix(timestamps, STREAM_GAP_MS);
 
     if (!isCustom) {
       const grp = CHART_GROUPS[chartGroup] || CHART_GROUPS.drive;
@@ -176,17 +245,22 @@ export function LineChartCanvas({
       const hasY1 = activeSeries.some((s) => s.yAxisID === "y1");
       chartRef.current.options.scales.y1.display = hasY1;
       chartRef.current.data.labels = labels;
-      chartRef.current.data.datasets = activeSeries.map((s) => ({
-        label: s.label,
-        data: takeIndices(history[s.key] || [], sampleIdx),
-        borderColor: s.color,
-        backgroundColor: s.color + "22",
-        borderWidth: 2,
-        pointRadius: 0,
-        spanGaps: true,
-        tension: 0.2,
-        yAxisID: s.yAxisID,
-      }));
+      chartRef.current.data.datasets = activeSeries.map((s) => {
+        const data = takeIndices(history[s.key] || [], sampleIdx);
+        const metricGapMs = SLOW_METRIC_KEYS.has(s.key) ? SLOW_METRIC_GAP_MS : STREAM_GAP_MS;
+        return {
+          label: s.label,
+          data,
+          borderColor: s.color,
+          backgroundColor: s.color + "22",
+          borderWidth: 2,
+          pointRadius: makeIsolatedPointRadius(data, timestamps, gapPrefix, metricGapMs),
+          spanGaps: true,
+          segment: makeGapSegment(s.color, timestamps, gapPrefix, metricGapMs),
+          tension: 0.2,
+          yAxisID: s.yAxisID,
+        };
+      });
       chartRef.current.update("none");
       return;
     }
@@ -222,6 +296,7 @@ export function LineChartCanvas({
       } else {
         yAxisID = unitOrder.indexOf(m.unit) === 0 ? "y" : "y1";
       }
+      const metricGapMs = SLOW_METRIC_KEYS.has(m.key) ? SLOW_METRIC_GAP_MS : STREAM_GAP_MS;
       return {
         key: m.key,
         unit: m.unit,
@@ -230,8 +305,9 @@ export function LineChartCanvas({
         borderColor: m.color,
         backgroundColor: m.color + "22",
         borderWidth: 2,
-        pointRadius: 0,
+        pointRadius: makeIsolatedPointRadius(data, timestamps, gapPrefix, metricGapMs),
         spanGaps: true,
+        segment: makeGapSegment(m.color, timestamps, gapPrefix, metricGapMs),
         tension: 0.2,
         yAxisID,
       };
