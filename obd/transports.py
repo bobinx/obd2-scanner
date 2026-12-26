@@ -9,7 +9,7 @@ from typing import Any, Callable, Dict, List, Optional
 import serial
 from bleak import BleakClient, BleakScanner
 
-# Common BLE UART/OBD2 GATT service UUIDs used by ELM327/Modaxe BLE adapters
+# Common BLE UART/OBD2 GATT service UUIDs used by ELM327 BLE adapters
 BLE_CANDIDATE_SERVICES = {
     "0000fff0-0000-1000-8000-00805f9b34fb",
     "0000ffe0-0000-1000-8000-00805f9b34fb",
@@ -20,20 +20,33 @@ BLE_CANDIDATE_SERVICES = {
 
 
 def list_serial_ports() -> List[Dict[str, str]]:
-    """List macOS serial ports, prioritizing likely OBD2/Bluetooth devices."""
-    ports = sorted(glob.glob("/dev/cu.*"))
+    """List serial ports across platforms, prioritizing likely OBD2/Bluetooth devices."""
+    ports: List[tuple[str, str]] = []
+    try:
+        from serial.tools import list_ports
+
+        for info in list_ports.comports():
+            ports.append((info.device, info.description or info.device))
+    except Exception:
+        pass
+
+    if not ports:
+        for p in sorted(glob.glob("/dev/cu.*")):
+            ports.append((p, p.replace("/dev/cu.", "")))
+
     results = []
-    for p in ports:
-        name = p.replace("/dev/cu.", "")
+    for dev, desc in ports:
+        name = dev.replace("/dev/cu.", "")
         if name in ("debug-console", "wlan-debug"):
             continue
-        likely = any(k in name.lower() for k in ("obd", "elm", "modaxe", "vlink", "spp"))
+        hay = f"{name} {desc}".lower()
+        likely = any(k in hay for k in ("obd", "elm", "modaxe", "vlink", "spp"))
         if name == "Bluetooth-Incoming-Port":
             likely = False
         results.append(
             {
                 "mode": "serial",
-                "address": p,
+                "address": dev,
                 "name": name,
                 "likely_obd": likely,
             }

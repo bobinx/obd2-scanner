@@ -96,7 +96,7 @@ class ConnectRequest(BaseModel):
     mode: str  # "serial", "ble", "sim"
     address: str = ""
     baudrate: int = 38400
-    vehicle: str = "i20_turbo_dct"
+    vehicle: str = "generic"
     custom_profile: Optional[Dict[str, Any]] = None
     recording: bool = True
     active_keys: Optional[List[str]] = None
@@ -221,18 +221,36 @@ async def get_status() -> Dict[str, Any]:
     return _active_session().status()
 
 
+async def _stop_poll_task(st: AppState) -> None:
+    if st.poll_task and not st.poll_task.done():
+        st.poll_task.cancel()
+        try:
+            await st.poll_task
+        except asyncio.CancelledError:
+            pass
+
+
+def _start_recording_session(st: AppState, sess: OBD2Session, fallback_vehicle: str) -> None:
+    st_dict = sess.status()
+    profile = st_dict.get("vehicle_profile") or {}
+    st.active_session_id = _active_store().start_session(
+        mode=str(st_dict.get("mode", sess.mode)),
+        address=str(st_dict.get("address", sess.address)),
+        vehicle=str(st_dict.get("vehicle", fallback_vehicle)),
+        vehicle_name=str(profile.get("name", fallback_vehicle)),
+        elm_version=str(st_dict.get("elm_version", "")),
+        protocol=str(st_dict.get("protocol", "")),
+        supported_pids=st_dict.get("supported_pids", []),
+    )
+
+
 @app.post("/api/connect")
 async def connect_adapter(req: ConnectRequest) -> Dict[str, Any]:
     st: AppState = app.state.obd
     sess = _active_session()
     cur_store = _active_store()
     async with st.conn_lock:
-        if st.poll_task and not st.poll_task.done():
-            st.poll_task.cancel()
-            try:
-                await st.poll_task
-            except asyncio.CancelledError:
-                pass
+        await _stop_poll_task(st)
         if st.active_session_id is not None:
             cur_store.end_session(st.active_session_id, status="completed")
             st.active_session_id = None
@@ -248,19 +266,10 @@ async def connect_adapter(req: ConnectRequest) -> Dict[str, Any]:
         except Exception as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-        profile = status.get("vehicle_profile") or {}
         st.recording = bool(req.recording)
         st.active_keys = set(req.active_keys) if (not st.recording and req.active_keys is not None) else None
         if st.recording:
-            st.active_session_id = cur_store.start_session(
-                mode=str(status.get("mode", req.mode)),
-                address=str(status.get("address", req.address)),
-                vehicle=str(status.get("vehicle", req.vehicle)),
-                vehicle_name=str(profile.get("name", req.vehicle)),
-                elm_version=str(status.get("elm_version", "")),
-                protocol=str(status.get("protocol", "")),
-                supported_pids=status.get("supported_pids", []),
-            )
+            _start_recording_session(st, sess, req.vehicle)
         st.poll_task = asyncio.create_task(_poll_loop())
         return status
 
@@ -278,17 +287,7 @@ async def update_polling_config(req: PollingConfigRequest) -> Dict[str, Any]:
                 cur_store.end_session(st.active_session_id, status="completed")
                 st.active_session_id = None
             elif st.recording and st.active_session_id is None:
-                st_dict = sess.status()
-                profile = st_dict.get("vehicle_profile") or {}
-                st.active_session_id = cur_store.start_session(
-                    mode=str(st_dict.get("mode", sess.mode)),
-                    address=str(st_dict.get("address", sess.address)),
-                    vehicle=str(st_dict.get("vehicle", sess.vehicle)),
-                    vehicle_name=str(profile.get("name", sess.vehicle)),
-                    elm_version=str(st_dict.get("elm_version", "")),
-                    protocol=str(st_dict.get("protocol", "")),
-                    supported_pids=st_dict.get("supported_pids", []),
-                )
+                _start_recording_session(st, sess, sess.vehicle)
     return {
         "recording": st.recording,
         "active_keys": sorted(st.active_keys) if st.active_keys is not None else None,
@@ -300,12 +299,7 @@ async def disconnect_adapter() -> Dict[str, Any]:
     st: AppState = app.state.obd
     sess = _active_session()
     async with st.conn_lock:
-        if st.poll_task and not st.poll_task.done():
-            st.poll_task.cancel()
-            try:
-                await st.poll_task
-            except asyncio.CancelledError:
-                pass
+        await _stop_poll_task(st)
         await sess.disconnect()
         if st.active_session_id is not None:
             _active_store().end_session(st.active_session_id, status="completed")

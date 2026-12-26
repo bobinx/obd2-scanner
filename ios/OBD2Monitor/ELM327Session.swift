@@ -16,7 +16,7 @@ final class ELM327Session {
     private(set) var isConnected = false
     private(set) var mode = "disconnected"
     private(set) var address = ""
-    private(set) var vehicle = "i20_turbo_dct"
+    private(set) var vehicle = "generic"
     private var customProfile: VehicleProfile?
     private(set) var elmVersion = ""
     private(set) var protoName = ""
@@ -217,7 +217,6 @@ final class ELM327Session {
             if fastOnly && !fastSubset.isEmpty {
                 targetPids = fastSubset
             }
-            _ = onlyKeys
         } else {
             targetPids = activeCatalog.filter { item in
                 if fastOnly { return fastSet.contains(item.key) }

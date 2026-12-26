@@ -461,7 +461,7 @@ enum OBDParsers {
         while idx < dataBytes.count {
             let pidByte = dataBytes[idx]
             idx += 1
-            guard let item = pidMap[pidByte] else { return [:] }
+            guard let item = pidMap[pidByte] else { break }
             if idx + item.nBytes > dataBytes.count { break }
             let slice = Array(dataBytes[idx..<(idx + item.nBytes)])
             applyDecodedPid(item, bytes: slice, to: &out)

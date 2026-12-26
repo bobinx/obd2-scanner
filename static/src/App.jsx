@@ -172,9 +172,12 @@ export function App() {
   const mergedProfiles = useMemo(() => {
     const merged = { ...obd.profiles };
     for (const c of customCars) merged[c.id] = customCarToProfile(c);
-    profilesRef.current = obd.profiles;
     return merged;
   }, [obd.profiles, customCars]);
+
+  useEffect(() => {
+    profilesRef.current = obd.profiles;
+  }, [obd.profiles]);
 
   const showToast = (msg) => {
     setShareToast(msg);
@@ -373,7 +376,6 @@ export function App() {
           selectedDevice={obd.selectedDevice}
           adapterTest={obd.adapterTest}
           petrolPrice={obd.petrolPrice}
-          confirmedPetrolPrice={obd.confirmedPetrolPrice}
           petrolInputRef={petrolInputRef}
           recording={recording}
           onToggleRecording={toggleRecording}

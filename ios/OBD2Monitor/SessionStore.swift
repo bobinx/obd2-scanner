@@ -4,7 +4,7 @@ import SQLite3
 private let SQLITE_TRANSIENT = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
 
 final class SessionStore {
-    private let queue = DispatchQueue(label: "com.modaxe.obd2monitor.sessionstore")
+    private let queue = DispatchQueue(label: "com.obd2scanner.app.sessionstore")
     private var db: OpaquePointer?
     private var insertStmt: OpaquePointer?
     private var updateCountStmt: OpaquePointer?

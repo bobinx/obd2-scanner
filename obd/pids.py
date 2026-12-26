@@ -101,8 +101,7 @@ def _dec_ctrl_mod_v(b: List[int]) -> Optional[float]:
     return round(((b[0] * 256) + b[1]) / 1000.0, 3) if len(b) >= 2 else None
 
 
-def _dec_wb_lambda(b: List[int]) -> Optional[float]:
-    return round(((b[0] * 256) + b[1]) * 2.0 / 65536.0, 3) if len(b) >= 2 else None
+_dec_wb_lambda = _dec_equiv_ratio
 
 
 def _dec_wb_v(b: List[int]) -> Optional[float]:

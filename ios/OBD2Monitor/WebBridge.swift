@@ -1,4 +1,3 @@
-import Foundation
 import UIKit
 import WebKit
 
@@ -151,7 +150,7 @@ final class WebBridge: NSObject, WKScriptMessageHandler {
         case "/api/connect":
             let mode = body["mode"] as? String ?? "ble"
             let address = body["address"] as? String ?? ""
-            let vehicle = body["vehicle"] as? String ?? "i20_turbo_dct"
+            let vehicle = body["vehicle"] as? String ?? "generic"
             let customProfile = body["custom_profile"] as? [String: Any]
             do {
                 let st = try await withCommandLock {
@@ -166,21 +165,12 @@ final class WebBridge: NSObject, WKScriptMessageHandler {
                         vehicle: vehicle,
                         customProfile: customProfile
                     )
-                    let vehicleName = session.statusDict()["vehicle_name"] as? String ?? vehicle
                     let rec = body["recording"] as? Bool ?? true
                     let reqKeys = body["active_keys"] as? [String]
                     recording = rec
                     activeKeys = (!rec && reqKeys != nil) ? Set(reqKeys!) : nil
                     if rec {
-                        activeSessionId = sessionStore.startSession(
-                            mode: session.mode,
-                            address: session.address,
-                            vehicle: session.vehicle,
-                            vehicleName: vehicleName,
-                            elmVersion: session.elmVersion,
-                            protocolName: session.protoName,
-                            supportedPids: session.supportedPids.sorted()
-                        )
+                        startRecordingSession()
                     }
                     startPolling()
                     return status
@@ -210,21 +200,12 @@ final class WebBridge: NSObject, WKScriptMessageHandler {
                 if !rec && activeSessionId != nil {
                     closeActiveSession(status: "completed")
                 } else if rec && activeSessionId == nil {
-                    let vehicleName = session.statusDict()["vehicle_name"] as? String ?? session.vehicle
-                    activeSessionId = sessionStore.startSession(
-                        mode: session.mode,
-                        address: session.address,
-                        vehicle: session.vehicle,
-                        vehicleName: vehicleName,
-                        elmVersion: session.elmVersion,
-                        protocolName: session.protoName,
-                        supportedPids: session.supportedPids.sorted()
-                    )
+                    startRecordingSession()
                 }
             }
             resolveJS(id: id, status: 200, data: [
                 "recording": recording,
-                "active_keys": activeKeys.map { Array($0).sorted() } as Any,
+                "active_keys": activeKeys.map { Array($0).sorted() } ?? NSNull(),
             ])
 
         case "/api/dtcs":
@@ -383,6 +364,19 @@ final class WebBridge: NSObject, WKScriptMessageHandler {
             pop.sourceRect = CGRect(x: root.view.bounds.midX, y: 80, width: 0, height: 0)
         }
         root.present(vc, animated: true)
+    }
+
+    private func startRecordingSession() {
+        let vehicleName = session.statusDict()["vehicle_name"] as? String ?? session.vehicle
+        activeSessionId = sessionStore.startSession(
+            mode: session.mode,
+            address: session.address,
+            vehicle: session.vehicle,
+            vehicleName: vehicleName,
+            elmVersion: session.elmVersion,
+            protocolName: session.protoName,
+            supportedPids: session.supportedPids.sorted()
+        )
     }
 
     private func withCommandLock<T>(_ work: () async throws -> T) async rethrows -> T {

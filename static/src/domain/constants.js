@@ -9,7 +9,7 @@ export const PID_GUIDE = {
   engine_load: "Calculated air/torque load (%). Idle is ~12–28%.",
   intake_temp: "Air temp entering intake. High >65 °C means heat soak.",
   map_kpa: "Manifold pressure. Idle vacuum ~25–35 kPa; >baro means turbo boost.",
-  baro_kpa: "Local atmospheric pressure (~92 kPa in Bengaluru, ~101 kPa sea level).",
+  baro_kpa: "Local atmospheric pressure (~101 kPa at sea level).",
   maf_gps: "Measured intake air mass flow (g/s).",
   rail_pressure_kpa: "GDI high-pressure fuel rail (~7,500–9,500 kPa at idle).",
   timing_adv: "Ignition spark advance before TDC (°).",
@@ -57,15 +57,8 @@ export const SEVERITY_STYLES = {
 };
 
 export const EXTRA_PIDS = [
-  { pid: "0103", key: "fuel_status", label: "Fuel System Status", unit: "" },
-  { pid: "0124", key: "o2_b1s1_wb_lambda", label: "O2 B1S1 (λ)", unit: "λ" },
   { pid: "0124", key: "o2_b1s1_wb_v", label: "O2 B1S1 WB (V)", unit: "V" },
-  { pid: "012F", key: "fuel_level_pct", label: "Fuel Level", unit: "%" },
   { pid: "0134", key: "o2_b1s1_wb_ma", label: "O2 B1S1 WB (mA)", unit: "mA" },
-  { pid: "0142", key: "ctrl_mod_v", label: "Control Module Voltage", unit: "V" },
-  { pid: "0143", key: "abs_load_pct", label: "Absolute Load", unit: "%" },
-  { pid: "0145", key: "rel_throttle_pct", label: "Relative Throttle", unit: "%" },
-  { pid: "0151", key: "fuel_type", label: "Fuel Type", unit: "" },
 ];
 
 export const CUMULATIVE_STATS_KEYS = new Set([

@@ -7,7 +7,7 @@ final class FaultEvaluator {
     private var okCounts: [String: Int] = [:]
     private var activeFaults: [String: [String: Any]] = [:]
     private var timeline: [[String: Any]] = []
-    private let diskQueue = DispatchQueue(label: "com.modaxe.obd2monitor.faulthistory", qos: .utility)
+    private let diskQueue = DispatchQueue(label: "com.obd2scanner.app.faulthistory", qos: .utility)
 
     private var historyFileURL: URL? {
         FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first?

@@ -111,7 +111,7 @@ class OBD2Session:
         self.transport: Optional[BaseTransport] = None
         self.mode: str = "disconnected"
         self.address: str = ""
-        self.vehicle: str = "i20_turbo_dct"
+        self.vehicle: str = "generic"
         self._custom_profile: Optional[Dict[str, Any]] = None
         self.elm_version: str = ""
         self.protocol: str = ""
@@ -120,14 +120,6 @@ class OBD2Session:
         self.petrol_price_inr: float = 115.0
         self._rt = SessionRuntimeState()
         self.fault_evaluator = FaultEvaluator()
-
-    @property
-    def trip_km(self) -> float:
-        return self._rt.trip_km
-
-    @property
-    def trip_fuel_l(self) -> float:
-        return self._rt.trip_fuel_l
 
     def reset_trip(self) -> None:
         self._rt.trip_km = 0.0

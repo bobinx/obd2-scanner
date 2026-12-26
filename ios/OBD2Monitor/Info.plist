@@ -23,7 +23,7 @@
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>NSBluetoothAlwaysUsageDescription</key>
-	<string>Connect to your BLE OBD2 adapter (e.g. MODAXE OBDII) to read live vehicle telemetry and fault codes.</string>
+	<string>Connect to your BLE OBD2 adapter (e.g. ELM327 BLE) to read live vehicle telemetry and fault codes.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>
