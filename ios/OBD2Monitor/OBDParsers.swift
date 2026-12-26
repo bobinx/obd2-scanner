@@ -23,8 +23,17 @@ enum OBDParsers {
         0x02: (false, 0.1, 0.0, "count"),
         0x0A: (false, 0.122, 0.0, "mV"),
         0x0B: (false, 0.001, 0.0, "V"),
+        0x0E: (false, 0.001, 0.0, "A"),
+        0x10: (false, 1.0, 0.0, "ms"),
+        0x16: (false, 0.1, -40.0, "°C"),
+        0x20: (false, 0.00390625, 0.0, "ratio"),
+        0x24: (false, 1.0, 0.0, "count"),
+        0x3A: (false, 0.001, 0.0, "g"),
         0x81: (true, 1.0, 0.0, "count"),
         0x83: (true, 0.01, 0.0, "count"),
+        0x85: (true, 0.0000305, 0.0, "count"),
+        0x9C: (true, 0.01, 0.0, "°"),
+        0xFE: (true, 0.25, 0.0, "Pa"),
     ]
 
     private static func toS16(_ u16: Int) -> Int {

@@ -101,12 +101,31 @@ export function App() {
     try { localStorage.setItem("obd2_recording_v1", next ? "1" : "0"); } catch {}
     return next;
   });
+  const [hudPage, setHudPage] = useState("gauges");
   const [driveStoryModal, setDriveStoryModal] = useState(null);
 
   const activeKeys = useMemo(() => {
     if (recording) return null;
     if (isDesktopLg && mobileTab === "live") return null;
-    if (landscapeHudActive || (mobileTab === "live" && liveSubTab === "overview")) {
+    if (landscapeHudActive) {
+      if (hudPage === "pids") return null;
+      if (hudPage === "charts") {
+        const allChartKeys = Object.values(CHART_GROUPS).flatMap((g) => g.series.map((s) => s.key));
+        return Array.from(new Set([...allChartKeys, "baro_kpa", "maf_gps"]));
+      }
+      return [
+        "rpm",
+        "speed",
+        "map_kpa",
+        "baro_kpa",
+        "coolant_temp",
+        "intake_temp",
+        "maf_gps",
+        "ctrl_mod_v",
+        "battery_v",
+      ];
+    }
+    if (mobileTab === "live" && liveSubTab === "overview") {
       return [
         "rpm",
         "speed",
@@ -145,7 +164,7 @@ export function App() {
       ];
     }
     return ["rpm", "coolant_temp", "battery_v"];
-  }, [recording, isDesktopLg, landscapeHudActive, mobileTab, liveSubTab, customOpen, customKeys]);
+  }, [recording, isDesktopLg, landscapeHudActive, hudPage, mobileTab, liveSubTab, customOpen, customKeys]);
 
   const toastTimerRef = useRef(null);
   const petrolInputRef = useRef(null);
@@ -198,12 +217,24 @@ export function App() {
   const supportedSet = useMemo(() => new Set(obd.status.supported_pids || []), [obd.status.supported_pids]);
 
   const visiblePids = useMemo(() => {
-    return obd.pidCatalog.filter((p) => {
+    const filtered = obd.pidCatalog.filter((p) => {
       if (showUnsupported) return true;
       if (!obd.status.connected) return true;
       if (p.pid === "CALC" || p.pid === "ATRV") return p.key !== "boost_psi" || activeProfile.has_turbo;
       return supportedSet.has(p.pid) || obd.metrics[p.key] != null;
     });
+    // Deduplicate shared metric keys (e.g. 0124/0134 both emit o2_b1s1_wb_lambda),
+    // preferring a PID explicitly reported as supported by the ECU.
+    const byKey = new Map();
+    for (const p of filtered) {
+      const existing = byKey.get(p.key);
+      if (!existing) {
+        byKey.set(p.key, p);
+      } else if (obd.status.connected && !supportedSet.has(existing.pid) && supportedSet.has(p.pid)) {
+        byKey.set(p.key, p);
+      }
+    }
+    return Array.from(byKey.values());
   }, [obd.pidCatalog, showUnsupported, obd.status.connected, supportedSet, obd.metrics, activeProfile.has_turbo]);
 
   const redFlags = useMemo(() => {
@@ -382,8 +413,9 @@ export function App() {
           mobileTab={mobileTab}
           liveSubTab={liveSubTab}
           onSelectLiveSubTab={setLiveSubTab}
+          hudPage={hudPage}
+          onSelectHudPage={setHudPage}
           onExitLandscapeToGarage={() => { setLandscapeExit(true); setMobileTab("garage"); }}
-          onExitLandscapeToCharts={() => { setLandscapeExit(true); setMobileTab("live"); setLiveSubTab("charts"); }}
           onToggleTheme={() => setTheme((t) => (t === "light" ? "amoled" : "light"))}
           status={obd.status}
           activeProfile={activeProfile}

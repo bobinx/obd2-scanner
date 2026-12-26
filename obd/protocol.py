@@ -241,8 +241,17 @@ MODE06_UASID_TABLE: Dict[int, Tuple[bool, float, float, str]] = {
     0x02: (False, 0.1, 0.0, "count"),
     0x0A: (False, 0.122, 0.0, "mV"),
     0x0B: (False, 0.001, 0.0, "V"),
+    0x0E: (False, 0.001, 0.0, "A"),
+    0x10: (False, 1.0, 0.0, "ms"),
+    0x16: (False, 0.1, -40.0, "°C"),
+    0x20: (False, 0.00390625, 0.0, "ratio"),
+    0x24: (False, 1.0, 0.0, "count"),
+    0x3A: (False, 0.001, 0.0, "g"),
     0x81: (True, 1.0, 0.0, "count"),
     0x83: (True, 0.01, 0.0, "count"),
+    0x85: (True, 0.0000305, 0.0, "count"),
+    0x9C: (True, 0.01, 0.0, "°"),
+    0xFE: (True, 0.25, 0.0, "Pa"),
 }
 
 

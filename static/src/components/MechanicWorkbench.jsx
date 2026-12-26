@@ -117,7 +117,7 @@ export function MechanicWorkbench({
                       ? `min/max: ${formatPidValue(p.key, st.min)} / ${formatPidValue(p.key, st.max)}`
                       : "--";
                   return (
-                    <div key={p.key} className="bg-slatebg border border-borderc rounded-lg p-2.5">
+                    <div key={`${p.pid}-${p.key}`} className="bg-slatebg border border-borderc rounded-lg p-2.5">
                       <div className="flex justify-between items-baseline gap-2">
                         <div className="text-xs font-semibold text-slate-100">
                           {p.label} <span className="font-mono text-[10px] text-slate-400">{p.pid}</span>
@@ -165,7 +165,7 @@ export function MechanicWorkbench({
                         ? `${formatPidValue(p.key, st.min)} / ${formatPidValue(p.key, st.max)}`
                         : "--";
                     return (
-                      <tr key={p.key} className="hover:bg-slate-800/40 align-top">
+                      <tr key={`${p.pid}-${p.key}`} className="hover:bg-slate-800/40 align-top">
                         <td className="py-2 pr-3 text-slate-400 whitespace-nowrap">{p.pid}</td>
                         <td className="py-2 font-sans text-slate-200 pr-2">
                           <div>{p.label}</div>
@@ -221,12 +221,12 @@ export function MechanicWorkbench({
               {anomalies.map((a, idx) => {
                 const lvl = normalizeSeverity(a.level);
                 return (
-                  <div key={a.id || idx} className="px-2.5 py-1.5 rounded-lg bg-slatebg border border-borderc flex gap-2">
-                    <span className="text-slate-400">{a.ts}</span>
-                    <span className={lvl === "error" ? "text-rose-400" : lvl === "warn" ? "text-amber-400" : "text-sky-400"}>
+                  <div key={a.id || idx} className="px-2.5 py-1.5 rounded-lg bg-slatebg border border-borderc flex items-start gap-2">
+                    <span className="text-slate-400 whitespace-nowrap shrink-0">{a.ts}</span>
+                    <span className={`whitespace-nowrap shrink-0 ${lvl === "error" ? "text-rose-400" : lvl === "warn" ? "text-amber-400" : "text-sky-400"}`}>
                       [{lvl.toUpperCase()}]
                     </span>
-                    <span className="text-slate-200">{a.text}</span>
+                    <span className="text-slate-200 min-w-0">{a.text}</span>
                   </div>
                 );
               })}

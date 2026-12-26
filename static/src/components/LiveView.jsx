@@ -1,5 +1,6 @@
 import { SEVERITY_STYLES, normalizeSeverity } from "../domain/constants.js";
 import { BlockGauge } from "./BlockGauge.jsx";
+import { LandscapeHud } from "./LandscapeHud.jsx";
 import { LiveChartsPanel } from "./LiveChartsPanel.jsx";
 import { MechanicWorkbench } from "./MechanicWorkbench.jsx";
 
@@ -17,8 +18,9 @@ export function LiveView({
   mobileTab,
   liveSubTab,
   onSelectLiveSubTab,
+  hudPage = "gauges",
+  onSelectHudPage,
   onExitLandscapeToGarage,
-  onExitLandscapeToCharts,
   onToggleTheme,
   status,
   activeProfile,
@@ -61,7 +63,6 @@ export function LiveView({
   useEffect(() => {
     setConfirmAction(null);
   }, [status.connected, mobileTab, liveSubTab, isMobileLandscape]);
-  const isDemo = status.mode === "sim" || status.mode === "demo";
   const activeAlertCount = redFlags.length;
   const coolantMax = activeProfile.specs?.coolant_max || 103;
   const kpiCards = [
@@ -116,90 +117,32 @@ export function LiveView({
     setConfirmAction(null);
   };
 
+  if (isMobileLandscape) {
+    return (
+      <LandscapeHud
+        hudPage={hudPage}
+        onSelectHudPage={onSelectHudPage}
+        onExitToGarage={onExitLandscapeToGarage}
+        onToggleTheme={onToggleTheme}
+        theme={theme}
+        status={status}
+        activeProfile={activeProfile}
+        kpiCards={kpiCards}
+        metrics={metrics}
+        stats={stats}
+        history={history}
+        chartPaused={chartPaused}
+        visiblePids={visiblePids}
+        severityMap={severityMap}
+        activeAlertCount={activeAlertCount}
+      />
+    );
+  }
+
   return (
     <>
-      <div className={`${isMobileLandscape || mobileTab === "live" ? "block" : "hidden"} ${isMobileLandscape ? "space-y-2" : "space-y-3 md:space-y-4"}`}>
-        {isMobileLandscape && (
-          <div
-            role="region"
-            aria-label="Landscape status and quick actions"
-            className="flex items-center justify-between gap-2 bg-panel border border-borderc rounded-xl px-2.5 py-1"
-          >
-            <div className="flex items-center gap-1.5 min-w-0">
-              <span className="relative inline-flex w-2.5 h-2.5 flex-shrink-0">
-                {status.connected && (
-                  <span className="absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-50 animate-ping" />
-                )}
-                <span className={`relative inline-flex w-2.5 h-2.5 rounded-full ${status.connected ? "bg-emerald-500" : "bg-rose-500"}`} />
-              </span>
-              {status.connected ? (
-                <>
-                  <span
-                    className={`px-1.5 py-0.5 rounded text-[10px] font-semibold uppercase border flex-shrink-0 ${
-                      isDemo
-                        ? "bg-amber-950/70 border-amber-600/70 text-amber-200"
-                        : "bg-emerald-950/70 border-emerald-700/60 text-emerald-300"
-                    }`}
-                  >
-                    {isDemo ? "Demo" : status.mode.toUpperCase()}
-                  </span>
-                  <span className="px-1.5 py-0.5 rounded text-[10px] font-mono tabular-nums bg-sky-950/70 border border-sky-700/50 text-sky-300 whitespace-nowrap">
-                    {metrics.hz != null ? `${Math.round(metrics.hz)}Hz` : "--Hz"}
-                  </span>
-                </>
-              ) : (
-                <span className="text-[11px] text-slate-300 truncate">
-                  {activeProfile.name} · Disconnected
-                </span>
-              )}
-              {activeAlertCount > 0 && (
-                <span className="px-1.5 min-w-[18px] h-[18px] rounded-full bg-rose-600 text-white text-[10px] font-bold inline-flex items-center justify-center tabular-nums">
-                  {activeAlertCount}
-                  <span className="sr-only"> alerts</span>
-                </span>
-              )}
-            </div>
-            <div className="flex items-center gap-1 flex-shrink-0">
-              <button
-                type="button"
-                onClick={onExitLandscapeToGarage}
-                className="px-2.5 py-1 rounded-md text-[11px] font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 min-h-[28px]"
-              >
-                Garage
-              </button>
-              <button
-                type="button"
-                onClick={onExitLandscapeToCharts}
-                className="px-2.5 py-1 rounded-md text-[11px] font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 min-h-[28px]"
-              >
-                Charts
-              </button>
-              <button
-                type="button"
-                onClick={onToggleTheme}
-                title="Toggle theme"
-                aria-label="Toggle theme"
-                className="inline-flex items-center justify-center w-7 h-7 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700"
-              >
-                {theme === "light" ? (
-                  <svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="w-3.5 h-3.5">
-                    <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>
-                  </svg>
-                ) : (
-                  <svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="w-3.5 h-3.5">
-                    <circle cx="12" cy="12" r="4"/>
-                    <path d="M12 2v2"/><path d="M12 20v2"/>
-                    <path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/>
-                    <path d="M2 12h2"/><path d="M20 12h2"/>
-                    <path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/>
-                  </svg>
-                )}
-              </button>
-            </div>
-          </div>
-        )}
-
-        {!status.connected && !isMobileLandscape && (
+      <div className={`${mobileTab === "live" ? "block" : "hidden"} space-y-3 md:space-y-4`}>
+        {!status.connected && (
           <div className="bg-sky-950/50 border border-sky-700/60 rounded-xl p-2.5 md:p-3 flex items-center justify-between gap-2">
             <div className="text-xs text-sky-100 min-w-0">
               <span className="font-semibold text-white">{activeProfile.name}</span>
@@ -208,7 +151,7 @@ export function LiveView({
           </div>
         )}
 
-        <div role="tablist" aria-label="Live views" className={`${isMobileLandscape ? "hidden" : "lg:hidden"} grid grid-cols-3 gap-1 bg-panel border border-borderc rounded-xl p-1`}>
+        <div role="tablist" aria-label="Live views" className="lg:hidden grid grid-cols-3 gap-1 bg-panel border border-borderc rounded-xl p-1">
           {[
             { id: "overview", label: "Overview", badge: 0 },
             { id: "charts", label: "Charts", badge: 0 },
@@ -234,22 +177,22 @@ export function LiveView({
           ))}
         </div>
 
-        <div className={`${isMobileLandscape || liveSubTab === "overview" ? "block" : "hidden"} lg:block ${isMobileLandscape ? "space-y-2" : "space-y-3 md:space-y-4"}`}>
-          <div className={`grid ${isMobileLandscape ? "grid-cols-3 gap-2" : "grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-2.5 md:gap-3"}`}>
+        <div className={`${liveSubTab === "overview" ? "block" : "hidden"} lg:block space-y-3 md:space-y-4`}>
+          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-2.5 md:gap-3">
             {kpiCards.map((k) => {
               const val = metrics[k.key];
               const st = stats[k.key];
               const pct = val != null ? Math.max(0, Math.min(1, (val - k.min) / (k.max - k.min))) : 0;
               const valColor = val != null ? k.getValueColor(pct, val) : "text-slate-100";
               return (
-                <div key={k.key} className={`bg-panel border border-borderc rounded-xl ${isMobileLandscape ? "p-2" : "p-3"}`}>
-                  <div className={`${isMobileLandscape ? "text-[10px] leading-tight" : "text-[11px]"} text-slate-400`}>{k.label}</div>
-                  <div className={`${isMobileLandscape ? "text-lg leading-tight" : "text-xl md:text-2xl"} font-bold font-mono tabular-nums mt-0.5 ${valColor}`}>
+                <div key={k.key} className="bg-panel border border-borderc rounded-xl p-3">
+                  <div className="text-[11px] text-slate-400">{k.label}</div>
+                  <div className={`text-xl md:text-2xl font-bold font-mono tabular-nums mt-0.5 ${valColor}`}>
                     {val != null ? k.fmt(val) : "--"}
                     <span className="text-[11px] font-normal text-slate-400 ml-0.5">{k.unit}</span>
                   </div>
                   <BlockGauge value={val} min={k.min} max={k.max} segments={10} getColor={k.getColor} />
-                  <div className={`text-[10px] font-mono tabular-nums text-slate-400 ${isMobileLandscape ? "mt-0.5 leading-tight" : "mt-1"}`}>
+                  <div className="text-[10px] font-mono tabular-nums text-slate-400 mt-1">
                     {st ? `${k.fmt(st.min)} / ${k.fmt(st.max)}` : "-- / --"}
                   </div>
                 </div>
@@ -257,47 +200,7 @@ export function LiveView({
             })}
           </div>
 
-          {isMobileLandscape ? (
-            <div className="bg-panel border border-borderc rounded-xl px-3 py-1.5 flex items-center justify-between gap-3 text-xs font-mono tabular-nums overflow-hidden">
-              <div className="flex items-baseline gap-1 whitespace-nowrap">
-                <span className="font-bold text-emerald-400">
-                  {metrics.inst_kml != null ? metrics.inst_kml.toFixed(1) : "--"}
-                </span>
-                <span className="text-[10px] text-slate-400">km/L</span>
-              </div>
-              <span className="text-slate-600" aria-hidden="true">·</span>
-              <div className="flex items-baseline gap-1 whitespace-nowrap">
-                <span className="font-bold text-sky-400">
-                  {metrics.trip_km != null ? metrics.trip_km.toFixed(2) : "0.00"}
-                </span>
-                <span className="text-[10px] text-slate-400">km</span>
-              </div>
-              <span className="text-slate-600" aria-hidden="true">·</span>
-              <div className="flex items-baseline gap-1 whitespace-nowrap">
-                <span className="text-[10px] text-slate-400">₹</span>
-                <span className="font-bold text-slate-100">
-                  {metrics.trip_cost_inr != null ? metrics.trip_cost_inr.toFixed(2) : "0.00"}
-                </span>
-              </div>
-              <span className="text-slate-600" aria-hidden="true">·</span>
-              <div className="flex items-baseline gap-1 whitespace-nowrap">
-                <span className="text-[10px] text-slate-400">Fuel</span>
-                <span className={`font-bold ${
-                  metrics.fuel_level_pct == null
-                    ? "text-slate-400"
-                    : metrics.fuel_level_pct < 15
-                      ? "text-rose-400"
-                      : metrics.fuel_level_pct < 25
-                        ? "text-amber-400"
-                        : "text-emerald-400"
-                }`}>
-                  {metrics.fuel_level_pct != null ? `${Math.round(metrics.fuel_level_pct)}%` : "--"}
-                </span>
-              </div>
-            </div>
-          ) : (
-            <>
-              <div className="bg-panel border border-borderc rounded-xl p-3.5 space-y-3">
+          <div className="bg-panel border border-borderc rounded-xl p-3.5 space-y-3">
                 <div className={`grid gap-3 items-center ${metrics.fuel_level_pct != null ? "grid-cols-2 md:grid-cols-4" : "grid-cols-2 md:grid-cols-3"}`}>
                   <div>
                     <div className="text-[11px] text-slate-400">Fuel economy</div>
@@ -504,12 +407,10 @@ export function LiveView({
                   </div>
                 </div>
               )}
-            </>
-          )}
         </div>
       </div>
 
-      <div className={`${!isMobileLandscape && mobileTab === "live" ? "grid" : "hidden"} grid-cols-1 lg:grid-cols-12 gap-4 items-start`}>
+      <div className={`${mobileTab === "live" ? "grid" : "hidden"} grid-cols-1 lg:grid-cols-12 gap-4 items-start`}>
         <LiveChartsPanel
           liveSubTab={liveSubTab}
           history={history}

@@ -153,6 +153,36 @@ class TestMode06Parsing(unittest.TestCase):
         self.assertEqual((by_tid["0x06"]["status"], by_tid["0x06"]["passed"], by_tid["0x06"]["unit"]), ("unknown_uasid", None, None))
         self.assertEqual((by_tid["0x07"]["status"], by_tid["0x07"]["passed"]), ("fail", False))
 
+    def test_mode06_hyundai_i20_uasids(self):
+        # Verified ISO 15031-5 / SAE J1979 UASIDs captured from 2023 i20 Turbo DCT
+        # 0x0E (0.001 A): 569 in [200, 65535] -> 0.569 A PASS
+        rec_0e = [0x42, 0x8C, 0x0E, 0x02, 0x39, 0x00, 0xC8, 0xFF, 0xFF]
+        tests, errs = parse_mode06_can_payload(0x42, rec_0e[1:], ecu_id="7E8")
+        self.assertEqual(errs, [])
+        self.assertEqual((tests[0]["unit"], tests[0]["value"], tests[0]["status"]), ("A", 0.569, "pass"))
+
+        # 0x16 (0.1 C, offset -40): 8705 in [7950, 65535] -> 830.5 C PASS
+        rec_16 = [0x41, 0x81, 0x16, 0x22, 0x01, 0x1F, 0x0E, 0xFF, 0xFF]
+        tests, errs = parse_mode06_can_payload(0x41, rec_16[1:], ecu_id="7E8")
+        self.assertEqual(errs, [])
+        self.assertEqual((tests[0]["unit"], tests[0]["value"], tests[0]["min"], tests[0]["status"]), ("°C", 830.5, 755.0, "pass"))
+
+        # 0x10 (1 ms), 0x20 (ratio), 0x24 (count), 0x3A (g), 0x85 (signed count), 0x9C (signed deg), 0xFE (signed Pa)
+        t_10, _ = parse_mode06_can_payload(0x02, [0x05, 0x10, 0x00, 0x32, 0x00, 0x00, 0x05, 0xDC], ecu_id="7E8")
+        self.assertEqual((t_10[0]["unit"], t_10[0]["value"], t_10[0]["status"]), ("ms", 50.0, "pass"))
+        t_20, _ = parse_mode06_can_payload(0x21, [0x8E, 0x20, 0x01, 0x7E, 0x01, 0x00, 0xFF, 0xFF], ecu_id="7E8")
+        self.assertEqual((t_20[0]["unit"], t_20[0]["value"], t_20[0]["status"]), ("ratio", 1.492188, "pass"))
+        t_24, _ = parse_mode06_can_payload(0xA2, [0x0B, 0x24, 0x00, 0x03, 0x00, 0x00, 0xFF, 0xFF], ecu_id="7E8")
+        self.assertEqual((t_24[0]["unit"], t_24[0]["value"], t_24[0]["status"]), ("count", 3.0, "pass"))
+        t_3a, _ = parse_mode06_can_payload(0x02, [0x85, 0x3A, 0x02, 0x95, 0x00, 0x00, 0x0D, 0xAC], ecu_id="7E8")
+        self.assertEqual((t_3a[0]["unit"], t_3a[0]["value"], t_3a[0]["status"]), ("g", 0.661, "pass"))
+        t_85, _ = parse_mode06_can_payload(0x01, [0x9D, 0x85, 0xFF, 0xED, 0xF6, 0x65, 0x09, 0x9B], ecu_id="7E8")
+        self.assertEqual((t_85[0]["unit"], t_85[0]["value"], t_85[0]["status"]), ("count", -0.000579, "pass"))
+        t_9c, _ = parse_mode06_can_payload(0x35, [0x91, 0x9C, 0x09, 0x8A, 0x05, 0x3E, 0x0D, 0x0E], ecu_id="7E8")
+        self.assertEqual((t_9c[0]["unit"], t_9c[0]["value"], t_9c[0]["status"]), ("°", 24.42, "pass"))
+        t_fe, _ = parse_mode06_can_payload(0x3D, [0x88, 0xFE, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00], ecu_id="7E8")
+        self.assertEqual((t_fe[0]["unit"], t_fe[0]["value"], t_fe[0]["status"]), ("Pa", 0.0, "incomplete"))
+
     def test_mode06_mismatched_mid_reports_parse_error(self):
         # Record 1 (8 bytes after 46 01) + Record 2 with bogus OBDMID 0x99 instead of 0x01 (non-padding)
         payload = [0x01, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 0x02] + [0x99, 0x02, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 0x02]

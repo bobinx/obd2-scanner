@@ -59,6 +59,7 @@ export function LineChartCanvas({
   hasTurbo,
   pidCatalog = [],
   theme,
+  heightClass = "",
 }) {
   const canvasRef = useRef(null);
   const chartRef = useRef(null);
@@ -239,7 +240,7 @@ export function LineChartCanvas({
   }, [history, isCustom, chartGroup, selectedKeys, normalize, paused, hasTurbo, pidCatalog, theme]);
 
   return (
-    <div className={isCustom ? "h-56 md:h-60 w-full" : "h-52 md:h-56 w-full"}>
+    <div className={heightClass || (isCustom ? "h-56 md:h-60 w-full" : "h-52 md:h-56 w-full")}>
       <canvas ref={canvasRef} role="img" aria-label={isCustom ? "Custom compare chart" : `${label || "Telemetry"} chart`} />
     </div>
   );
