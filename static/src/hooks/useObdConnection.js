@@ -99,12 +99,10 @@ export function useObdConnection({
   };
 
   const connectSelected = () => {
-    if (!selectedDevice) return setErrorMsg("Select a Bluetooth device first.");
+    if (!selectedDevice) return setErrorMsg("Select an adapter first.");
     const { mode, address } = JSON.parse(selectedDevice);
     doConnect(buildConnectPayload({ mode, address, baudrate: 38400 }));
   };
-
-  const connectSim = () => doConnect(buildConnectPayload({ mode: "sim", address: "", baudrate: 38400 }));
 
   const disconnect = async () => {
     try {
@@ -281,7 +279,6 @@ export function useObdConnection({
     perfTimer: sock.perfTimer,
     scanDevices,
     connectSelected,
-    connectSim,
     disconnect,
     readDTCs,
     clearDTCs,

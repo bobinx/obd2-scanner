@@ -9,7 +9,6 @@ export function LiveView({
   liveSubTab,
   onSelectLiveSubTab,
   status,
-  connecting,
   activeProfile,
   metrics,
   stats,
@@ -40,7 +39,6 @@ export function LiveView({
   onRawCmdChange,
   onSendRaw,
   onGoToGarage,
-  onConnectSim,
   onResetTrip,
   onResetPerfRun,
 }) {
@@ -90,23 +88,15 @@ export function LiveView({
           <div className="bg-sky-950/50 border border-sky-700/60 rounded-xl p-2.5 md:p-3 flex flex-wrap items-center justify-between gap-2">
             <div className="text-xs text-sky-100 min-w-0">
               <span className="font-semibold text-white">{activeProfile.name}</span>
-              <span className="text-sky-200/80"> · Connect Adapter / Try Demo</span>
+              <span className="text-sky-200/80"> · Not connected</span>
             </div>
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex items-center gap-2 shrink-0 lg:hidden">
               <button
                 type="button"
                 onClick={onGoToGarage}
-                className="lg:hidden bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-100 text-xs font-semibold px-3 py-1.5 rounded-lg min-h-[34px]"
+                className="bg-sky-700 hover:bg-sky-600 text-white text-xs font-semibold px-3 py-1.5 rounded-lg min-h-[34px]"
               >
                 Connect Adapter
-              </button>
-              <button
-                type="button"
-                onClick={onConnectSim}
-                disabled={connecting}
-                className="bg-sky-700 hover:bg-sky-600 text-white text-xs font-semibold px-3 py-1.5 rounded-lg min-h-[34px] disabled:opacity-40"
-              >
-                Try Demo
               </button>
             </div>
           </div>

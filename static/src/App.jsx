@@ -328,7 +328,6 @@ export function App() {
           onScanDevices={obd.scanDevices}
           onConnectSelected={obd.connectSelected}
           onDisconnect={obd.disconnect}
-          onConnectSim={obd.connectSim}
           onTestAdapter={obd.testAdapter}
           onCloseAdapterTest={() => obd.setAdapterTest({ running: false, results: null, error: null })}
           onResetPeaks={obd.resetPeaks}
@@ -342,7 +341,6 @@ export function App() {
           liveSubTab={liveSubTab}
           onSelectLiveSubTab={setLiveSubTab}
           status={obd.status}
-          connecting={obd.connecting}
           activeProfile={activeProfile}
           metrics={obd.metrics}
           stats={obd.stats}
@@ -373,7 +371,6 @@ export function App() {
           onRawCmdChange={obd.setRawCmd}
           onSendRaw={obd.sendRaw}
           onGoToGarage={() => setMobileTab("garage")}
-          onConnectSim={obd.connectSim}
           onResetTrip={obd.resetTrip}
           onResetPerfRun={obd.resetPerfRun}
         />

@@ -20,14 +20,12 @@ export function GaragePanel({
   onScanDevices,
   onConnectSelected,
   onDisconnect,
-  onConnectSim,
   onTestAdapter,
   onCloseAdapterTest,
   onResetPeaks,
   onPetrolPriceChange,
   onUpdatePetrolPrice,
 }) {
-  const isNativeIOS = Boolean(window.webkit?.messageHandlers?.obdBridge);
   const sp = activeProfile.specs;
 
   return (
@@ -168,6 +166,7 @@ export function GaragePanel({
                   {d.name} [{d.mode.toUpperCase()}{d.rssi != null ? ` ${d.rssi} dBm` : ""}{d.likely_obd ? ", OBD" : ""}]
                 </option>
               ))}
+              <option value='{"mode":"sim","address":""}'>Demo Adapter [SIM]</option>
             </select>
             <button
               onClick={onScanDevices}
@@ -212,19 +211,6 @@ export function GaragePanel({
                 </button>
               </>
             )}
-            {!isNativeIOS && (
-              <button
-                onClick={onConnectSim}
-                disabled={connecting}
-                className={`border rounded-lg px-3.5 py-2 text-sm min-h-[42px] whitespace-nowrap disabled:opacity-40 ${
-                  status.connected && status.mode === "sim"
-                    ? "bg-emerald-950/70 border-emerald-600/70 text-emerald-200"
-                    : "bg-slate-800/70 hover:bg-slate-700 border-slate-700 text-slate-200"
-                }`}
-              >
-                {status.connected && status.mode === "sim" ? "Demo (ON)" : "Demo"}
-              </button>
-            )}
           </div>
         </div>
 
@@ -244,19 +230,6 @@ export function GaragePanel({
               className="bg-sky-700 hover:bg-sky-600 text-white font-semibold rounded-lg px-4 py-2 text-sm min-h-[38px] whitespace-nowrap disabled:opacity-40"
             >
               {connecting ? "Connecting..." : "Connect"}
-            </button>
-          )}
-          {!isNativeIOS && (
-            <button
-              onClick={onConnectSim}
-              disabled={connecting}
-              className={`border rounded-lg px-3 py-2 text-sm min-h-[38px] whitespace-nowrap disabled:opacity-40 ${
-                status.connected && status.mode === "sim"
-                  ? "bg-emerald-950/70 border-emerald-600/70 text-emerald-200"
-                  : "bg-slate-800/70 hover:bg-slate-700 border-slate-700 text-slate-200"
-              }`}
-            >
-              {status.connected && status.mode === "sim" ? "Demo (ON)" : "Demo"}
             </button>
           )}
           {status.connected && (
