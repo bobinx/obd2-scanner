@@ -1,6 +1,6 @@
 import { useObdSocket } from "./useObdSocket.js";
 
-const { useState, useEffect } = React;
+const { useState, useEffect, useRef } = React;
 
 export function useObdConnection({
   vehicle,
@@ -27,10 +27,14 @@ export function useObdConnection({
   const [scanning, setScanning] = useState(false);
   const [scanNote, setScanNote] = useState("");
   const [connecting, setConnecting] = useState(false);
-  const [rawCmd, setRawCmd] = useState("ATRV");
+  const [rawCmd, setRawCmd] = useState("");
   const [rawLog, setRawLog] = useState([]);
+  const [consoleError, setConsoleError] = useState("");
+  const [loadingDtcs, setLoadingDtcs] = useState(false);
   const [mode06Data, setMode06Data] = useState(null);
   const [loadingMode06, setLoadingMode06] = useState(false);
+  const loadingDtcsRef = useRef(false);
+  const loadingMode06Ref = useRef(false);
   const [adapterTest, setAdapterTest] = useState({ running: false, results: null, error: null });
 
   const scanDevices = async () => {
@@ -85,6 +89,7 @@ export function useObdConnection({
       sock.setHistory({ labels: [] });
       sock.setAnomalies([]);
       sock.anomalyCooldownRef.current = {};
+      setConsoleError("");
       setMode06Data(null);
       sock.setBackendAlerts([]);
       sock.resetDriveScoreState();
@@ -134,6 +139,7 @@ export function useObdConnection({
       sock.setStatus(data);
       sock.setMetrics({});
       sock.setDtcData(null);
+      setConsoleError("");
       setMode06Data(null);
       sock.setBackendAlerts([]);
     } catch (e) {
@@ -142,14 +148,22 @@ export function useObdConnection({
   };
 
   const readDTCs = async () => {
+    if (loadingDtcsRef.current) return false;
+    loadingDtcsRef.current = true;
     setErrorMsg("");
+    setLoadingDtcs(true);
     try {
       const res = await fetch("/api/dtcs");
       const d = await res.json();
       if (!res.ok) throw new Error(d.detail || "Failed to read DTCs");
       sock.applyDtcSnapshot(d, vehicle);
+      return true;
     } catch (e) {
       setErrorMsg(e.message);
+      return false;
+    } finally {
+      loadingDtcsRef.current = false;
+      setLoadingDtcs(false);
     }
   };
 
@@ -166,30 +180,52 @@ export function useObdConnection({
     }
   };
 
-  const readMode06 = async () => {
-    setErrorMsg("");
+  const readMode06 = async ({ preserveError = false } = {}) => {
+    if (loadingMode06Ref.current) return false;
+    loadingMode06Ref.current = true;
+    if (!preserveError) setErrorMsg("");
     setLoadingMode06(true);
     try {
       const res = await fetch("/api/mode06");
       const d = await res.json();
       if (!res.ok) throw new Error(d.detail || "Failed to read Mode 06 tests");
       setMode06Data(d);
+      return true;
     } catch (e) {
-      setErrorMsg(e.message);
+      setErrorMsg((prev) => (preserveError && prev ? `${prev} · ${e.message}` : e.message));
+      return false;
     } finally {
+      loadingMode06Ref.current = false;
       setLoadingMode06(false);
     }
   };
 
+  const scanAll = async () => {
+    if (loadingDtcsRef.current || loadingMode06Ref.current) return;
+    const dtcOk = await readDTCs();
+    await readMode06({ preserveError: !dtcOk });
+  };
+
+  const clearAnomalies = () => {
+    sock.setAnomalies([]);
+    sock.anomalyCooldownRef.current = {};
+  };
+
+  const clearRawLog = () => {
+    setRawLog([]);
+    setConsoleError("");
+  };
+
   const sendRaw = async (cmdToSend) => {
-    const cmd = (cmdToSend || rawCmd).trim().toUpperCase();
+    const cmd = (cmdToSend ?? rawCmd).trim().toUpperCase();
     if (!cmd) return;
     const safeAT = new Set(["ATRV", "ATDP", "ATDPN", "ATI", "AT@1", "AT@2"]);
     const safeHex = /^(03|07|0A|(01|02|03|06|07|09|0A|21|22)[0-9A-F]{2,8})$/.test(cmd);
     if (!safeAT.has(cmd) && !safeHex) {
-      setErrorMsg("Console is strict read-only. Allowed: modes 01/02/03/06/07/09/0A/21/22 or read-only AT info (ATRV, ATDP, ATI).");
+      setConsoleError("Console is strict read-only. Allowed: modes 01/02/03/06/07/09/0A/21/22 or read-only AT info (ATRV, ATDP, ATI).");
       return;
     }
+    setConsoleError("");
     try {
       const res = await fetch("/api/raw", {
         method: "POST",
@@ -290,9 +326,14 @@ export function useObdConnection({
     rawCmd,
     setRawCmd,
     rawLog,
+    consoleError,
+    setConsoleError,
+    clearAnomalies,
+    clearRawLog,
     petrolPrice: sock.petrolPrice,
     setPetrolPrice: sock.setPetrolPrice,
     confirmedPetrolPrice: sock.confirmedPetrolPrice,
+    loadingDtcs,
     mode06Data,
     loadingMode06,
     backendAlerts: sock.backendAlerts,
@@ -306,6 +347,7 @@ export function useObdConnection({
     readDTCs,
     clearDTCs,
     readMode06,
+    scanAll,
     sendRaw,
     testAdapter,
     updatePetrolPrice,

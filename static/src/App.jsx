@@ -194,11 +194,6 @@ export function App() {
     onError: setErrorMsg,
   });
 
-  const lockEcuWrite = () => {
-    setEcuWriteUnlocked(false);
-    showToast("ECU Write hidden");
-  };
-
   const activeProfile = mergedProfiles[vehicle] || { name: vehicle, has_turbo: true };
   const supportedSet = useMemo(() => new Set(obd.status.supported_pids || []), [obd.status.supported_pids]);
 
@@ -222,6 +217,7 @@ export function App() {
   }, [obd.backendAlerts, obd.dtcData, activeProfile]);
 
   const severityMap = useMemo(() => buildSeverityMap(redFlags), [redFlags]);
+  const alertBadgeCount = redFlags.length;
 
   const passportVisible = !landscapeHudActive && mobileTab === "passport";
   const healthPassport = useMemo(
@@ -251,7 +247,7 @@ export function App() {
     const updated = customCars.filter((c) => c.id !== id);
     setCustomCars(updated);
     saveCustomCars(updated);
-    if (vehicle === id) setVehicle(Object.keys(obd.profiles)[0] || "generic");
+    if (vehicle === id) setVehicle("generic");
     showToast("Custom car removed");
   };
 
@@ -298,45 +294,14 @@ export function App() {
         activeProfile={activeProfile}
         metrics={obd.metrics}
         theme={theme}
+        activeTab={mobileTab}
+        onSelectTab={setMobileTab}
+        alertCount={alertBadgeCount}
         onToggleTheme={() => setTheme((t) => (t === "light" ? "amoled" : "light"))}
         onShareSnapshot={shareSnapshot}
       />
 
-      <main className={`px-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] lg:px-0 ${landscapeHudActive ? "pt-[max(0.5rem,env(safe-area-inset-top))] pb-[max(0.5rem,env(safe-area-inset-bottom))]" : "pb-[calc(5.25rem+env(safe-area-inset-bottom))]"} lg:pb-6 space-y-3 md:space-y-4`}>
-        <nav
-          aria-label="Primary sections"
-          role="tablist"
-          className="hidden lg:flex items-center gap-1 bg-panel border border-borderc rounded-xl p-1"
-        >
-          {[
-            { id: "live", label: "Live", badge: redFlags.length + obd.anomalies.length },
-            { id: "passport", label: "Passport", badge: 0 },
-            { id: "trips", label: "Trips", badge: 0 },
-            { id: "garage", label: "Garage", badge: 0 },
-          ].map((tab) => {
-            const active = mobileTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                role="tab"
-                aria-selected={active}
-                onClick={() => setMobileTab(tab.id)}
-                className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold transition ${
-                  active
-                    ? "bg-sky-700 text-white"
-                    : "text-slate-400 hover:text-slate-200 hover:bg-slate-800/60"
-                }`}
-              >
-                <span>{tab.label}</span>
-                {tab.badge > 0 && (
-                  <span className="px-1.5 min-w-[18px] h-[18px] rounded-full bg-rose-600 text-white text-[10px] font-bold inline-flex items-center justify-center">
-                    {tab.badge}
-                  </span>
-                )}
-              </button>
-            );
-          })}
-        </nav>
+      <main className={`px-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] lg:px-0 ${landscapeHudActive ? "!mt-0 pt-[max(0.5rem,env(safe-area-inset-top))] pb-[max(0.5rem,env(safe-area-inset-bottom))]" : "pb-[calc(5.25rem+env(safe-area-inset-bottom))]"} lg:pb-6 space-y-3 md:space-y-4`}>
         {errorMsg && (
           <div role="alert" className="bg-rose-950/60 border border-rose-700/60 text-rose-200 px-3 py-2 rounded-xl text-xs md:text-sm flex justify-between items-start gap-2">
             <span className="min-w-0 break-words">{errorMsg}</span>
@@ -364,13 +329,13 @@ export function App() {
               <div className="flex items-center gap-1.5 flex-shrink-0">
                 <button
                   onClick={() => { setMobileTab("live"); setLiveSubTab("mechanic"); setRightTab("anomalies"); }}
-                  className="px-2.5 py-1 rounded-md bg-rose-900/80 hover:bg-rose-800 border border-rose-600/70 text-[11px] font-medium"
+                  className="px-2.5 py-1.5 rounded-md bg-rose-900/80 hover:bg-rose-800 border border-rose-600/70 text-[11px] font-medium min-h-[36px]"
                 >
                   Debug Alerts
                 </button>
                 <button
                   onClick={() => setMobileTab("passport")}
-                  className="px-2.5 py-1 rounded-md bg-rose-900/80 hover:bg-rose-800 border border-rose-600/70 text-[11px] font-medium"
+                  className="px-2.5 py-1.5 rounded-md bg-rose-900/80 hover:bg-rose-800 border border-rose-600/70 text-[11px] font-medium min-h-[36px]"
                 >
                   Passport
                 </button>
@@ -448,8 +413,11 @@ export function App() {
           severityMap={severityMap}
           rawCmd={obd.rawCmd}
           rawLog={obd.rawLog}
-          onRawCmdChange={obd.setRawCmd}
+          consoleError={obd.consoleError}
+          onRawCmdChange={(val) => { obd.setRawCmd(val); obd.setConsoleError(""); }}
           onSendRaw={obd.sendRaw}
+          onClearAnomalies={obd.clearAnomalies}
+          onClearRawLog={obd.clearRawLog}
           onResetTrip={obd.resetTrip}
           onResetPeaks={obd.resetPeaks}
           onResetPerfRun={obd.resetPerfRun}
@@ -463,8 +431,10 @@ export function App() {
           dtcData={obd.dtcData}
           dtcHistory={obd.dtcHistory}
           mode06Data={obd.mode06Data}
+          loadingDtcs={obd.loadingDtcs}
           loadingMode06={obd.loadingMode06}
           onShareSnapshot={shareSnapshot}
+          onScanAll={obd.scanAll}
           onReadDTCs={obd.readDTCs}
           onReadMode06={obd.readMode06}
         />
@@ -490,7 +460,6 @@ export function App() {
           isMobileLandscape={landscapeHudActive}
           mobileTab={mobileTab}
           onClearDTCs={obd.clearDTCs}
-          onLock={lockEcuWrite}
           onError={setErrorMsg}
         />
       </main>
@@ -511,7 +480,7 @@ export function App() {
       <MobileTabBar
         isMobileLandscape={landscapeHudActive}
         mobileTab={mobileTab}
-        badgeCount={redFlags.length + obd.anomalies.length}
+        badgeCount={alertBadgeCount}
         onSelectTab={setMobileTab}
       />
 

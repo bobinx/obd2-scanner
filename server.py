@@ -178,12 +178,16 @@ async def _poll_loop() -> None:
 
 @app.get("/")
 async def index() -> FileResponse:
-    return FileResponse(STATIC_DIR / "index.html")
+    return FileResponse(STATIC_DIR / "index.html", headers={"Cache-Control": "no-cache"})
 
 
 @app.get("/app.bundle.js")
 async def app_bundle() -> FileResponse:
-    return FileResponse(STATIC_DIR / "app.bundle.js", media_type="application/javascript")
+    return FileResponse(
+        STATIC_DIR / "app.bundle.js",
+        media_type="application/javascript",
+        headers={"Cache-Control": "no-cache"},
+    )
 
 
 @app.get("/api/vehicles")

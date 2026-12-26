@@ -17,6 +17,9 @@ export function evaluateHealthPassport({ status, metrics, dtcData, mode06Data, p
   const trimLim = sp.fuel_trim_warn_pct ?? 10;
   const coolantMax = sp.coolant_max ?? 102;
   const coolantMin = sp.coolant_normal_min ?? 75;
+  // Match the coolant warm-up rule so OL-Cold & <350 °C catalyst emit WARMING during cold starts
+  // instead of CAUTION, while a stuck-open thermostat after 7+ min still triggers CAUTION.
+  const isWarmingUp = metrics?.run_time_s != null && metrics.run_time_s <= 420;
 
   // Group 1: Tamper & Faults
   const tamperFaultChecks = [];
@@ -96,10 +99,11 @@ export function evaluateHealthPassport({ status, metrics, dtcData, mode06Data, p
       detail: `Mode 06 not supported by this ECU${mode06Data.nrc ? ` (NRC ${mode06Data.nrc})` : ""}.`,
     });
   } else if (m6Tests.length > 0) {
+    const m6Other = m6Tests.length - m6Passed.length - m6Failed.length;
     tamperFaultChecks.push({
       label: "Mode 06 Component Tests",
       status: "PASS",
-      detail: `${m6Passed.length} passed, 0 failed across ${m6Tests.length} test(s).`,
+      detail: `${m6Passed.length} passed, 0 failed across ${m6Tests.length} test(s)${m6Other > 0 ? `, ${m6Other} without limits/incomplete` : ""}.`,
     });
   } else {
     tamperFaultChecks.push({
@@ -144,18 +148,40 @@ export function evaluateHealthPassport({ status, metrics, dtcData, mode06Data, p
       status: "CAUTION",
       detail: "Waiting for 0103 fuel system status.",
     });
-  } else if (isClosedLoopFuel(metrics)) {
-    emissionsChecks.push({
-      label: "Closed-Loop Fuel (0103)",
-      status: "PASS",
-      detail: `${metrics.fuel_status}.`,
-    });
   } else {
-    emissionsChecks.push({
-      label: "Closed-Loop Fuel (0103)",
-      status: "CAUTION",
-      detail: `${metrics.fuel_status}. Warm engine to operating temp for closed-loop control.`,
-    });
+    const FUEL_STATUS_LABELS = {
+      cl: "Closed loop (O2 feedback active).",
+      ol: "Open loop (cold / warming).",
+      "ol-cold": "Open loop (cold / warming).",
+      "ol-drive": "Open loop (acceleration / fuel cut).",
+      "cl-fault": "Closed loop (sensor fault).",
+      "ol-fault": "Open loop (system fault).",
+    };
+    const rawFuel = String(metrics.fuel_status).trim();
+    const fuelKey = rawFuel.toLowerCase();
+    const fuelDecoded = FUEL_STATUS_LABELS[fuelKey];
+    if (fuelKey === "cl-fault") {
+      emissionsChecks.push({
+        label: "Closed-Loop Fuel (0103)",
+        status: "CAUTION",
+        detail: fuelDecoded,
+      });
+    } else if (isClosedLoopFuel(metrics)) {
+      emissionsChecks.push({
+        label: "Closed-Loop Fuel (0103)",
+        status: "PASS",
+        detail: fuelDecoded || `${rawFuel}.`,
+      });
+    } else {
+      const isColdOpenLoop = fuelKey === "ol" || fuelKey === "ol-cold";
+      emissionsChecks.push({
+        label: "Closed-Loop Fuel (0103)",
+        status: isColdOpenLoop && isWarmingUp ? "WARMING" : "CAUTION",
+        detail: fuelDecoded
+          ? (isColdOpenLoop ? `${fuelDecoded} Warm engine to operating temp for closed-loop control.` : fuelDecoded)
+          : `${rawFuel}. Warm engine to operating temp for closed-loop control.`,
+      });
+    }
   }
 
   const catT = metrics?.cat_temp_b1s1;
@@ -174,7 +200,7 @@ export function evaluateHealthPassport({ status, metrics, dtcData, mode06Data, p
   } else if (catT < 350) {
     emissionsChecks.push({
       label: "Catalyst Temp (013C)",
-      status: "CAUTION",
+      status: isWarmingUp ? "WARMING" : "CAUTION",
       detail: `${Math.round(catT)} °C, below light-off (≥350 °C).`,
     });
   } else {
@@ -298,11 +324,17 @@ export function evaluateHealthPassport({ status, metrics, dtcData, mode06Data, p
       status: "CAUTION",
       detail: `${Math.round(coolant)} °C after 7+ min, slow warm-up (thermostat may be stuck open).`,
     });
+  } else if (coolant < coolantMin && isWarmingUp) {
+    electricalThermalChecks.push({
+      label: "Coolant Temp (0105)",
+      status: "WARMING",
+      detail: `${Math.round(coolant)} °C, warming up (normal ≥${coolantMin} °C).`,
+    });
   } else if (coolant < coolantMin) {
     electricalThermalChecks.push({
       label: "Coolant Temp (0105)",
       status: "CAUTION",
-      detail: `${Math.round(coolant)} °C, warming up (normal ≥${coolantMin} °C).`,
+      detail: `${Math.round(coolant)} °C, below normal operating range (≥${coolantMin} °C).`,
     });
   } else {
     electricalThermalChecks.push({
@@ -320,7 +352,8 @@ export function evaluateHealthPassport({ status, metrics, dtcData, mode06Data, p
   const checks = groups.flatMap((g) => g.checks);
 
   const hasRed = checks.some((c) => c.status === "RED FLAG");
-  const hasCaution = checks.some((c) => c.status === "CAUTION");
+  const cautionCount = checks.filter((c) => c.status === "CAUTION").length;
+  const hasWarming = checks.some((c) => c.status === "WARMING");
   if (hasRed) {
     return {
       verdict: "RED FLAG",
@@ -330,11 +363,20 @@ export function evaluateHealthPassport({ status, metrics, dtcData, mode06Data, p
       checks,
     };
   }
-  if (hasCaution) {
+  if (cautionCount > 0) {
     return {
       verdict: "CAUTION",
       badgeCls: "bg-amber-950/80 border-amber-600 text-amber-200",
-      summary: "Some checks need attention or a scan.",
+      summary: `${cautionCount} check(s) need attention or a scan.`,
+      groups,
+      checks,
+    };
+  }
+  if (hasWarming) {
+    return {
+      verdict: "WARMING",
+      badgeCls: "bg-sky-900/60 border-sky-600/70 text-sky-200",
+      summary: "Engine still warming up; no faults found.",
       groups,
       checks,
     };

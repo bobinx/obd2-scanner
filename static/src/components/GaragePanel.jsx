@@ -1,3 +1,5 @@
+const { useState, useEffect } = React;
+
 export function GaragePanel({
   isMobileLandscape,
   mobileTab,
@@ -30,17 +32,42 @@ export function GaragePanel({
   onPetrolPriceChange,
   onUpdatePetrolPrice,
 }) {
+  const [confirmDeleteCarId, setConfirmDeleteCarId] = useState(null);
+
+  useEffect(() => {
+    setConfirmDeleteCarId(null);
+  }, [vehicle, status.connected]);
+
   const sp = activeProfile.specs;
+  const setupLabel = sp
+    ? (sp.aspiration && sp.aspiration === sp.injection
+        ? (sp.aspiration === "Auto" ? "Auto-detect" : sp.aspiration)
+        : [sp.aspiration, sp.injection].filter(Boolean).join(" "))
+    : "";
+  const dispLabel = activeProfile.displacement_l == null
+    ? ""
+    : (() => {
+        const dispVal = Number(activeProfile.displacement_l);
+        return Number.isFinite(dispVal) ? `${dispVal.toFixed(1)}L` : `${activeProfile.displacement_l}L`;
+      })();
+  const matchedDevice = status.address
+    ? devices.find((d) => d.mode === status.mode && d.address === status.address)
+      || devices.find((d) => d.address === status.address)
+    : null;
+  const activeAdapterLabel = status.mode === "sim" || status.mode === "demo"
+    ? "Demo Adapter [SIM]"
+    : (matchedDevice?.name || status.address || "Connected adapter");
+  const connectDisabled = !selectedDevice || scanning || connecting;
 
   return (
     <section
       aria-label="Garage and adapter setup"
       className={`${!isMobileLandscape && mobileTab === "garage" ? "block" : "hidden"} space-y-3 lg:bg-panel lg:border lg:border-borderc lg:rounded-xl lg:p-3.5`}
     >
-      <div className="space-y-3 lg:space-y-0 lg:grid lg:grid-cols-[minmax(220px,280px)_1fr_auto] lg:gap-3 lg:items-end">
+      <div className="space-y-3 lg:space-y-0 lg:grid lg:grid-cols-[minmax(260px,340px)_1fr_auto] lg:gap-3 lg:items-start">
         {/* Vehicle Card */}
         <div className="bg-panel border border-borderc rounded-xl p-3.5 lg:bg-transparent lg:border-0 lg:rounded-none lg:p-0 space-y-2">
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center justify-between gap-2 lg:min-h-[34px]">
             <label htmlFor="vehicle-select" className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
               Vehicle
             </label>
@@ -49,29 +76,53 @@ export function GaragePanel({
                 type="button"
                 onClick={onOpenAddCar}
                 disabled={status.connected || connecting}
-                className="text-[11px] font-medium text-sky-300 hover:text-sky-200 px-2 py-0.5 rounded border border-sky-800/70 bg-sky-950/50 disabled:opacity-40"
+                className="text-[11px] font-medium text-sky-300 hover:text-sky-200 min-h-[34px] px-2.5 rounded border border-sky-800/70 bg-sky-950/50 disabled:opacity-40"
               >
                 + Add
               </button>
               {allProfiles[vehicle]?.isCustom && (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => onOpenEditCar(allProfiles[vehicle].customData)}
-                    disabled={status.connected || connecting}
-                    className="text-[11px] text-slate-300 hover:text-white px-2 py-0.5 rounded border border-slate-700 disabled:opacity-40"
-                  >
-                    Edit
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onDeleteCustomCar(vehicle)}
-                    disabled={status.connected || connecting}
-                    className="text-[11px] text-rose-300 hover:text-rose-200 px-2 py-0.5 rounded border border-rose-800/70 disabled:opacity-40"
-                  >
-                    Delete
-                  </button>
-                </>
+                confirmDeleteCarId === vehicle ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setConfirmDeleteCarId(null);
+                        onDeleteCustomCar(vehicle);
+                      }}
+                      disabled={status.connected || connecting}
+                      className="text-[11px] font-semibold text-white bg-rose-600 hover:bg-rose-500 min-h-[34px] px-2.5 rounded disabled:opacity-40"
+                    >
+                      Confirm
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDeleteCarId(null)}
+                      disabled={status.connected || connecting}
+                      className="text-[11px] text-slate-300 hover:text-white min-h-[34px] px-2.5 rounded border border-slate-700 disabled:opacity-40"
+                    >
+                      Cancel
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => onOpenEditCar(allProfiles[vehicle].customData)}
+                      disabled={status.connected || connecting}
+                      className="text-[11px] text-slate-300 hover:text-white min-h-[34px] px-2.5 rounded border border-slate-700 disabled:opacity-40"
+                    >
+                      Edit
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDeleteCarId(vehicle)}
+                      disabled={status.connected || connecting}
+                      className="text-[11px] text-rose-300 hover:text-rose-200 min-h-[34px] px-2.5 rounded border border-rose-800/70 disabled:opacity-40"
+                    >
+                      Delete
+                    </button>
+                  </>
+                )
               )}
             </div>
           </div>
@@ -81,7 +132,7 @@ export function GaragePanel({
             value={vehicle}
             disabled={status.connected || connecting}
             onChange={(e) => onSelectVehicle(e.target.value)}
-            className="bg-slatebg border border-slate-700 rounded-lg px-3 py-2 text-base sm:text-sm text-slate-100 w-full disabled:opacity-60 min-h-[42px] lg:min-h-[38px]"
+            className="bg-slatebg border border-slate-700 rounded-lg px-3 py-2 text-base sm:text-sm text-slate-100 w-full disabled:opacity-60 min-h-[42px] lg:h-[38px] lg:min-h-[38px]"
           >
             {Object.keys(allProfiles).length > 0 ? (
               Object.values(allProfiles).map((p) => (
@@ -93,7 +144,7 @@ export function GaragePanel({
               <>
                 <option value="i20_turbo_dct">i20 Turbo DCT (1.0L T-GDi)</option>
                 <option value="alto800">Alto 800 (0.8L F8D)</option>
-                <option value="generic">Generic OBD2 (Auto-Discover)</option>
+                <option value="generic">Generic OBD2 (Auto)</option>
               </>
             )}
           </select>
@@ -101,8 +152,8 @@ export function GaragePanel({
           {sp && (
             <div className="lg:hidden grid grid-cols-2 gap-x-4 gap-y-1 pt-1 text-xs">
               {[
-                { k: "Engine", v: `${sp.cylinders}-cyl · ${activeProfile.displacement_l}L` },
-                { k: "Setup", v: `${sp.aspiration} ${sp.injection}` },
+                { k: "Engine", v: [`${sp.cylinders}-cyl`, dispLabel].filter(Boolean).join(" · ") },
+                { k: "Setup", v: setupLabel },
                 { k: "Idle", v: `${sp.idle_rpm_min}–${sp.idle_rpm_max} rpm` },
                 { k: "Coolant", v: `≤${sp.coolant_max}°C` },
                 { k: "IAT warn", v: `>${sp.iat_warn_c}°C` },
@@ -146,13 +197,13 @@ export function GaragePanel({
 
         {/* Adapter & Connection Card */}
         <div className="bg-panel border border-borderc rounded-xl p-3.5 lg:bg-transparent lg:border-0 lg:rounded-none lg:p-0 space-y-2.5 lg:space-y-2">
-          <div className="flex items-center justify-between lg:justify-start gap-2">
+          <div className="flex items-center justify-between lg:justify-start gap-2 lg:min-h-[34px]">
             <label htmlFor="adapter-select" className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
               Adapter
             </label>
             {(scanning || devices.length > 0) && (
               <span className="text-[11px] text-slate-400 font-mono">
-                {scanning ? "Searching..." : `${devices.length} found`}
+                {scanning ? "· Scanning…" : `· ${devices.length} found`}
               </span>
             )}
           </div>
@@ -160,11 +211,15 @@ export function GaragePanel({
           <div className="flex gap-2 items-center">
             <select
               id="adapter-select"
-              value={selectedDevice}
+              value={status.connected ? "__active__" : selectedDevice}
+              disabled={status.connected || connecting}
               onChange={(e) => onSelectDevice(e.target.value)}
-              className="bg-slatebg border border-slate-700 rounded-lg px-3 py-2 text-base sm:text-sm text-slate-100 flex-1 min-w-0 min-h-[42px] lg:min-h-[38px]"
+              className="bg-slatebg border border-slate-700 rounded-lg px-3 py-2 text-base sm:text-sm text-slate-100 flex-1 min-w-0 min-h-[42px] lg:h-[38px] lg:min-h-[38px] disabled:opacity-60"
             >
-              <option value="">{scanning ? "Scanning for adapters..." : devices.length === 0 ? "Tap Scan to find adapter" : "Select adapter..."}</option>
+              {status.connected && (
+                <option value="__active__">{activeAdapterLabel}</option>
+              )}
+              <option value="">Select adapter...</option>
               {devices.map((d) => (
                 <option key={`${d.mode}:${d.address}`} value={JSON.stringify({ mode: d.mode, address: d.address })}>
                   {d.name} [{d.mode.toUpperCase()}{d.rssi != null ? ` ${d.rssi} dBm` : ""}{d.likely_obd ? ", OBD" : ""}]
@@ -175,7 +230,7 @@ export function GaragePanel({
             <button
               onClick={onScanDevices}
               disabled={scanning}
-              className="bg-slate-800 hover:bg-slate-700 border border-slate-600 rounded-lg px-3.5 py-2 text-sm font-medium text-slate-100 min-h-[42px] lg:min-h-[38px] shrink-0 whitespace-nowrap disabled:opacity-50"
+              className="bg-slate-800 hover:bg-slate-700 border border-slate-600 rounded-lg px-3.5 py-2 text-sm font-medium text-slate-100 min-h-[42px] lg:h-[38px] lg:min-h-[38px] shrink-0 whitespace-nowrap disabled:opacity-50"
             >
               {scanning ? "Scanning..." : "Scan"}
             </button>
@@ -198,7 +253,7 @@ export function GaragePanel({
             ) : (
               <button
                 onClick={onConnectSelected}
-                disabled={connecting}
+                disabled={connectDisabled}
                 className="flex-1 bg-sky-700 hover:bg-sky-600 text-white font-semibold rounded-lg px-4 py-2 text-sm min-h-[42px] whitespace-nowrap disabled:opacity-40"
               >
                 {connecting ? "Connecting..." : "Connect"}
@@ -217,19 +272,19 @@ export function GaragePanel({
         </div>
 
         {/* Desktop Actions */}
-        <div className="hidden lg:flex lg:items-center lg:gap-2">
+        <div className="hidden lg:flex lg:items-center lg:gap-2 lg:pt-[42px]">
           {status.connected ? (
             <button
               onClick={onDisconnect}
-              className="bg-slate-800 hover:bg-slate-700 border border-slate-600 rounded-lg px-3.5 py-2 text-sm font-medium text-slate-100 min-h-[38px] whitespace-nowrap"
+              className="bg-slate-800 hover:bg-slate-700 border border-slate-600 rounded-lg px-3.5 py-2 text-sm font-medium text-slate-100 lg:h-[38px] min-h-[38px] whitespace-nowrap"
             >
               Disconnect
             </button>
           ) : (
             <button
               onClick={onConnectSelected}
-              disabled={connecting}
-              className="bg-sky-700 hover:bg-sky-600 text-white font-semibold rounded-lg px-4 py-2 text-sm min-h-[38px] whitespace-nowrap disabled:opacity-40"
+              disabled={connectDisabled}
+              className="bg-sky-700 hover:bg-sky-600 text-white font-semibold rounded-lg px-4 py-2 text-sm lg:h-[38px] min-h-[38px] whitespace-nowrap disabled:opacity-40"
             >
               {connecting ? "Connecting..." : "Connect"}
             </button>
@@ -238,7 +293,7 @@ export function GaragePanel({
             <button
               onClick={onTestAdapter}
               disabled={adapterTest.running}
-              className="bg-slate-800/70 hover:bg-slate-700 border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-200 min-h-[38px] whitespace-nowrap disabled:opacity-40"
+              className="bg-slate-800/70 hover:bg-slate-700 border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-200 lg:h-[38px] min-h-[38px] whitespace-nowrap disabled:opacity-40"
             >
               {adapterTest.running ? "Testing..." : "Test"}
             </button>
@@ -276,7 +331,7 @@ export function GaragePanel({
           </div>
           <div className="text-xs text-slate-300 mt-1">
             {recording
-              ? "Polls all supported PIDs and saves raw time-series to Trips."
+              ? `Polls all supported PIDs and saves raw time-series to Trips.${!status.connected ? " Starts on connect." : ""}`
               : "Skips saving and polls only the current screen's metrics for higher Hz."}
           </div>
         </div>
@@ -285,14 +340,14 @@ export function GaragePanel({
           role="switch"
           aria-checked={recording}
           onClick={onToggleRecording}
-          className={`shrink-0 inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-semibold border min-h-[38px] transition ${
+          className={`shrink-0 inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-semibold border min-h-[38px] whitespace-nowrap transition ${
             recording
               ? "bg-emerald-950/60 border-emerald-700/70 text-emerald-200"
               : "bg-slatebg border-slate-700 text-slate-300"
           }`}
         >
           <span className={`w-2 h-2 rounded-full ${recording ? "bg-emerald-400" : "bg-slate-500"}`} />
-          <span>{recording ? "ON" : "OFF"}</span>
+          <span>{!status.connected ? (recording ? "Auto-record: ON" : "Auto-record: OFF") : (recording ? "ON" : "OFF")}</span>
         </button>
       </div>
 
@@ -300,7 +355,7 @@ export function GaragePanel({
       <div className="bg-panel border border-borderc rounded-xl p-3.5 lg:bg-transparent lg:border-0 lg:border-t lg:border-slate-800/80 lg:rounded-none lg:p-0 lg:pt-2.5 flex flex-wrap items-center justify-between gap-3">
         {sp && (
           <div className="hidden lg:block text-xs text-slate-400 font-mono">
-            {sp.cylinders}-cyl · {activeProfile.displacement_l}L · {sp.aspiration} {sp.injection} · Idle {sp.idle_rpm_min}–{sp.idle_rpm_max} rpm · Coolant ≤{sp.coolant_max}°C · {activeProfile.has_turbo && sp.max_boost_psi ? `Boost ≤${sp.max_boost_psi} psi` : `Idle MAP ≤${sp.idle_map_max_kpa} kPa`}
+            {sp.cylinders}-cyl{dispLabel ? ` · ${dispLabel}` : ""} · {setupLabel} · Idle {sp.idle_rpm_min}–{sp.idle_rpm_max} rpm · Coolant ≤{sp.coolant_max}°C · {activeProfile.has_turbo && sp.max_boost_psi ? `Boost ≤${sp.max_boost_psi} psi` : `Idle MAP ≤${sp.idle_map_max_kpa} kPa`}
           </div>
         )}
 
@@ -318,24 +373,31 @@ export function GaragePanel({
             }`}
           >
             <span className={`w-2 h-2 rounded-full ${recording ? "bg-emerald-400" : "bg-slate-500"}`} />
-            <span>{recording ? "Recording: ON" : "Recording: OFF (fast)"}</span>
+            <span>
+              {!status.connected
+                ? (recording ? "Auto-record: ON" : "Auto-record: OFF")
+                : (recording ? "Recording: ON" : "Recording: OFF (fast)")}
+            </span>
           </button>
           <div className="flex items-center justify-between lg:justify-start w-full lg:w-auto gap-2">
             <label htmlFor="petrol-price" className="text-[11px] font-semibold uppercase tracking-wide text-slate-400 whitespace-nowrap">
               Fuel price (₹/L)
             </label>
-            <input
-              ref={petrolInputRef}
-              id="petrol-price"
-              type="number"
-              min="1"
-              step="0.5"
-              value={petrolPrice}
-              onChange={(e) => onPetrolPriceChange(e.target.value)}
-              onBlur={(e) => onUpdatePetrolPrice(e.target.value)}
-              onKeyDown={(e) => e.key === "Enter" && onUpdatePetrolPrice(e.target.value)}
-              className="w-24 bg-slatebg border border-slate-700 rounded-lg px-2.5 py-1.5 font-mono text-slate-100 text-base sm:text-sm min-h-[38px] lg:min-h-[34px]"
-            />
+            <div className="flex items-center gap-1.5">
+              <span className="text-slate-400 text-xs font-mono">₹</span>
+              <input
+                ref={petrolInputRef}
+                id="petrol-price"
+                type="number"
+                min="1"
+                step="0.5"
+                value={petrolPrice}
+                onChange={(e) => onPetrolPriceChange(e.target.value)}
+                onBlur={(e) => onUpdatePetrolPrice(e.target.value)}
+                onKeyDown={(e) => e.key === "Enter" && onUpdatePetrolPrice(e.target.value)}
+                className="w-24 bg-slatebg border border-slate-700 rounded-lg px-2.5 py-1.5 font-mono text-slate-100 text-base sm:text-sm min-h-[38px] lg:min-h-[34px]"
+              />
+            </div>
           </div>
         </div>
       </div>
@@ -360,7 +422,7 @@ export function GaragePanel({
               : "bg-slatebg border-slate-700 text-slate-300 hover:bg-slate-800"
           }`}
         >
-          {ecuWriteOpen ? "Hide Maintenance / ECU Write (Mode 04)" : "Maintenance / ECU Write (Mode 04)"}
+          {ecuWriteOpen ? "Hide ECU Write (Mode 04)" : "Maintenance / ECU Write (Mode 04)"}
         </button>
       </div>
     </section>

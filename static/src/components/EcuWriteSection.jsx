@@ -1,6 +1,6 @@
 const { useState, useEffect } = React;
 
-export function EcuWriteSection({ unlocked, connected, isMobileLandscape, mobileTab, onClearDTCs, onLock, onError }) {
+export function EcuWriteSection({ unlocked, connected, isMobileLandscape, mobileTab, onClearDTCs, onError }) {
   const [clearArmed, setClearArmed] = useState(false);
   const [clearAckChecked, setClearAckChecked] = useState(false);
   const [clearTyped, setClearTyped] = useState("");
@@ -42,23 +42,20 @@ export function EcuWriteSection({ unlocked, connected, isMobileLandscape, mobile
             Mode 04 clears DTCs, turns off MIL, and resets readiness monitors.
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-col items-end gap-1">
           <button
             type="button"
             onClick={() => { setClearArmed((v) => !v); setClearAckChecked(false); setClearTyped(""); }}
             disabled={!connected}
-            className="bg-rose-950 hover:bg-rose-900 border border-rose-700 text-rose-200 px-3.5 py-2 rounded-lg text-xs font-medium min-h-[38px] disabled:opacity-40"
+            className="bg-rose-950 hover:bg-rose-900 border border-rose-700 text-rose-200 px-3.5 py-2 rounded-lg text-xs font-medium min-h-[42px] disabled:opacity-40"
           >
             {clearArmed ? "Cancel" : "Clear codes (Mode 04)"}
           </button>
-          <button
-            type="button"
-            onClick={() => { resetClear(); onLock(); }}
-            title="Hide ECU Write section"
-            className="bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-300 px-3 py-2 rounded-lg text-xs min-h-[38px]"
-          >
-            Hide
-          </button>
+          {!connected && (
+            <span className="text-[11px] text-slate-400">
+              Connect an adapter to clear fault codes.
+            </span>
+          )}
         </div>
       </div>
 
@@ -86,20 +83,20 @@ export function EcuWriteSection({ unlocked, connected, isMobileLandscape, mobile
               value={clearTyped}
               onChange={(e) => setClearTyped(e.target.value)}
               placeholder="CLEAR"
-              className="bg-slatebg border border-rose-700 rounded-lg px-2.5 py-1.5 font-mono text-base sm:text-xs text-white w-32 min-h-[38px]"
+              className="bg-slatebg border border-rose-700 rounded-lg px-2.5 py-1.5 font-mono text-base sm:text-xs text-white w-32 min-h-[42px]"
             />
             <button
               type="button"
               onClick={handleConfirm}
               disabled={!clearAckChecked || clearTyped.trim().toUpperCase() !== "CLEAR"}
-              className="bg-rose-600 hover:bg-rose-500 text-white font-semibold px-3.5 py-2 rounded-lg min-h-[38px] disabled:opacity-40"
+              className="bg-rose-600 hover:bg-rose-500 text-white font-semibold px-3.5 py-2 rounded-lg min-h-[42px] disabled:opacity-40"
             >
               Confirm
             </button>
             <button
               type="button"
               onClick={resetClear}
-              className="bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-200 px-3 py-2 rounded-lg min-h-[38px]"
+              className="bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-200 px-3 py-2 rounded-lg min-h-[42px]"
             >
               Cancel
             </button>

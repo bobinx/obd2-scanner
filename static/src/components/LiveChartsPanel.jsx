@@ -27,13 +27,16 @@ export function LiveChartsPanel({
 
   return (
     <div className={`${liveSubTab === "charts" ? "block" : "hidden"} lg:block lg:col-span-7 space-y-3`}>
-      <div className="bg-panel border border-borderc rounded-xl px-3.5 py-2.5 flex items-center justify-between gap-2">
-        <span className="text-xs font-semibold text-slate-200">Live charts</span>
+      <div className="bg-panel border border-borderc rounded-xl px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 min-w-0">
+          <span className="text-xs font-semibold text-slate-200">Live charts</span>
+          <span className="text-[11px] text-slate-400">Last 120 samples · Pause freezes display only</span>
+        </div>
         <div className="flex items-center gap-2">
           <button
             aria-expanded={customOpen}
             onClick={onToggleCustomOpen}
-            className={`px-3 py-1.5 rounded-lg text-xs border min-h-[36px] ${
+            className={`px-3 py-1.5 rounded-lg text-xs border min-h-[40px] ${
               customOpen
                 ? "bg-sky-900/60 border-sky-500 text-sky-200"
                 : "border-slate-700 bg-slatebg text-slate-300"
@@ -44,7 +47,7 @@ export function LiveChartsPanel({
           <button
             aria-pressed={chartPaused}
             onClick={onToggleChartPaused}
-            className={`px-3 py-1.5 rounded-lg text-xs border min-h-[36px] ${
+            className={`px-3 py-1.5 rounded-lg text-xs border min-h-[40px] ${
               chartPaused
                 ? "bg-amber-950/60 border-amber-600 text-amber-200"
                 : "border-slate-700 bg-slatebg text-slate-300"
@@ -58,7 +61,14 @@ export function LiveChartsPanel({
       {customOpen && (
         <div className="bg-panel border border-sky-800/70 rounded-xl p-3.5 space-y-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-xs font-semibold text-sky-200">Custom compare</span>
+            <div className="flex items-center gap-2">
+              <span className="text-xs font-semibold text-sky-200">Custom compare</span>
+              {chartPaused && (
+                <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold uppercase border bg-amber-950/70 border-amber-600/70 text-amber-200">
+                  PAUSED
+                </span>
+              )}
+            </div>
             <div className="flex items-center gap-2">
               {distinctUnits.size > 2 && !customNorm && (
                 <span className="text-[11px] text-amber-300">3+ units: normalize recommended</span>
@@ -66,7 +76,7 @@ export function LiveChartsPanel({
               <button
                 aria-pressed={customNorm}
                 onClick={onToggleCustomNorm}
-                className={`px-2.5 py-1 rounded-md text-[11px] font-medium border min-h-[30px] ${
+                className={`px-2.5 py-1 rounded-md text-[11px] font-medium border min-h-[36px] ${
                   customNorm
                     ? "bg-sky-900/60 border-sky-500 text-sky-200"
                     : "bg-slatebg border-slate-700 text-slate-300"
@@ -89,7 +99,7 @@ export function LiveChartsPanel({
                       key={k}
                       aria-pressed={active}
                       onClick={() => onToggleCustomKey(k)}
-                      className={`px-2.5 py-1 rounded-md text-[11px] font-mono border min-h-[30px] ${
+                      className={`px-2.5 py-1 rounded-md text-[11px] font-mono border min-h-[36px] ${
                         active
                           ? "bg-sky-800/70 border-sky-500 text-sky-100"
                           : "bg-slatebg border-slate-700 text-slate-400 hover:text-slate-200"
@@ -136,8 +146,13 @@ export function LiveChartsPanel({
           }
           return (
             <div key={key} className="bg-panel border border-borderc rounded-xl p-3.5 space-y-2">
-              <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs font-semibold text-slate-200">{g.label}</span>
+                {chartPaused && (
+                  <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold uppercase border bg-amber-950/70 border-amber-600/70 text-amber-200">
+                    PAUSED
+                  </span>
+                )}
               </div>
               {b1s2Note && (
                 <div className="text-[11px] font-mono text-amber-300 bg-amber-950/40 border border-amber-800/50 rounded-md px-2.5 py-1">

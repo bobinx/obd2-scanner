@@ -89,6 +89,8 @@ export function LineChartCanvas({
       };
     }
 
+    const getMaxXTicks = () => (typeof window !== "undefined" && window.innerWidth < 640 ? 5 : 8);
+
     chartRef.current = new Chart(ctx, {
       type: "line",
       data: { labels: [], datasets: [] },
@@ -100,7 +102,7 @@ export function LineChartCanvas({
         plugins,
         scales: {
           x: {
-            ticks: { color: c.tick, maxTicksLimit: 8, font: { size: 11 } },
+            ticks: { color: c.tick, autoSkip: true, maxRotation: 0, maxTicksLimit: getMaxXTicks(), font: { size: 11 } },
             grid: { color: c.grid },
           },
           y: {
@@ -109,7 +111,7 @@ export function LineChartCanvas({
             min: grp?.yMin,
             max: grp?.yMax,
             title: grp?.yLabel ? { display: true, text: grp.yLabel, color: c.tick, font: { size: 11 } } : { display: false },
-            ticks: { color: c.tick, font: { size: 11 } },
+            ticks: { color: c.tick, maxTicksLimit: 5, font: { size: 11 } },
             grid: { color: c.grid },
           },
           y1: {
@@ -119,13 +121,25 @@ export function LineChartCanvas({
             min: grp?.y1Min,
             max: grp?.y1Max,
             title: grp?.y1Label ? { display: true, text: grp.y1Label, color: c.tick, font: { size: 11 } } : { display: false },
-            ticks: { color: c.tick, font: { size: 11 } },
+            ticks: { color: c.tick, maxTicksLimit: 5, font: { size: 11 } },
             grid: { drawOnChartArea: false },
           },
         },
       },
     });
-    return () => chartRef.current?.destroy();
+    const onResize = () => {
+      if (!chartRef.current?.options?.scales?.x?.ticks) return;
+      const next = getMaxXTicks();
+      if (chartRef.current.options.scales.x.ticks.maxTicksLimit !== next) {
+        chartRef.current.options.scales.x.ticks.maxTicksLimit = next;
+        chartRef.current.update("none");
+      }
+    };
+    window.addEventListener("resize", onResize);
+    return () => {
+      window.removeEventListener("resize", onResize);
+      chartRef.current?.destroy();
+    };
   }, [isCustom ? "custom" : chartGroup]);
 
   useEffect(() => {

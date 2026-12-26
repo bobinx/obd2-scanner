@@ -48,7 +48,7 @@ export function MobileTabBar({ isMobileLandscape, mobileTab, badgeCount, onSelec
   return (
     <nav
       aria-label="Primary sections"
-      className={`${isMobileLandscape ? "hidden" : "lg:hidden"} fixed bottom-0 inset-x-0 z-30 bg-panel/95 backdrop-blur border-t border-borderc px-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] pb-[max(0.25rem,env(safe-area-inset-bottom))]`}
+      className={`${isMobileLandscape ? "hidden" : "lg:hidden"} fixed bottom-0 inset-x-0 z-30 bg-panel border-t border-borderc px-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] pb-[max(0.25rem,env(safe-area-inset-bottom))]`}
     >
       <div className="grid grid-cols-4">
         {tabs.map((tab) => {
@@ -65,8 +65,9 @@ export function MobileTabBar({ isMobileLandscape, mobileTab, badgeCount, onSelec
               <span className="relative">
                 {tab.icon}
                 {tab.badge > 0 && (
-                  <span className="absolute -top-1 -right-2 px-1 min-w-[14px] h-[14px] rounded-full bg-rose-600 text-white text-[9px] font-bold flex items-center justify-center">
+                  <span className="absolute -top-1 -right-2 px-1 min-w-[14px] h-[14px] rounded-full bg-rose-600 text-white text-[9px] font-bold flex items-center justify-center tabular-nums">
                     {tab.badge}
+                    <span className="sr-only"> alerts</span>
                   </span>
                 )}
               </span>

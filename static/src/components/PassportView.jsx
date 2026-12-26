@@ -16,12 +16,24 @@ export function PassportView({
   dtcData,
   dtcHistory,
   mode06Data,
+  loadingDtcs,
   loadingMode06,
   onShareSnapshot,
+  onScanAll,
   onReadDTCs,
   onReadMode06,
 }) {
   const passport = healthPassport || EMPTY_PASSPORT;
+  const scanningAll = Boolean(loadingDtcs || loadingMode06);
+
+  const handleScanAll = async () => {
+    if (onScanAll) {
+      await onScanAll();
+      return;
+    }
+    if (onReadDTCs) await onReadDTCs();
+    if (onReadMode06) await onReadMode06();
+  };
 
   const statusMeta = (t) => {
     const st = t.status || (t.passed === true ? "pass" : t.passed === false ? "fail" : "unknown");
@@ -39,58 +51,83 @@ export function PassportView({
       {/* Vehicle Health & Stats Passport Card */}
       <section aria-label="Vehicle health" className="bg-panel border border-borderc rounded-xl p-3.5 md:p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-borderc pb-2.5">
-          <h2 className="text-sm font-semibold text-white">Vehicle health</h2>
-          <button
-            onClick={onShareSnapshot}
-            className="bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-200 px-3 py-1.5 rounded-lg text-xs font-medium min-h-[34px]"
-          >
-            Share report
-          </button>
-        </div>
-
-        <div className="flex items-center gap-2.5 min-w-0">
-          <span className={`px-2.5 py-1 rounded-md text-xs font-bold border shrink-0 ${passport.badgeCls}`}>
-            {passport.verdict}
-          </span>
-          <span className="text-xs text-slate-300">{passport.summary}</span>
+          <div className="min-w-0 space-y-0.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-sm font-semibold text-white">Vehicle health</h2>
+              <span className={`px-2 py-0.5 rounded-md text-[11px] font-bold border shrink-0 ${passport.badgeCls}`}>
+                {passport.verdict}
+              </span>
+            </div>
+            <div className="text-xs text-slate-300">{passport.summary}</div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              onClick={handleScanAll}
+              disabled={!status.connected || scanningAll}
+              className="bg-sky-700 hover:bg-sky-600 text-white px-3 py-1.5 rounded-lg text-xs font-medium min-h-[34px] disabled:opacity-40"
+            >
+              {scanningAll ? "Scanning..." : "Scan DTCs + Mode 06"}
+            </button>
+            <button
+              onClick={onShareSnapshot}
+              disabled={passport.verdict === "WAITING FOR DATA"}
+              className="bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-200 px-3 py-1.5 rounded-lg text-xs font-medium min-h-[34px] disabled:opacity-40"
+            >
+              Share report
+            </button>
+          </div>
         </div>
 
         {passport.groups.length > 0 && (
           <div className="space-y-3">
-            {passport.groups.map((group) => (
-              <div key={group.id} className="space-y-2">
-                <h3 className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
-                  {group.title}
-                </h3>
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
-                  {group.checks.map((c, idx) => {
-                    const cls =
-                      c.status === "RED FLAG"
-                        ? "bg-rose-950/50 border-rose-800/70 text-rose-200"
-                        : c.status === "CAUTION"
-                          ? "bg-amber-950/40 border-amber-800/60 text-amber-200"
-                          : "bg-emerald-950/40 border-emerald-800/60 text-emerald-200";
-                    const pillCls =
-                      c.status === "RED FLAG"
-                        ? "bg-rose-900/80 border-rose-600 text-rose-200"
-                        : c.status === "CAUTION"
-                          ? "bg-amber-900/70 border-amber-600 text-amber-200"
-                          : "bg-emerald-900/70 border-emerald-600 text-emerald-200";
-                    return (
-                      <div key={idx} className={`rounded-lg border p-2.5 text-xs space-y-1 ${cls}`}>
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="font-semibold">{c.label}</span>
-                          <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold border ${pillCls}`}>
-                            {c.status}
-                          </span>
+            {passport.groups.map((group) => {
+              const gridCls =
+                group.id === "tamper_faults" || group.id === "emissions_puc"
+                  ? "grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2"
+                  : "grid grid-cols-1 md:grid-cols-2 gap-2";
+              return (
+                <div key={group.id} className="space-y-2">
+                  <h3 className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+                    {group.title}
+                  </h3>
+                  <div className={gridCls}>
+                    {group.checks.map((c, idx) => {
+                      const cls =
+                        c.status === "RED FLAG"
+                          ? "bg-rose-950/50 border-rose-800/70 text-rose-200"
+                          : c.status === "CAUTION"
+                            ? "bg-amber-950/40 border-amber-800/60 text-amber-200"
+                            : c.status === "WARMING"
+                              ? "bg-sky-950/40 border-sky-700/60 text-sky-200"
+                              : "bg-emerald-950/40 border-emerald-800/60 text-emerald-200";
+                      const pillCls =
+                        c.status === "RED FLAG"
+                          ? "bg-rose-900/80 border-rose-600 text-rose-200"
+                          : c.status === "CAUTION"
+                            ? "bg-amber-900/70 border-amber-600 text-amber-200"
+                            : c.status === "WARMING"
+                              ? "bg-sky-900/60 border-sky-600/70 text-sky-200"
+                              : "bg-emerald-900/70 border-emerald-600 text-emerald-200";
+                      const spanCls =
+                        group.id === "emissions_puc" && group.checks.length === 5 && idx === group.checks.length - 1
+                          ? "lg:col-span-2"
+                          : "";
+                      return (
+                        <div key={idx} className={`rounded-lg border p-2.5 text-xs space-y-1 ${cls} ${spanCls}`}>
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-semibold">{c.label}</span>
+                            <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold border ${pillCls}`}>
+                              {c.status}
+                            </span>
+                          </div>
+                          <div className="text-[11px] opacity-90">{c.detail}</div>
                         </div>
-                        <div className="text-[11px] opacity-90">{c.detail}</div>
-                      </div>
-                    );
-                  })}
+                      );
+                    })}
+                  </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </section>
@@ -102,10 +139,10 @@ export function PassportView({
           <div className="flex flex-wrap gap-2">
             <button
               onClick={onReadDTCs}
-              disabled={!status.connected}
+              disabled={!status.connected || loadingDtcs}
               className="bg-sky-700 hover:bg-sky-600 text-white px-3.5 py-2 rounded-lg text-xs font-medium min-h-[38px] disabled:opacity-40"
             >
-              Read codes
+              {loadingDtcs ? "Reading..." : "Read codes"}
             </button>
           </div>
         </div>
@@ -199,7 +236,9 @@ export function PassportView({
             </div>
           </div>
         ) : (
-          <div className="text-xs text-slate-400">Not read yet.</div>
+          <div className="text-xs text-slate-400">
+            Not read yet. Connect an adapter and tap Read codes.
+          </div>
         )}
 
         {/* Mode 06 On-Board Monitoring Tests */}

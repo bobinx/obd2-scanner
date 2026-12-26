@@ -136,9 +136,9 @@ export const CHART_GROUPS = {
     y1Max: 1.5,
     y1Label: "λ",
     series: [
-      { key: "o2_b1s1", label: "O2 B1S1 (V)", color: "#22c55e", yAxisID: "y" },
+      { key: "o2_b1s1", label: "B1S1 Narrowband (V)", color: "#22c55e", yAxisID: "y" },
       { key: "o2_b1s2", label: "O2 B1S2 (V)", color: "#fb7185", yAxisID: "y", hideIfAbove: 1.26 },
-      { key: "o2_b1s1_wb_lambda", label: "O2 B1S1 (λ)", color: "#38bdf8", yAxisID: "y1" },
+      { key: "o2_b1s1_wb_lambda", label: "B1S1 Wideband (λ)", color: "#38bdf8", yAxisID: "y1" },
     ],
   },
   fuel_trims: {

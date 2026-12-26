@@ -1,4 +1,4 @@
-const { useState, useEffect } = React;
+const { useState, useEffect, useRef } = React;
 
 const DEFAULT_CAR_FORM = {
   name: "",
@@ -12,9 +12,12 @@ const DEFAULT_CAR_FORM = {
 
 export function CarBuilderModal({ open, editingCar, onClose, onSave }) {
   const [carForm, setCarForm] = useState(DEFAULT_CAR_FORM);
+  const [nameError, setNameError] = useState("");
+  const nameInputRef = useRef(null);
 
   useEffect(() => {
     if (!open) return;
+    setNameError("");
     if (editingCar) {
       setCarForm({
         name: editingCar.name || "",
@@ -28,6 +31,8 @@ export function CarBuilderModal({ open, editingCar, onClose, onSave }) {
     } else {
       setCarForm(DEFAULT_CAR_FORM);
     }
+    const frame = requestAnimationFrame(() => nameInputRef.current?.focus());
+    return () => cancelAnimationFrame(frame);
   }, [open, editingCar]);
 
   useEffect(() => {
@@ -44,7 +49,12 @@ export function CarBuilderModal({ open, editingCar, onClose, onSave }) {
   const handleSubmit = (e) => {
     e.preventDefault();
     const name = carForm.name.trim();
-    if (!name) return;
+    if (!name) {
+      setNameError("Enter a car name.");
+      nameInputRef.current?.focus();
+      return;
+    }
+    setNameError("");
     const id = editingCar?.id || `custom_${Date.now()}`;
     onSave({
       id,
@@ -67,6 +77,7 @@ export function CarBuilderModal({ open, editingCar, onClose, onSave }) {
       className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4"
     >
       <form
+        noValidate
         onSubmit={handleSubmit}
         className="bg-panel border border-borderc rounded-xl w-full max-w-md max-h-[calc(100dvh-env(safe-area-inset-top)-env(safe-area-inset-bottom)-2rem)] overflow-y-auto p-4 space-y-3"
       >
@@ -78,13 +89,24 @@ export function CarBuilderModal({ open, editingCar, onClose, onSave }) {
           <div>
             <label htmlFor="car-name" className="block text-slate-400 mb-1">Car Name</label>
             <input
+              ref={nameInputRef}
               id="car-name"
               required
+              aria-invalid={Boolean(nameError)}
+              aria-describedby={nameError ? "car-name-error" : undefined}
               value={carForm.name}
-              onChange={(e) => setCarForm((f) => ({ ...f, name: e.target.value }))}
+              onChange={(e) => {
+                setCarForm((f) => ({ ...f, name: e.target.value }));
+                if (nameError && e.target.value.trim()) setNameError("");
+              }}
               placeholder="e.g. Swift Dzire 1.2 K12"
-              className="w-full bg-slatebg border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-100"
+              className="w-full bg-slatebg border border-slate-700 rounded-lg px-3 py-2 text-base sm:text-sm text-slate-100"
             />
+            {nameError && (
+              <p id="car-name-error" role="alert" className="text-[11px] text-rose-300 mt-1">
+                {nameError}
+              </p>
+            )}
           </div>
           <div className="grid grid-cols-2 gap-2.5">
             <div>
@@ -96,7 +118,7 @@ export function CarBuilderModal({ open, editingCar, onClose, onSave }) {
                 max="8000"
                 value={carForm.displacement_cc}
                 onChange={(e) => setCarForm((f) => ({ ...f, displacement_cc: e.target.value }))}
-                className="w-full bg-slatebg border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-100 font-mono"
+                className="w-full bg-slatebg border border-slate-700 rounded-lg px-3 py-2 text-base sm:text-sm text-slate-100 font-mono"
               />
             </div>
             <div>
@@ -108,7 +130,7 @@ export function CarBuilderModal({ open, editingCar, onClose, onSave }) {
                 max="12"
                 value={carForm.cylinders}
                 onChange={(e) => setCarForm((f) => ({ ...f, cylinders: e.target.value }))}
-                className="w-full bg-slatebg border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-100 font-mono"
+                className="w-full bg-slatebg border border-slate-700 rounded-lg px-3 py-2 text-base sm:text-sm text-slate-100 font-mono"
               />
             </div>
           </div>
@@ -118,8 +140,16 @@ export function CarBuilderModal({ open, editingCar, onClose, onSave }) {
               <select
                 id="car-fuel"
                 value={carForm.fuel}
-                onChange={(e) => setCarForm((f) => ({ ...f, fuel: e.target.value }))}
-                className="w-full bg-slatebg border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-100"
+                onChange={(e) => {
+                  const nextFuel = e.target.value;
+                  setCarForm((f) => {
+                    let nextRedline = f.redline_rpm;
+                    if (nextFuel === "diesel" && String(f.redline_rpm) === "6500") nextRedline = "4500";
+                    else if ((nextFuel === "petrol" || nextFuel === "e20") && String(f.redline_rpm) === "4500") nextRedline = "6500";
+                    return { ...f, fuel: nextFuel, redline_rpm: nextRedline };
+                  });
+                }}
+                className="w-full bg-slatebg border border-slate-700 rounded-lg px-3 py-2 text-base sm:text-sm text-slate-100"
               >
                 <option value="petrol">Petrol</option>
                 <option value="e20">E20</option>
@@ -135,7 +165,7 @@ export function CarBuilderModal({ open, editingCar, onClose, onSave }) {
                 max="12000"
                 value={carForm.redline_rpm}
                 onChange={(e) => setCarForm((f) => ({ ...f, redline_rpm: e.target.value }))}
-                className="w-full bg-slatebg border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-100 font-mono"
+                className="w-full bg-slatebg border border-slate-700 rounded-lg px-3 py-2 text-base sm:text-sm text-slate-100 font-mono"
               />
             </div>
           </div>
@@ -161,17 +191,17 @@ export function CarBuilderModal({ open, editingCar, onClose, onSave }) {
                   step="0.5"
                   value={carForm.max_boost_psi}
                   onChange={(e) => setCarForm((f) => ({ ...f, max_boost_psi: e.target.value }))}
-                  className="w-20 bg-slatebg border border-slate-700 rounded-lg px-2.5 py-1.5 text-sm text-slate-100 font-mono"
+                  className="w-20 bg-slatebg border border-slate-700 rounded-lg px-2.5 py-1.5 text-base sm:text-sm text-slate-100 font-mono"
                 />
               </div>
             )}
           </div>
         </div>
         <div className="flex justify-end gap-2 pt-2 border-t border-borderc">
-          <button type="button" onClick={onClose} className="bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-200 px-3.5 py-2 rounded-lg text-xs font-medium">
+          <button type="button" onClick={onClose} className="bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-200 px-3.5 py-2 rounded-lg text-xs font-medium min-h-[40px]">
             Cancel
           </button>
-          <button type="submit" className="bg-sky-700 hover:bg-sky-600 text-white px-4 py-2 rounded-lg text-xs font-semibold">
+          <button type="submit" className="bg-sky-700 hover:bg-sky-600 text-white px-4 py-2 rounded-lg text-xs font-semibold min-h-[40px]">
             Save Car
           </button>
         </div>
