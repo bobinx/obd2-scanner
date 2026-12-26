@@ -119,6 +119,8 @@ export function TripsView({
                         driveScore: s.drive_score ?? null,
                         avgBatteryV: s.avg_battery_v ?? null,
                         maxCoolantC: s.max_coolant_temp ?? null,
+                        maxSpeed: s.max_speed ?? null,
+                        maxRpm: s.max_rpm ?? null,
                       })}
                       className="bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-200 px-3 py-1.5 rounded-lg text-xs font-medium min-h-[40px]"
                     >

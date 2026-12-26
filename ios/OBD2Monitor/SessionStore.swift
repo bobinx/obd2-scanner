@@ -263,9 +263,77 @@ final class SessionStore {
         }
     }
 
+    private func computeSessionSampleStats(db: OpaquePointer) -> [Int64: [String: Any]] {
+        var stats: [Int64: [String: Any]] = [:]
+        let aggSQL = """
+        SELECT session_id, AVG(battery_v), MAX(coolant_temp), MAX(speed), MAX(rpm)
+        FROM samples
+        GROUP BY session_id;
+        """
+        var aggStmt: OpaquePointer?
+        if sqlite3_prepare_v2(db, aggSQL, -1, &aggStmt, nil) == SQLITE_OK, let aggStmt {
+            defer { sqlite3_finalize(aggStmt) }
+            while sqlite3_step(aggStmt) == SQLITE_ROW {
+                let sid = sqlite3_column_int64(aggStmt, 0)
+                var entry: [String: Any] = [:]
+                if sqlite3_column_type(aggStmt, 1) != SQLITE_NULL {
+                    entry["avg_battery_v"] = round(sqlite3_column_double(aggStmt, 1) * 100.0) / 100.0
+                }
+                if sqlite3_column_type(aggStmt, 2) != SQLITE_NULL {
+                    entry["max_coolant_temp"] = round(sqlite3_column_double(aggStmt, 2) * 10.0) / 10.0
+                }
+                if sqlite3_column_type(aggStmt, 3) != SQLITE_NULL {
+                    entry["max_speed"] = round(sqlite3_column_double(aggStmt, 3) * 10.0) / 10.0
+                }
+                if sqlite3_column_type(aggStmt, 4) != SQLITE_NULL {
+                    entry["max_rpm"] = Int(round(sqlite3_column_double(aggStmt, 4)))
+                }
+                stats[sid] = entry
+            }
+        }
+
+        let speedSQL = """
+        SELECT session_id, ts, speed
+        FROM samples
+        WHERE speed IS NOT NULL
+        ORDER BY session_id ASC, ts ASC, id ASC;
+        """
+        var speedStmt: OpaquePointer?
+        if sqlite3_prepare_v2(db, speedSQL, -1, &speedStmt, nil) == SQLITE_OK, let speedStmt {
+            defer { sqlite3_finalize(speedStmt) }
+            var prevSid: Int64?
+            var prevTs: Double = 0
+            var prevSpeed: Double = 0
+            var distBySid: [Int64: Double] = [:]
+            var countBySid: [Int64: Int] = [:]
+            while sqlite3_step(speedStmt) == SQLITE_ROW {
+                let sid = sqlite3_column_int64(speedStmt, 0)
+                let ts = sqlite3_column_double(speedStmt, 1)
+                let spd = max(0.0, sqlite3_column_double(speedStmt, 2))
+                countBySid[sid, default: 0] += 1
+                if prevSid == sid {
+                    let dt = ts - prevTs
+                    if dt > 0.0 && dt <= 5.0 {
+                        distBySid[sid, default: 0.0] += ((prevSpeed + spd) / 2.0) * (dt / 3600.0)
+                    }
+                }
+                prevSid = sid
+                prevTs = ts
+                prevSpeed = spd
+            }
+            for (sid, cnt) in countBySid where cnt >= 2 {
+                var entry = stats[sid] ?? [:]
+                entry["trip_km"] = round((distBySid[sid] ?? 0.0) * 100.0) / 100.0
+                stats[sid] = entry
+            }
+        }
+        return stats
+    }
+
     func listSessions() -> [[String: Any]] {
         queue.sync {
             guard let db else { return [] }
+            let sampleStats = computeSessionSampleStats(db: db)
             let sql = """
             SELECT id, started_at, ended_at, status, mode, address, vehicle, vehicle_name, elm_version, protocol, sample_count
             FROM sessions
@@ -279,6 +347,7 @@ final class SessionStore {
             let now = Date().timeIntervalSince1970
             while sqlite3_step(stmt) == SQLITE_ROW {
                 let id = sqlite3_column_int64(stmt, 0)
+                let st = sampleStats[id] ?? [:]
                 let startedAt = sqlite3_column_double(stmt, 1)
                 let endedAt: Double? = sqlite3_column_type(stmt, 2) == SQLITE_NULL ? nil : sqlite3_column_double(stmt, 2)
                 let status = colText(stmt, 3)
@@ -306,6 +375,11 @@ final class SessionStore {
                     "elm_version": elmVersion,
                     "protocol": proto,
                     "sample_count": sampleCount,
+                    "trip_km": st["trip_km"] ?? NSNull(),
+                    "avg_battery_v": st["avg_battery_v"] ?? NSNull(),
+                    "max_coolant_temp": st["max_coolant_temp"] ?? NSNull(),
+                    "max_speed": st["max_speed"] ?? NSNull(),
+                    "max_rpm": st["max_rpm"] ?? NSNull(),
                 ])
             }
             return results

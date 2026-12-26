@@ -75,12 +75,19 @@ class TestSessionStore(unittest.TestCase):
         self.assertEqual(first["duration_s"], 2.0)
         self.assertEqual(first["started_at_iso"], "2023-11-14T22:13:20.000Z")
         self.assertEqual(first["ended_at_iso"], "2023-11-14T22:13:22.000Z")
+        self.assertEqual(first["max_rpm"], 2100)
+        self.assertEqual(first["max_speed"], 52.0)
+        self.assertEqual(first["max_coolant_temp"], 88.0)
+        # Trapezoid: ((44 + 52) / 2) * (1.377 / 3600) = 0.01836 -> 0.02 km
+        self.assertEqual(first["trip_km"], 0.02)
+        self.assertIsNone(first["avg_battery_v"])
 
         second = sessions[0]
         self.assertEqual(second["status"], "recording")
         self.assertIsNone(second["ended_at"])
         self.assertIsNone(second["ended_at_iso"])
         self.assertIsNone(second["duration_s"])
+        self.assertIsNone(second["trip_km"])
 
     def test_crash_recovery_marks_recording_as_interrupted(self) -> None:
         with_samples = self.store.start_session(

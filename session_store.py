@@ -241,6 +241,58 @@ class SessionStore:
             )
             self._session_starts.pop(session_id, None)
 
+    def _session_sample_stats(self) -> Dict[int, Dict[str, Any]]:
+        stats: Dict[int, Dict[str, Any]] = {}
+        agg_rows = self._conn.execute(
+            """
+            SELECT session_id,
+                   AVG(battery_v) AS avg_battery_v,
+                   MAX(coolant_temp) AS max_coolant_temp,
+                   MAX(speed) AS max_speed,
+                   MAX(rpm) AS max_rpm
+            FROM samples
+            GROUP BY session_id
+            """
+        ).fetchall()
+        for r in agg_rows:
+            sid = int(r["session_id"])
+            stats[sid] = {
+                "avg_battery_v": round(float(r["avg_battery_v"]), 2) if r["avg_battery_v"] is not None else None,
+                "max_coolant_temp": round(float(r["max_coolant_temp"]), 1) if r["max_coolant_temp"] is not None else None,
+                "max_speed": round(float(r["max_speed"]), 1) if r["max_speed"] is not None else None,
+                "max_rpm": int(round(float(r["max_rpm"]))) if r["max_rpm"] is not None else None,
+                "trip_km": None,
+            }
+
+        speed_rows = self._conn.execute(
+            """
+            SELECT session_id, ts, speed
+            FROM samples
+            WHERE speed IS NOT NULL
+            ORDER BY session_id ASC, ts ASC, id ASC
+            """
+        ).fetchall()
+        prev_sid: Optional[int] = None
+        prev_ts: float = 0.0
+        prev_speed: float = 0.0
+        dist_by_sid: Dict[int, float] = {}
+        speed_count: Dict[int, int] = {}
+        for r in speed_rows:
+            sid = int(r["session_id"])
+            ts = float(r["ts"])
+            spd = max(0.0, float(r["speed"]))
+            speed_count[sid] = speed_count.get(sid, 0) + 1
+            if prev_sid == sid:
+                dt = ts - prev_ts
+                if 0.0 < dt <= 5.0:
+                    dist_by_sid[sid] = dist_by_sid.get(sid, 0.0) + ((prev_speed + spd) / 2.0) * (dt / 3600.0)
+            prev_sid, prev_ts, prev_speed = sid, ts, spd
+
+        for sid, cnt in speed_count.items():
+            if cnt >= 2:
+                stats.setdefault(sid, {})["trip_km"] = round(dist_by_sid.get(sid, 0.0), 2)
+        return stats
+
     def list_sessions(self) -> List[Dict[str, Any]]:
         with self._lock:
             rows = self._conn.execute(
@@ -251,9 +303,12 @@ class SessionStore:
                 ORDER BY started_at DESC, id DESC
                 """
             ).fetchall()
+            sample_stats = self._session_sample_stats()
 
         result: List[Dict[str, Any]] = []
         for row in rows:
+            sid = int(row["id"])
+            st = sample_stats.get(sid, {})
             started_at = float(row["started_at"])
             ended_at = float(row["ended_at"]) if row["ended_at"] is not None else None
             duration_s = (
@@ -263,7 +318,7 @@ class SessionStore:
             )
             result.append(
                 {
-                    "id": int(row["id"]),
+                    "id": sid,
                     "started_at": started_at,
                     "started_at_iso": _format_iso_ms(started_at),
                     "ended_at": ended_at,
@@ -277,6 +332,11 @@ class SessionStore:
                     "elm_version": row["elm_version"],
                     "protocol": row["protocol"],
                     "sample_count": int(row["sample_count"]),
+                    "trip_km": st.get("trip_km"),
+                    "avg_battery_v": st.get("avg_battery_v"),
+                    "max_coolant_temp": st.get("max_coolant_temp"),
+                    "max_speed": st.get("max_speed"),
+                    "max_rpm": st.get("max_rpm"),
                 }
             )
         return result
