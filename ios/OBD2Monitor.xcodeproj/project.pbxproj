@@ -23,6 +23,7 @@
 		10000000000000000000000D /* FaultEvaluator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20000000000000000000000F /* FaultEvaluator.swift */; };
 		10000000000000000000000E /* TripFuelEstimator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000010 /* TripFuelEstimator.swift */; };
 		10000000000000000000000F /* ELM327Session+Diagnostics.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000011 /* ELM327Session+Diagnostics.swift */; };
+		100000000000000000000013 /* CarPlaySceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000013 /* CarPlaySceneDelegate.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -44,6 +45,7 @@
 		20000000000000000000000F /* FaultEvaluator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FaultEvaluator.swift; sourceTree = "<group>"; };
 		200000000000000000000010 /* TripFuelEstimator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TripFuelEstimator.swift; sourceTree = "<group>"; };
 		200000000000000000000011 /* ELM327Session+Diagnostics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ELM327Session+Diagnostics.swift"; sourceTree = "<group>"; };
+		200000000000000000000013 /* CarPlaySceneDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CarPlaySceneDelegate.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -81,6 +83,7 @@
 				20000000000000000000000F /* FaultEvaluator.swift */,
 				200000000000000000000010 /* TripFuelEstimator.swift */,
 				200000000000000000000011 /* ELM327Session+Diagnostics.swift */,
+				200000000000000000000013 /* CarPlaySceneDelegate.swift */,
 				200000000000000000000005 /* index.html */,
 				200000000000000000000012 /* app.bundle.js */,
 				200000000000000000000008 /* Assets.xcassets */,
@@ -176,6 +179,7 @@
 				10000000000000000000000D /* FaultEvaluator.swift in Sources */,
 				10000000000000000000000E /* TripFuelEstimator.swift in Sources */,
 				10000000000000000000000F /* ELM327Session+Diagnostics.swift in Sources */,
+				100000000000000000000013 /* CarPlaySceneDelegate.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
