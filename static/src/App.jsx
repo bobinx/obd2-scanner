@@ -317,49 +317,49 @@ export function App() {
         onShareSnapshot={shareSnapshot}
       />
 
-      {errorMsg && (
-        <div role="alert" className="bg-rose-950/60 border border-rose-700/60 text-rose-200 px-3 py-2 rounded-lg text-xs md:text-sm flex justify-between items-center">
-          <span>{errorMsg}</span>
-          <button onClick={() => setErrorMsg("")} aria-label="Dismiss error" className="text-xs underline ml-3 px-2 py-1 rounded">Dismiss</button>
-        </div>
-      )}
-
-      {shareToast && (
-        <div role="status" aria-live="polite" className="bg-emerald-950/70 border border-emerald-700/60 text-emerald-200 px-3 py-2 rounded-lg text-xs md:text-sm">
-          {shareToast}
-        </div>
-      )}
-
-      {hasFaultBanner && (() => {
-        const firstErr = redFlags.find((f) => normalizeSeverity(f.severity) === "error");
-        const dtcCount = (obd.dtcData?.dtcs?.length || 0) + (obd.dtcData?.permanent_dtcs?.length || 0);
-        return (
-          <div role="alert" className="bg-rose-950/80 border border-rose-600/80 text-rose-100 px-3 py-2 rounded-xl text-xs flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2 min-w-0">
-              <span className="w-2 h-2 rounded-full bg-rose-400 animate-pulse flex-shrink-0" />
-              <span className="font-semibold truncate">
-                {firstErr ? firstErr.title : (obd.dtcData?.mil_on ? "Check Engine Light (MIL) ON" : `${dtcCount} Active Fault Code(s)`)}
-              </span>
-            </div>
-            <div className="flex items-center gap-1.5 flex-shrink-0">
-              <button
-                onClick={() => { setMobileTab("live"); setLiveSubTab("mechanic"); setRightTab("anomalies"); }}
-                className="px-2.5 py-1 rounded-md bg-rose-900/80 hover:bg-rose-800 border border-rose-600/70 text-[11px] font-medium"
-              >
-                Debug Alerts
-              </button>
-              <button
-                onClick={() => setMobileTab("passport")}
-                className="px-2.5 py-1 rounded-md bg-rose-900/80 hover:bg-rose-800 border border-rose-600/70 text-[11px] font-medium"
-              >
-                Passport
-              </button>
-            </div>
-          </div>
-        );
-      })()}
-
       <main className={`px-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] lg:px-0 ${isMobileLandscape ? "pt-[max(0.5rem,env(safe-area-inset-top))] pb-[max(0.5rem,env(safe-area-inset-bottom))]" : "pb-[calc(5.25rem+env(safe-area-inset-bottom))]"} lg:pb-6 space-y-3 md:space-y-4`}>
+        {errorMsg && (
+          <div role="alert" className="bg-rose-950/60 border border-rose-700/60 text-rose-200 px-3 py-2 rounded-xl text-xs md:text-sm flex justify-between items-start gap-2">
+            <span className="min-w-0 break-words">{errorMsg}</span>
+            <button onClick={() => setErrorMsg("")} aria-label="Dismiss error" className="shrink-0 text-xs underline px-2 py-0.5 rounded">Dismiss</button>
+          </div>
+        )}
+
+        {shareToast && (
+          <div role="status" aria-live="polite" className="bg-emerald-950/70 border border-emerald-700/60 text-emerald-200 px-3 py-2 rounded-xl text-xs md:text-sm break-words">
+            {shareToast}
+          </div>
+        )}
+
+        {hasFaultBanner && (() => {
+          const firstErr = redFlags.find((f) => normalizeSeverity(f.severity) === "error");
+          const dtcCount = (obd.dtcData?.dtcs?.length || 0) + (obd.dtcData?.permanent_dtcs?.length || 0);
+          return (
+            <div role="alert" className="bg-rose-950/80 border border-rose-600/80 text-rose-100 px-3 py-2 rounded-xl text-xs flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="w-2 h-2 rounded-full bg-rose-400 animate-pulse flex-shrink-0" />
+                <span className="font-semibold truncate">
+                  {firstErr ? firstErr.title : (obd.dtcData?.mil_on ? "Check Engine Light (MIL) ON" : `${dtcCount} Active Fault Code(s)`)}
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5 flex-shrink-0">
+                <button
+                  onClick={() => { setMobileTab("live"); setLiveSubTab("mechanic"); setRightTab("anomalies"); }}
+                  className="px-2.5 py-1 rounded-md bg-rose-900/80 hover:bg-rose-800 border border-rose-600/70 text-[11px] font-medium"
+                >
+                  Debug Alerts
+                </button>
+                <button
+                  onClick={() => setMobileTab("passport")}
+                  className="px-2.5 py-1 rounded-md bg-rose-900/80 hover:bg-rose-800 border border-rose-600/70 text-[11px] font-medium"
+                >
+                  Passport
+                </button>
+              </div>
+            </div>
+          );
+        })()}
+
         <GaragePanel
           isMobileLandscape={isMobileLandscape}
           mobileTab={mobileTab}
