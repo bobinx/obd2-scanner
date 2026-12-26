@@ -196,13 +196,21 @@ export function GaragePanel({
               </button>
             )}
             {status.connected && (
-              <button
-                onClick={onTestAdapter}
-                disabled={adapterTest.running}
-                className="bg-slate-800/70 hover:bg-slate-700 border border-slate-700 rounded-lg px-3.5 py-2 text-sm text-slate-200 min-h-[42px] whitespace-nowrap disabled:opacity-40"
-              >
-                {adapterTest.running ? "Testing..." : "Test"}
-              </button>
+              <>
+                <button
+                  onClick={onTestAdapter}
+                  disabled={adapterTest.running}
+                  className="bg-slate-800/70 hover:bg-slate-700 border border-slate-700 rounded-lg px-3.5 py-2 text-sm text-slate-200 min-h-[42px] whitespace-nowrap disabled:opacity-40"
+                >
+                  {adapterTest.running ? "Testing..." : "Test"}
+                </button>
+                <button
+                  onClick={onResetPeaks}
+                  className="bg-slate-800/70 hover:bg-slate-700 border border-slate-700 rounded-lg px-3.5 py-2 text-sm text-slate-200 min-h-[42px] whitespace-nowrap"
+                >
+                  Reset stats
+                </button>
+              </>
             )}
             {!isNativeIOS && (
               <button
@@ -299,30 +307,22 @@ export function GaragePanel({
           </div>
         )}
 
-        <div className="flex items-center justify-between w-full lg:w-auto gap-3">
-          <div className="flex items-center gap-2">
-            <label htmlFor="petrol-price" className="text-[11px] font-semibold uppercase tracking-wide text-slate-400 whitespace-nowrap">
-              Fuel (₹/L)
-            </label>
-            <input
-              ref={petrolInputRef}
-              id="petrol-price"
-              type="number"
-              min="1"
-              step="0.5"
-              value={petrolPrice}
-              onChange={(e) => onPetrolPriceChange(e.target.value)}
-              onBlur={(e) => onUpdatePetrolPrice(e.target.value)}
-              onKeyDown={(e) => e.key === "Enter" && onUpdatePetrolPrice(e.target.value)}
-              className="w-20 bg-slatebg border border-slate-700 rounded-lg px-2.5 py-1.5 font-mono text-slate-100 text-base sm:text-sm min-h-[38px] lg:min-h-[34px]"
-            />
-          </div>
-          <button
-            onClick={onResetPeaks}
-            className="lg:hidden bg-slate-800/70 hover:bg-slate-700 border border-slate-700 rounded-lg px-3 py-1.5 text-sm text-slate-200 min-h-[38px] whitespace-nowrap"
-          >
-            Reset stats
-          </button>
+        <div className="flex items-center justify-between lg:justify-start w-full lg:w-auto gap-3">
+          <label htmlFor="petrol-price" className="text-[11px] font-semibold uppercase tracking-wide text-slate-400 whitespace-nowrap">
+            Fuel price (₹/L)
+          </label>
+          <input
+            ref={petrolInputRef}
+            id="petrol-price"
+            type="number"
+            min="1"
+            step="0.5"
+            value={petrolPrice}
+            onChange={(e) => onPetrolPriceChange(e.target.value)}
+            onBlur={(e) => onUpdatePetrolPrice(e.target.value)}
+            onKeyDown={(e) => e.key === "Enter" && onUpdatePetrolPrice(e.target.value)}
+            className="w-24 bg-slatebg border border-slate-700 rounded-lg px-2.5 py-1.5 font-mono text-slate-100 text-base sm:text-sm min-h-[38px] lg:min-h-[34px]"
+          />
         </div>
       </div>
     </section>
