@@ -31,7 +31,15 @@ pip install -r requirements.txt
 python server.py
 ```
 
-Open `http://127.0.0.1:8765`. Pick **Demo Adapter [SIM]** in Garage if you don't have an adapter plugged in.
+Open `http://127.0.0.1:8765`.
+
+Supports ELM327-compatible BLE (Bluetooth Low Energy) and USB or Bluetooth serial adapters (CAN ISO 15765-4, KWP2000, and ISO 9141-2).
+
+To connect:
+
+1. Plug the ELM327 adapter into your car's OBD2 port and turn the ignition on.
+2. Open **Garage**, tap **Scan**, and pick your BLE or serial adapter (or **Demo Adapter [SIM]** to test without hardware).
+3. Select your vehicle profile and tap **Connect**.
 
 ### iOS app
 
