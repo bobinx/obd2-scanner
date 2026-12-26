@@ -167,24 +167,29 @@ extension ELM327Session {
             for base in [0x00, 0x20, 0x40, 0x60, 0x80, 0xA0, 0xC0, 0xE0] {
                 let cmd = String(format: "06%02X", base)
                 let prefix = String(format: "46%02X", base)
-                guard let resp = try? await sendCommand(cmd, timeout: 2.0) else { break }
-                if let neg = OBDParsers.parseHexBytes(resp, prefix: "7F06", protocol: protoName), let code = neg.first {
-                    nrc = String(format: "0x%02X", code)
-                    break
-                }
                 var matched = false
                 var anyMore = false
-                for r in OBDParsers.parseEcuResponses(resp, prefix: prefix, protocol: protoName) where r.payload.count >= 4 {
-                    matched = true
-                    let d = r.payload
-                    let mask = (UInt32(d[0]) << 24) | (UInt32(d[1]) << 16) | (UInt32(d[2]) << 8) | UInt32(d[3])
-                    for i in 0..<32 where (mask & (1 << (31 - i))) != 0 {
-                        let mid = base + i + 1
-                        if mid % 0x20 != 0 && !supportedMids.contains(mid) { supportedMids.append(mid) }
+                let maxAttempts = (base == 0x00) ? 2 : 1
+                for attempt in 0..<maxAttempts {
+                    guard let resp = try? await sendCommand(cmd, timeout: 2.5) else { break }
+                    if let neg = OBDParsers.parseHexBytes(resp, prefix: "7F06", protocol: protoName), let code = neg.first {
+                        nrc = String(format: "0x%02X", code)
+                        break
                     }
-                    if (mask & 1) != 0 { anyMore = true }
+                    for r in OBDParsers.parseEcuResponses(resp, prefix: prefix, protocol: protoName) where r.payload.count >= 4 {
+                        matched = true
+                        let d = r.payload
+                        let mask = (UInt32(d[0]) << 24) | (UInt32(d[1]) << 16) | (UInt32(d[2]) << 8) | UInt32(d[3])
+                        for i in 0..<32 where (mask & (1 << (31 - i))) != 0 {
+                            let mid = base + i + 1
+                            if mid % 0x20 != 0 && !supportedMids.contains(mid) { supportedMids.append(mid) }
+                        }
+                        if (mask & 1) != 0 { anyMore = true }
+                    }
+                    if matched || nrc != nil || attempt + 1 >= maxAttempts { break }
+                    try? await Task.sleep(nanoseconds: 100_000_000)
                 }
-                if !matched || !anyMore { break }
+                if nrc != nil || !matched || !anyMore { break }
             }
 
             if supportedMids.isEmpty {

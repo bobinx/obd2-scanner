@@ -493,26 +493,31 @@ class OBD2Session:
         headers_on = await self._set_headers_mode(True)
         try:
             for base in (0x00, 0x20, 0x40, 0x60, 0x80, 0xA0, 0xC0, 0xE0):
-                raw = await self.transport.send_command(f"06{base:02X}", timeout=2.0)
-                neg = parse_hex_bytes(raw, "7F06", protocol=self.protocol)
-                if neg:
-                    nrc, status = f"0x{neg[0]:02X}", "unsupported"
-                    break
                 any_more, matched = False, False
-                for resp in parse_ecu_responses(raw, f"46{base:02X}", protocol=self.protocol):
-                    data = resp["payload"]
-                    if len(data) < 4:
-                        continue
-                    matched = True
-                    mask = (data[0] << 24) | (data[1] << 16) | (data[2] << 8) | data[3]
-                    for i in range(32):
-                        if mask & (1 << (31 - i)):
-                            mid = base + i + 1
-                            if mid % 0x20 != 0 and mid not in supported_mids:
-                                supported_mids.append(mid)
-                    if mask & 1:
-                        any_more = True
-                if not matched or not any_more:
+                max_attempts = 2 if base == 0x00 else 1
+                for attempt in range(max_attempts):
+                    raw = await self.transport.send_command(f"06{base:02X}", timeout=2.5)
+                    neg = parse_hex_bytes(raw, "7F06", protocol=self.protocol)
+                    if neg:
+                        nrc, status = f"0x{neg[0]:02X}", "unsupported"
+                        break
+                    for resp in parse_ecu_responses(raw, f"46{base:02X}", protocol=self.protocol):
+                        data = resp["payload"]
+                        if len(data) < 4:
+                            continue
+                        matched = True
+                        mask = (data[0] << 24) | (data[1] << 16) | (data[2] << 8) | data[3]
+                        for i in range(32):
+                            if mask & (1 << (31 - i)):
+                                mid = base + i + 1
+                                if mid % 0x20 != 0 and mid not in supported_mids:
+                                    supported_mids.append(mid)
+                        if mask & 1:
+                            any_more = True
+                    if matched or nrc is not None or attempt + 1 >= max_attempts:
+                        break
+                    await asyncio.sleep(0.1)
+                if nrc is not None or not matched or not any_more:
                     break
 
             if not supported_mids:

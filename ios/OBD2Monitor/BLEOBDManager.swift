@@ -167,35 +167,25 @@ final class BLEOBDManager: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
             throw NSError(domain: "BLEOBD", code: 10, userInfo: [NSLocalizedDescriptionKey: "Command contains non-ASCII characters"])
         }
 
-        return try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { (cont: CheckedContinuation<String, Error>) in
-                if Task.isCancelled {
-                    cont.resume(throwing: CancellationError())
-                    return
-                }
-                self.rxBuffer.removeAll()
-                self.cmdCont = cont
+        return try await withCheckedThrowingContinuation { (cont: CheckedContinuation<String, Error>) in
+            self.rxBuffer.removeAll()
+            self.cmdCont = cont
 
-                let timer = DispatchSource.makeTimerSource(queue: .main)
-                timer.schedule(deadline: .now() + timeout)
-                timer.setEventHandler { [weak self] in
-                    guard let self else { return }
-                    let partial = Self.decodeRX(self.rxBuffer)
-                    let msg = partial.isEmpty
-                        ? "OBD2 command '\(cmd)' timed out"
-                        : "OBD2 command '\(cmd)' timed out (partial: \(partial))"
-                    self.finishCmd(with: .failure(NSError(domain: "BLEOBD", code: 11, userInfo: [NSLocalizedDescriptionKey: msg])))
-                }
-                self.cmdTimer = timer
-                timer.resume()
+            let timer = DispatchSource.makeTimerSource(queue: .main)
+            timer.schedule(deadline: .now() + timeout)
+            timer.setEventHandler { [weak self] in
+                guard let self else { return }
+                let partial = Self.decodeRX(self.rxBuffer)
+                let msg = partial.isEmpty
+                    ? "OBD2 command '\(cmd)' timed out"
+                    : "OBD2 command '\(cmd)' timed out (partial: \(partial))"
+                self.finishCmd(with: .failure(NSError(domain: "BLEOBD", code: 11, userInfo: [NSLocalizedDescriptionKey: msg])))
+            }
+            self.cmdTimer = timer
+            timer.resume()
 
-                let writeType: CBCharacteristicWriteType = wc.properties.contains(.write) ? .withResponse : .withoutResponse
-                p.writeValue(payload, for: wc, type: writeType)
-            }
-        } onCancel: {
-            Task { @MainActor [weak self] in
-                self?.finishCmd(with: .failure(CancellationError()))
-            }
+            let writeType: CBCharacteristicWriteType = wc.properties.contains(.write) ? .withResponse : .withoutResponse
+            p.writeValue(payload, for: wc, type: writeType)
         }
     }
 
