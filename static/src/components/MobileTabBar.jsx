@@ -48,7 +48,6 @@ export function MobileTabBar({ isMobileLandscape, mobileTab, badgeCount, onSelec
   return (
     <nav
       aria-label="Primary sections"
-      role="tablist"
       className={`${isMobileLandscape ? "hidden" : "lg:hidden"} fixed bottom-0 inset-x-0 z-30 bg-panel/95 backdrop-blur border-t border-borderc px-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] pb-[max(0.25rem,env(safe-area-inset-bottom))]`}
     >
       <div className="grid grid-cols-4">
@@ -57,11 +56,10 @@ export function MobileTabBar({ isMobileLandscape, mobileTab, badgeCount, onSelec
           return (
             <button
               key={tab.id}
-              role="tab"
-              aria-selected={active}
+              aria-current={active ? "page" : undefined}
               onClick={() => onSelectTab(tab.id)}
-              className={`relative flex flex-col items-center justify-center gap-0.5 pt-1.5 pb-1 leading-none text-[10px] font-medium transition ${
-                active ? "text-sky-400" : "text-slate-400 hover:text-slate-200"
+              className={`relative flex flex-col items-center justify-center gap-0.5 min-h-[44px] pt-1.5 pb-1 leading-none text-[10px] font-medium border-t-2 transition ${
+                active ? "border-sky-400 text-sky-400" : "border-transparent text-slate-400 hover:text-slate-200"
               }`}
             >
               <span className="relative">

@@ -35,7 +35,7 @@ export function PassportView({
   };
 
   return (
-    <div className={`${!isMobileLandscape && mobileTab === "passport" ? "block" : "hidden"} lg:block space-y-3 md:space-y-4`}>
+    <div className={`${!isMobileLandscape && mobileTab === "passport" ? "block" : "hidden"} space-y-3 md:space-y-4`}>
       {/* Vehicle Health & Stats Passport Card */}
       <section aria-label="Vehicle health" className="bg-panel border border-borderc rounded-xl p-3.5 md:p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-borderc pb-2.5">
@@ -209,11 +209,17 @@ export function PassportView({
             <button
               onClick={onReadMode06}
               disabled={!status.connected || loadingMode06}
-              className="bg-sky-800 hover:bg-sky-700 text-white px-3.5 py-2 rounded-lg text-xs font-medium min-h-[38px] disabled:opacity-40"
+              className="bg-sky-700 hover:bg-sky-600 text-white px-3.5 py-2 rounded-lg text-xs font-medium min-h-[38px] disabled:opacity-40"
             >
               {loadingMode06 ? "Reading Mode 06..." : "Read Mode 06"}
             </button>
           </div>
+
+          {!mode06Data && (
+            <div className="text-xs text-slate-400">
+              Not read yet. Connect to an ECU and tap Read Mode 06.
+            </div>
+          )}
 
           {mode06Data && (() => {
             const tests = Array.isArray(mode06Data) ? mode06Data : (mode06Data.tests || []);
@@ -235,7 +241,10 @@ export function PassportView({
                   </div>
                 )}
                 {tests.length > 0 ? (
-                  <div>
+                  <div className="space-y-2">
+                    <div className="text-[11px] text-slate-400">
+                      UNKNOWN / NO LIMITS means the ECU did not report pass/fail thresholds for that test ID.
+                    </div>
                     <div className="md:hidden space-y-2">
                       {tests.map((t, idx) => {
                         const badge = statusMeta(t);

@@ -1,6 +1,7 @@
 import { SEVERITY_STYLES, normalizeSeverity, formatPidValue, getPidGuide } from "../domain/constants.js";
 
 export function MechanicWorkbench({
+  connected,
   liveSubTab,
   rightTab,
   onSelectRightTab,
@@ -19,7 +20,7 @@ export function MechanicWorkbench({
   onSendRaw,
 }) {
   return (
-    <div className={`${liveSubTab === "mechanic" ? "flex" : "hidden"} lg:flex lg:col-span-5 lg:sticky lg:top-4 bg-panel border border-borderc rounded-xl p-3.5 md:p-4 flex-col`}>
+    <div className={`${liveSubTab === "mechanic" ? "flex" : "hidden"} lg:flex lg:col-span-5 lg:sticky lg:top-20 bg-panel border border-borderc rounded-xl p-3.5 md:p-4 flex-col`}>
       <div role="tablist" aria-label="Debug views" className="flex flex-wrap gap-1.5 border-b border-borderc pb-2.5 mb-3">
         {[
           { id: "pids", label: "PIDs" },
@@ -164,12 +165,16 @@ export function MechanicWorkbench({
 
       {rightTab === "console" && (
         <div className="flex flex-col gap-2.5 text-xs">
+          {!connected && (
+            <div className="text-[11px] text-amber-300">Connect an adapter to send commands.</div>
+          )}
           <div className="flex gap-1.5 flex-wrap">
             {["ATRV", "ATDP", "0100", "0120", "0140", "0101", "0902"].map((c) => (
               <button
                 key={c}
+                disabled={!connected}
                 onClick={() => { onRawCmdChange(c); onSendRaw(c); }}
-                className="px-2.5 py-1.5 rounded-md bg-slatebg border border-slate-700 font-mono text-slate-300 hover:border-sky-500 min-h-[34px]"
+                className="px-2.5 py-1.5 rounded-md bg-slatebg border border-slate-700 font-mono text-slate-300 hover:border-sky-500 disabled:opacity-40 disabled:cursor-not-allowed min-h-[34px]"
               >
                 {c}
               </button>
@@ -180,11 +185,15 @@ export function MechanicWorkbench({
               aria-label="Raw AT or OBD hex command"
               value={rawCmd}
               onChange={(e) => onRawCmdChange(e.target.value)}
-              onKeyDown={(e) => e.key === "Enter" && onSendRaw()}
+              onKeyDown={(e) => connected && e.key === "Enter" && onSendRaw()}
               placeholder="AT or OBD hex (e.g. 010C, 2101)"
               className="flex-1 bg-slatebg border border-slate-700 rounded-lg px-2.5 py-1.5 font-mono text-base sm:text-xs text-slate-100 min-h-[38px]"
             />
-            <button onClick={() => onSendRaw()} className="bg-sky-700 hover:bg-sky-600 text-white px-3.5 py-1.5 rounded-lg font-medium min-h-[38px]">
+            <button
+              disabled={!connected}
+              onClick={() => onSendRaw()}
+              className="bg-sky-700 hover:bg-sky-600 disabled:opacity-40 disabled:cursor-not-allowed text-white px-3.5 py-1.5 rounded-lg font-medium min-h-[38px]"
+            >
               Send
             </button>
           </div>

@@ -25,6 +25,7 @@ export function useObdConnection({
   const [devices, setDevices] = useState([]);
   const [selectedDevice, setSelectedDevice] = useState("");
   const [scanning, setScanning] = useState(false);
+  const [scanNote, setScanNote] = useState("");
   const [connecting, setConnecting] = useState(false);
   const [rawCmd, setRawCmd] = useState("ATRV");
   const [rawLog, setRawLog] = useState([]);
@@ -35,6 +36,7 @@ export function useObdConnection({
   const scanDevices = async () => {
     setScanning(true);
     setErrorMsg("");
+    setScanNote("");
     try {
       const res = await fetch("/api/devices?scan_ble=true");
       const data = await res.json();
@@ -42,7 +44,7 @@ export function useObdConnection({
       setDevices(all);
       const obdDev = all.find((d) => d.likely_obd);
       setSelectedDevice(obdDev ? JSON.stringify({ mode: obdDev.mode, address: obdDev.address }) : "");
-      if (data.ble_error) setErrorMsg("BLE scan note: " + data.ble_error);
+      setScanNote(data.ble_error ? "BLE scan note: " + data.ble_error : "");
     } catch (e) {
       setErrorMsg("Scan failed: " + e.message);
     } finally {
@@ -276,6 +278,7 @@ export function useObdConnection({
     selectedDevice,
     setSelectedDevice,
     scanning,
+    scanNote,
     connecting,
     status: sock.status,
     metrics: sock.metrics,

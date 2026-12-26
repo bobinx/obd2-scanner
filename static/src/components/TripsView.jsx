@@ -15,7 +15,7 @@ export function TripsView({
   onDeleteSession,
 }) {
   return (
-    <div className={`${!isMobileLandscape && mobileTab === "trips" ? "block" : "hidden"} lg:block space-y-3 md:space-y-4`}>
+    <div className={`${!isMobileLandscape && mobileTab === "trips" ? "block" : "hidden"} space-y-3 md:space-y-4`}>
       <section
         aria-label="Recorded sessions"
         className="bg-panel border border-borderc rounded-xl p-3.5 md:p-4 space-y-3"
@@ -89,6 +89,10 @@ export function TripsView({
                     <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-400 font-mono">
                       <span>{formatDuration(s.duration_s)}</span>
                       <span>{sampleCount} samples</span>
+                      {s.trip_km != null && <span>{Number(s.trip_km).toFixed(2)} km</span>}
+                      {s.trip_avg_kml != null && <span>{Number(s.trip_avg_kml).toFixed(1)} km/L</span>}
+                      {s.trip_cost_inr != null && <span>₹{Number(s.trip_cost_inr).toFixed(2)}</span>}
+                      {s.drive_score != null && <span>Score {Math.round(s.drive_score)}/100</span>}
                     </div>
                   </div>
 

@@ -8,8 +8,8 @@ export function HeaderBar({
   onShareSnapshot,
 }) {
   return (
-    <header className={`${isMobileLandscape ? "hidden" : "sticky"} top-0 z-30 bg-slatebg/95 backdrop-blur px-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] lg:px-0 py-2 lg:py-3 pt-[calc(0.5rem+env(safe-area-inset-top))] lg:pt-3 flex items-center justify-between gap-2 border-b border-borderc`}>
-      <div className="flex items-center gap-2 min-w-0 flex-1">
+    <header className={`${isMobileLandscape ? "hidden" : "sticky"} top-0 z-30 bg-slatebg px-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] lg:px-0 py-2 lg:py-3 pt-[calc(0.5rem+env(safe-area-inset-top))] lg:pt-3 flex items-center justify-between gap-1.5 lg:gap-2 border-b border-borderc`}>
+      <div className="flex items-center gap-1.5 lg:gap-2 min-w-0 flex-1">
         <span
           role="status"
           title={status.connected ? `Connected (${status.mode.toUpperCase()})` : "Disconnected"}
@@ -25,7 +25,7 @@ export function HeaderBar({
             </h1>
             {status.connected && (
               <span className="lg:hidden px-1.5 py-0.5 rounded text-[10px] font-semibold uppercase bg-emerald-950/70 border border-emerald-700/60 text-emerald-300 flex-shrink-0">
-                {status.mode === "demo" ? "Demo" : status.mode.toUpperCase()}
+                {status.mode === "sim" || status.mode === "demo" ? "Demo" : status.mode.toUpperCase()}
               </span>
             )}
           </div>
@@ -66,7 +66,7 @@ export function HeaderBar({
           onClick={onShareSnapshot}
           title="Share raw telemetry snapshot"
           aria-label="Share raw telemetry snapshot"
-          className="inline-flex items-center justify-center w-9 h-9 md:w-10 md:h-10 rounded-lg bg-transparent hover:bg-slate-800/60 text-slate-300 hover:text-white"
+          className="inline-flex items-center justify-center w-9 h-9 md:w-10 md:h-10 rounded-lg border border-slate-700/80 bg-slate-900/60 hover:bg-slate-800 text-slate-300 hover:text-white"
         >
           <svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="w-4 h-4">
             <path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/>

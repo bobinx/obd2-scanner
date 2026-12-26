@@ -44,6 +44,7 @@ export function App() {
   const [isMobileLandscape, setIsMobileLandscape] = useState(() => {
     try { return window.matchMedia("(max-height: 500px) and (max-width: 1023px)").matches; } catch { return false; }
   });
+  const [landscapeExit, setLandscapeExit] = useState(false);
   const [isDesktopLg, setIsDesktopLg] = useState(() => {
     try { return window.matchMedia("(min-width: 1024px)").matches; } catch { return false; }
   });
@@ -53,6 +54,7 @@ export function App() {
     const mqLg = window.matchMedia("(min-width: 1024px)");
     const sync = () => {
       setIsMobileLandscape(mqLand.matches);
+      if (!mqLand.matches) setLandscapeExit(false);
       setIsDesktopLg(mqLg.matches);
     };
     sync();
@@ -65,11 +67,12 @@ export function App() {
       window.removeEventListener("resize", sync);
     };
   }, []);
+  const landscapeHudActive = isMobileLandscape && !landscapeExit;
 
   const [customCars, setCustomCars] = useState(loadCustomCars);
   const [carModalOpen, setCarModalOpen] = useState(false);
   const [editingCar, setEditingCar] = useState(null);
-  const [vehicle, setVehicle] = useState("i20_turbo_dct");
+  const [vehicle, setVehicle] = useState("generic");
   const [chartPaused, setChartPaused] = useState(false);
   const [customOpen, setCustomOpen] = useState(false);
   const [customKeys, setCustomKeys] = useState(() => {
@@ -87,9 +90,7 @@ export function App() {
   const [showUnsupported, setShowUnsupported] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
   const [shareToast, setShareToast] = useState("");
-  const [ecuWriteUnlocked, setEcuWriteUnlocked] = useState(() => {
-    try { return localStorage.getItem("obd2_ecu_write_unlocked") === "1"; } catch { return false; }
-  });
+  const [ecuWriteUnlocked, setEcuWriteUnlocked] = useState(false);
   const [mobileTab, setMobileTab] = useState("live");
   const [liveSubTab, setLiveSubTab] = useState("overview");
   const [recording, setRecording] = useState(() => {
@@ -104,8 +105,8 @@ export function App() {
 
   const activeKeys = useMemo(() => {
     if (recording) return null;
-    if (isDesktopLg) return null;
-    if (isMobileLandscape || (mobileTab === "live" && liveSubTab === "overview")) {
+    if (isDesktopLg && mobileTab === "live") return null;
+    if (landscapeHudActive || (mobileTab === "live" && liveSubTab === "overview")) {
       return [
         "rpm",
         "speed",
@@ -144,9 +145,8 @@ export function App() {
       ];
     }
     return ["rpm", "coolant_temp", "battery_v"];
-  }, [recording, isDesktopLg, isMobileLandscape, mobileTab, liveSubTab, customOpen, customKeys]);
+  }, [recording, isDesktopLg, landscapeHudActive, mobileTab, liveSubTab, customOpen, customKeys]);
 
-  const garageTapRef = useRef({ count: 0, lastAt: 0 });
   const toastTimerRef = useRef(null);
   const petrolInputRef = useRef(null);
   const profilesRef = useRef({});
@@ -194,26 +194,8 @@ export function App() {
     onError: setErrorMsg,
   });
 
-  const handleGarageSecretTap = () => {
-    if (ecuWriteUnlocked) return;
-    const now = Date.now();
-    const prev = garageTapRef.current;
-    const count = (now - prev.lastAt > 1500) ? 1 : (prev.count + 1);
-    garageTapRef.current = { count, lastAt: now };
-    if (count >= 10) {
-      garageTapRef.current = { count: 0, lastAt: 0 };
-      setEcuWriteUnlocked(true);
-      try { localStorage.setItem("obd2_ecu_write_unlocked", "1"); } catch {}
-      showToast("ECU Write / Maintenance unlocked");
-    } else if (count >= 7) {
-      const rem = 10 - count;
-      showToast(`${rem} more ${rem === 1 ? "tap" : "taps"} to unlock ECU Write`);
-    }
-  };
-
   const lockEcuWrite = () => {
     setEcuWriteUnlocked(false);
-    try { localStorage.removeItem("obd2_ecu_write_unlocked"); } catch {}
     showToast("ECU Write hidden");
   };
 
@@ -241,7 +223,7 @@ export function App() {
 
   const severityMap = useMemo(() => buildSeverityMap(redFlags), [redFlags]);
 
-  const passportVisible = isDesktopLg || (!isMobileLandscape && mobileTab === "passport");
+  const passportVisible = !landscapeHudActive && mobileTab === "passport";
   const healthPassport = useMemo(
     () => (passportVisible
       ? evaluateHealthPassport({
@@ -269,7 +251,7 @@ export function App() {
     const updated = customCars.filter((c) => c.id !== id);
     setCustomCars(updated);
     saveCustomCars(updated);
-    if (vehicle === id) setVehicle(Object.keys(obd.profiles)[0] || "i20_turbo_dct");
+    if (vehicle === id) setVehicle(Object.keys(obd.profiles)[0] || "generic");
     showToast("Custom car removed");
   };
 
@@ -311,7 +293,7 @@ export function App() {
   return (
     <div className="max-w-7xl mx-auto lg:px-6 space-y-3 md:space-y-4">
       <HeaderBar
-        isMobileLandscape={isMobileLandscape}
+        isMobileLandscape={landscapeHudActive}
         status={obd.status}
         activeProfile={activeProfile}
         metrics={obd.metrics}
@@ -320,7 +302,41 @@ export function App() {
         onShareSnapshot={shareSnapshot}
       />
 
-      <main className={`px-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] lg:px-0 ${isMobileLandscape ? "pt-[max(0.5rem,env(safe-area-inset-top))] pb-[max(0.5rem,env(safe-area-inset-bottom))]" : "pb-[calc(5.25rem+env(safe-area-inset-bottom))]"} lg:pb-6 space-y-3 md:space-y-4`}>
+      <main className={`px-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] lg:px-0 ${landscapeHudActive ? "pt-[max(0.5rem,env(safe-area-inset-top))] pb-[max(0.5rem,env(safe-area-inset-bottom))]" : "pb-[calc(5.25rem+env(safe-area-inset-bottom))]"} lg:pb-6 space-y-3 md:space-y-4`}>
+        <nav
+          aria-label="Primary sections"
+          role="tablist"
+          className="hidden lg:flex items-center gap-1 bg-panel border border-borderc rounded-xl p-1"
+        >
+          {[
+            { id: "live", label: "Live", badge: redFlags.length + obd.anomalies.length },
+            { id: "passport", label: "Passport", badge: 0 },
+            { id: "trips", label: "Trips", badge: 0 },
+            { id: "garage", label: "Garage", badge: 0 },
+          ].map((tab) => {
+            const active = mobileTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                role="tab"
+                aria-selected={active}
+                onClick={() => setMobileTab(tab.id)}
+                className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold transition ${
+                  active
+                    ? "bg-sky-700 text-white"
+                    : "text-slate-400 hover:text-slate-200 hover:bg-slate-800/60"
+                }`}
+              >
+                <span>{tab.label}</span>
+                {tab.badge > 0 && (
+                  <span className="px-1.5 min-w-[18px] h-[18px] rounded-full bg-rose-600 text-white text-[10px] font-bold inline-flex items-center justify-center">
+                    {tab.badge}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </nav>
         {errorMsg && (
           <div role="alert" className="bg-rose-950/60 border border-rose-700/60 text-rose-200 px-3 py-2 rounded-xl text-xs md:text-sm flex justify-between items-start gap-2">
             <span className="min-w-0 break-words">{errorMsg}</span>
@@ -364,7 +380,7 @@ export function App() {
         })()}
 
         <GaragePanel
-          isMobileLandscape={isMobileLandscape}
+          isMobileLandscape={landscapeHudActive}
           mobileTab={mobileTab}
           vehicle={vehicle}
           allProfiles={mergedProfiles}
@@ -372,12 +388,15 @@ export function App() {
           status={obd.status}
           connecting={obd.connecting}
           scanning={obd.scanning}
+          scanNote={obd.scanNote}
           devices={obd.devices}
           selectedDevice={obd.selectedDevice}
           adapterTest={obd.adapterTest}
           petrolPrice={obd.petrolPrice}
           petrolInputRef={petrolInputRef}
           recording={recording}
+          ecuWriteOpen={ecuWriteUnlocked}
+          onToggleEcuWrite={() => setEcuWriteUnlocked((v) => !v)}
           onToggleRecording={toggleRecording}
           onSelectVehicle={setVehicle}
           onOpenAddCar={() => { setEditingCar(null); setCarModalOpen(true); }}
@@ -389,16 +408,18 @@ export function App() {
           onDisconnect={obd.disconnect}
           onTestAdapter={obd.testAdapter}
           onCloseAdapterTest={() => obd.setAdapterTest({ running: false, results: null, error: null })}
-          onResetPeaks={obd.resetPeaks}
           onPetrolPriceChange={obd.setPetrolPrice}
           onUpdatePetrolPrice={obd.updatePetrolPrice}
         />
 
         <LiveView
-          isMobileLandscape={isMobileLandscape}
+          isMobileLandscape={landscapeHudActive}
           mobileTab={mobileTab}
           liveSubTab={liveSubTab}
           onSelectLiveSubTab={setLiveSubTab}
+          onExitLandscapeToGarage={() => { setLandscapeExit(true); setMobileTab("garage"); }}
+          onExitLandscapeToCharts={() => { setLandscapeExit(true); setMobileTab("live"); setLiveSubTab("charts"); }}
+          onToggleTheme={() => setTheme((t) => (t === "light" ? "amoled" : "light"))}
           status={obd.status}
           activeProfile={activeProfile}
           metrics={obd.metrics}
@@ -430,11 +451,12 @@ export function App() {
           onRawCmdChange={obd.setRawCmd}
           onSendRaw={obd.sendRaw}
           onResetTrip={obd.resetTrip}
+          onResetPeaks={obd.resetPeaks}
           onResetPerfRun={obd.resetPerfRun}
         />
 
         <PassportView
-          isMobileLandscape={isMobileLandscape}
+          isMobileLandscape={landscapeHudActive}
           mobileTab={mobileTab}
           healthPassport={healthPassport}
           status={obd.status}
@@ -448,7 +470,7 @@ export function App() {
         />
 
         <TripsView
-          isMobileLandscape={isMobileLandscape}
+          isMobileLandscape={landscapeHudActive}
           mobileTab={mobileTab}
           sessions={sess.sessions}
           sessionsLoading={sess.sessionsLoading}
@@ -465,7 +487,7 @@ export function App() {
         <EcuWriteSection
           unlocked={ecuWriteUnlocked}
           connected={obd.status.connected}
-          isMobileLandscape={isMobileLandscape}
+          isMobileLandscape={landscapeHudActive}
           mobileTab={mobileTab}
           onClearDTCs={obd.clearDTCs}
           onLock={lockEcuWrite}
@@ -487,14 +509,20 @@ export function App() {
       />
 
       <MobileTabBar
-        isMobileLandscape={isMobileLandscape}
+        isMobileLandscape={landscapeHudActive}
         mobileTab={mobileTab}
         badgeCount={redFlags.length + obd.anomalies.length}
-        onSelectTab={(tabId) => {
-          setMobileTab(tabId);
-          if (tabId === "garage") handleGarageSecretTap();
-        }}
+        onSelectTab={setMobileTab}
       />
+
+      {isMobileLandscape && landscapeExit && (
+        <button
+          onClick={() => setLandscapeExit(false)}
+          className="landscape-compact-tab fixed bottom-16 right-2 z-40 px-3 py-1 rounded-full text-[11px] font-semibold bg-sky-700 hover:bg-sky-600 text-white border border-sky-500 shadow-lg"
+        >
+          HUD
+        </button>
+      )}
     </div>
   );
 }

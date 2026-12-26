@@ -80,7 +80,7 @@ export function LiveChartsPanel({
             <div className="text-xs text-slate-400">Connect and poll to pick active metrics.</div>
           ) : (
             <>
-              <div className="flex flex-wrap gap-1.5">
+              <div className={`flex flex-wrap gap-1.5 ${availKeys.length > 12 ? "max-h-28 overflow-y-auto" : ""}`}>
                 {availKeys.map((k) => {
                   const p = pidCatalog.find((x) => x.key === k);
                   const active = customKeys.includes(k);
@@ -91,7 +91,7 @@ export function LiveChartsPanel({
                       onClick={() => onToggleCustomKey(k)}
                       className={`px-2.5 py-1 rounded-md text-[11px] font-mono border min-h-[30px] ${
                         active
-                          ? "bg-sky-800/70 border-sky-500 text-white"
+                          ? "bg-sky-800/70 border-sky-500 text-sky-100"
                           : "bg-slatebg border-slate-700 text-slate-400 hover:text-slate-200"
                       }`}
                     >

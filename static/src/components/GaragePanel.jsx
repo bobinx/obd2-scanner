@@ -7,12 +7,15 @@ export function GaragePanel({
   status,
   connecting,
   scanning,
+  scanNote,
   devices,
   selectedDevice,
   adapterTest,
   petrolPrice,
   petrolInputRef,
   recording,
+  ecuWriteOpen,
+  onToggleEcuWrite,
   onToggleRecording,
   onSelectVehicle,
   onOpenAddCar,
@@ -24,7 +27,6 @@ export function GaragePanel({
   onDisconnect,
   onTestAdapter,
   onCloseAdapterTest,
-  onResetPeaks,
   onPetrolPriceChange,
   onUpdatePetrolPrice,
 }) {
@@ -33,7 +35,7 @@ export function GaragePanel({
   return (
     <section
       aria-label="Garage and adapter setup"
-      className={`${!isMobileLandscape && mobileTab === "garage" ? "block" : "hidden"} lg:block space-y-3 lg:bg-panel lg:border lg:border-borderc lg:rounded-xl lg:p-3.5`}
+      className={`${!isMobileLandscape && mobileTab === "garage" ? "block" : "hidden"} space-y-3 lg:bg-panel lg:border lg:border-borderc lg:rounded-xl lg:p-3.5`}
     >
       <div className="space-y-3 lg:space-y-0 lg:grid lg:grid-cols-[minmax(220px,280px)_1fr_auto] lg:gap-3 lg:items-end">
         {/* Vehicle Card */}
@@ -162,7 +164,7 @@ export function GaragePanel({
               onChange={(e) => onSelectDevice(e.target.value)}
               className="bg-slatebg border border-slate-700 rounded-lg px-3 py-2 text-base sm:text-sm text-slate-100 flex-1 min-w-0 min-h-[42px] lg:min-h-[38px]"
             >
-              <option value="">{devices.length === 0 ? "Tap Scan to find adapter" : "Select adapter..."}</option>
+              <option value="">{scanning ? "Scanning for adapters..." : devices.length === 0 ? "Tap Scan to find adapter" : "Select adapter..."}</option>
               {devices.map((d) => (
                 <option key={`${d.mode}:${d.address}`} value={JSON.stringify({ mode: d.mode, address: d.address })}>
                   {d.name} [{d.mode.toUpperCase()}{d.rssi != null ? ` ${d.rssi} dBm` : ""}{d.likely_obd ? ", OBD" : ""}]
@@ -178,6 +180,12 @@ export function GaragePanel({
               {scanning ? "Scanning..." : "Scan"}
             </button>
           </div>
+
+          {scanNote && (
+            <div className="text-[11px] text-amber-300 leading-snug break-words">
+              {scanNote}
+            </div>
+          )}
 
           <div className="flex items-center gap-2 lg:hidden">
             {status.connected ? (
@@ -197,21 +205,13 @@ export function GaragePanel({
               </button>
             )}
             {status.connected && (
-              <>
-                <button
-                  onClick={onTestAdapter}
-                  disabled={adapterTest.running}
-                  className="bg-slate-800/70 hover:bg-slate-700 border border-slate-700 rounded-lg px-3.5 py-2 text-sm text-slate-200 min-h-[42px] whitespace-nowrap disabled:opacity-40"
-                >
-                  {adapterTest.running ? "Testing..." : "Test"}
-                </button>
-                <button
-                  onClick={onResetPeaks}
-                  className="bg-slate-800/70 hover:bg-slate-700 border border-slate-700 rounded-lg px-3.5 py-2 text-sm text-slate-200 min-h-[42px] whitespace-nowrap"
-                >
-                  Reset stats
-                </button>
-              </>
+              <button
+                onClick={onTestAdapter}
+                disabled={adapterTest.running}
+                className="bg-slate-800/70 hover:bg-slate-700 border border-slate-700 rounded-lg px-3.5 py-2 text-sm text-slate-200 min-h-[42px] whitespace-nowrap disabled:opacity-40"
+              >
+                {adapterTest.running ? "Testing..." : "Test"}
+              </button>
             )}
           </div>
         </div>
@@ -243,12 +243,6 @@ export function GaragePanel({
               {adapterTest.running ? "Testing..." : "Test"}
             </button>
           )}
-          <button
-            onClick={onResetPeaks}
-            className="bg-slate-800/70 hover:bg-slate-700 border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-200 min-h-[38px] whitespace-nowrap"
-          >
-            Reset stats
-          </button>
         </div>
       </div>
 
@@ -344,6 +338,30 @@ export function GaragePanel({
             />
           </div>
         </div>
+      </div>
+
+      {/* Advanced / ECU Write Mode Toggle */}
+      <div className="bg-panel border border-borderc lg:bg-transparent lg:border-0 lg:border-t lg:border-slate-800/80 lg:rounded-none rounded-xl p-3.5 lg:p-0 lg:pt-2.5 flex flex-wrap items-center justify-between gap-2">
+        <div className="min-w-0">
+          <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+            Advanced / Write Mode
+          </div>
+          <div className="text-xs text-slate-400">
+            Enable Mode 04 DTC clear &amp; readiness reset controls.
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={onToggleEcuWrite}
+          aria-pressed={ecuWriteOpen}
+          className={`shrink-0 px-3 py-1.5 rounded-lg text-xs font-medium border min-h-[36px] transition ${
+            ecuWriteOpen
+              ? "bg-rose-950/70 border-rose-700 text-rose-200 hover:bg-rose-900/80"
+              : "bg-slatebg border-slate-700 text-slate-300 hover:bg-slate-800"
+          }`}
+        >
+          {ecuWriteOpen ? "Hide Maintenance / ECU Write (Mode 04)" : "Maintenance / ECU Write (Mode 04)"}
+        </button>
       </div>
     </section>
   );

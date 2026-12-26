@@ -30,6 +30,15 @@ export function CarBuilderModal({ open, editingCar, onClose, onSave }) {
     }
   }, [open, editingCar]);
 
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [open, onClose]);
+
   if (!open) return null;
 
   const handleSubmit = (e) => {
@@ -50,16 +59,26 @@ export function CarBuilderModal({ open, editingCar, onClose, onSave }) {
   };
 
   return (
-    <div role="dialog" aria-modal="true" aria-label="Custom Car Builder" className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
-      <form onSubmit={handleSubmit} className="bg-panel border border-borderc rounded-xl w-full max-w-md p-4 space-y-3">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Custom Car Builder"
+      onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}
+      className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4"
+    >
+      <form
+        onSubmit={handleSubmit}
+        className="bg-panel border border-borderc rounded-xl w-full max-w-md max-h-[calc(100dvh-env(safe-area-inset-top)-env(safe-area-inset-bottom)-2rem)] overflow-y-auto p-4 space-y-3"
+      >
         <div className="flex items-center justify-between border-b border-borderc pb-2.5">
           <h3 className="text-sm font-semibold text-white">{editingCar ? "Edit Custom Car" : "Add Custom Car"}</h3>
-          <button type="button" onClick={onClose} className="text-xs text-slate-400 hover:text-white px-2 py-1">Close</button>
+          <button type="button" onClick={onClose} className="text-xs text-slate-400 hover:text-white px-2 py-1 min-h-[40px]">Close</button>
         </div>
         <div className="space-y-2.5 text-xs">
           <div>
-            <label className="block text-slate-400 mb-1">Car Name</label>
+            <label htmlFor="car-name" className="block text-slate-400 mb-1">Car Name</label>
             <input
+              id="car-name"
               required
               value={carForm.name}
               onChange={(e) => setCarForm((f) => ({ ...f, name: e.target.value }))}
@@ -69,8 +88,9 @@ export function CarBuilderModal({ open, editingCar, onClose, onSave }) {
           </div>
           <div className="grid grid-cols-2 gap-2.5">
             <div>
-              <label className="block text-slate-400 mb-1">Displacement (cc)</label>
+              <label htmlFor="car-displacement" className="block text-slate-400 mb-1">Displacement (cc)</label>
               <input
+                id="car-displacement"
                 type="number"
                 min="200"
                 max="8000"
@@ -80,8 +100,9 @@ export function CarBuilderModal({ open, editingCar, onClose, onSave }) {
               />
             </div>
             <div>
-              <label className="block text-slate-400 mb-1">Cylinders</label>
+              <label htmlFor="car-cylinders" className="block text-slate-400 mb-1">Cylinders</label>
               <input
+                id="car-cylinders"
                 type="number"
                 min="1"
                 max="12"
@@ -93,8 +114,9 @@ export function CarBuilderModal({ open, editingCar, onClose, onSave }) {
           </div>
           <div className="grid grid-cols-2 gap-2.5">
             <div>
-              <label className="block text-slate-400 mb-1">Fuel Type</label>
+              <label htmlFor="car-fuel" className="block text-slate-400 mb-1">Fuel Type</label>
               <select
+                id="car-fuel"
                 value={carForm.fuel}
                 onChange={(e) => setCarForm((f) => ({ ...f, fuel: e.target.value }))}
                 className="w-full bg-slatebg border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-100"
@@ -105,8 +127,9 @@ export function CarBuilderModal({ open, editingCar, onClose, onSave }) {
               </select>
             </div>
             <div>
-              <label className="block text-slate-400 mb-1">Redline (RPM)</label>
+              <label htmlFor="car-redline" className="block text-slate-400 mb-1">Redline (RPM)</label>
               <input
+                id="car-redline"
                 type="number"
                 min="2000"
                 max="12000"
@@ -117,8 +140,9 @@ export function CarBuilderModal({ open, editingCar, onClose, onSave }) {
             </div>
           </div>
           <div className="flex items-center justify-between gap-3 pt-1">
-            <label className="inline-flex items-center gap-2 text-slate-200 cursor-pointer">
+            <label htmlFor="car-turbo" className="inline-flex items-center gap-2 text-slate-200 cursor-pointer">
               <input
+                id="car-turbo"
                 type="checkbox"
                 checked={carForm.has_turbo}
                 onChange={(e) => setCarForm((f) => ({ ...f, has_turbo: e.target.checked }))}
@@ -128,8 +152,9 @@ export function CarBuilderModal({ open, editingCar, onClose, onSave }) {
             </label>
             {carForm.has_turbo && (
               <div className="flex items-center gap-2">
-                <label className="text-slate-400">Max Boost (psi)</label>
+                <label htmlFor="car-max-boost" className="text-slate-400">Max Boost (psi)</label>
                 <input
+                  id="car-max-boost"
                   type="number"
                   min="1"
                   max="45"

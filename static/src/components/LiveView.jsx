@@ -8,6 +8,9 @@ export function LiveView({
   mobileTab,
   liveSubTab,
   onSelectLiveSubTab,
+  onExitLandscapeToGarage,
+  onExitLandscapeToCharts,
+  onToggleTheme,
   status,
   activeProfile,
   metrics,
@@ -39,55 +42,64 @@ export function LiveView({
   onRawCmdChange,
   onSendRaw,
   onResetTrip,
+  onResetPeaks,
   onResetPerfRun,
 }) {
+  const coolantMax = activeProfile.specs?.coolant_max || 103;
   const kpiCards = [
     {
-      key: "rpm", label: "Engine RPM", unit: "rpm", fmt: (v) => Math.round(v), color: "text-sky-400",
+      key: "rpm", label: "Engine RPM", unit: "rpm", fmt: (v) => Math.round(v),
       min: 0, max: activeProfile.redline_rpm || 6500,
       getColor: (pct) => (pct > 0.9 ? "bg-rose-500" : pct > 0.78 ? "bg-amber-400" : "bg-sky-400"),
+      getValueColor: (pct) => (pct > 0.9 ? "text-rose-400" : pct > 0.78 ? "text-amber-400" : "text-slate-100"),
     },
     {
-      key: "speed", label: "Speed", unit: "km/h", fmt: (v) => Math.round(v), color: "text-emerald-400",
+      key: "speed", label: "Speed", unit: "km/h", fmt: (v) => Math.round(v),
       min: 0, max: 160,
       getColor: () => "bg-emerald-400",
+      getValueColor: () => "text-slate-100",
     },
     ...(activeProfile.has_turbo
       ? [{
-          key: "boost_psi", label: "Boost", unit: "psi", fmt: (v) => v.toFixed(1), color: "text-rose-400",
+          key: "boost_psi", label: "Boost", unit: "psi", fmt: (v) => v.toFixed(1),
           min: -10, max: activeProfile.specs?.max_boost_psi || 18,
-          getColor: (pct) => (pct > 0.85 ? "bg-rose-500" : pct > 0.65 ? "bg-amber-400" : "bg-rose-400"),
+          getColor: (pct) => (pct > 0.85 ? "bg-rose-500" : pct > 0.65 ? "bg-amber-400" : "bg-sky-400"),
+          getValueColor: (pct) => (pct > 0.85 ? "text-rose-400" : pct > 0.65 ? "text-amber-400" : "text-slate-100"),
         }]
       : [{
-          key: "engine_load", label: "Load", unit: "%", fmt: (v) => Math.round(v), color: "text-rose-400",
+          key: "engine_load", label: "Load", unit: "%", fmt: (v) => Math.round(v),
           min: 0, max: 100,
-          getColor: (pct) => (pct > 0.85 ? "bg-rose-500" : pct > 0.65 ? "bg-amber-400" : "bg-rose-400"),
+          getColor: (pct) => (pct > 0.85 ? "bg-rose-500" : pct > 0.65 ? "bg-amber-400" : "bg-sky-400"),
+          getValueColor: (pct) => (pct > 0.85 ? "text-rose-400" : pct > 0.65 ? "text-amber-400" : "text-slate-100"),
         }]),
     {
-      key: "coolant_temp", label: "Coolant", unit: "°C", fmt: (v) => Math.round(v), color: "text-amber-400",
+      key: "coolant_temp", label: "Coolant", unit: "°C", fmt: (v) => Math.round(v),
       min: 40, max: 115,
-      getColor: (_, v) => (v > 103 ? "bg-rose-500" : v < 70 ? "bg-sky-400" : "bg-emerald-400"),
+      getColor: (_, v) => (v >= coolantMax ? "bg-rose-500" : v < 70 ? "bg-sky-400" : "bg-emerald-400"),
+      getValueColor: (_, v) => (v >= coolantMax ? "text-rose-400" : v >= coolantMax - 5 ? "text-amber-400" : "text-slate-100"),
     },
     {
-      key: "battery_v", label: "Battery", unit: "V", fmt: (v) => v.toFixed(1), color: "text-purple-400",
+      key: "battery_v", label: "Battery", unit: "V", fmt: (v) => v.toFixed(1),
       min: 11.5, max: 15.0,
       getColor: (_, v) => (v < 12.1 ? "bg-rose-500" : v > 14.7 ? "bg-amber-400" : v >= 13.0 && v <= 14.6 ? "bg-emerald-400" : "bg-sky-400"),
+      getValueColor: (_, v) => (v < 12.1 ? "text-rose-400" : v > 14.7 ? "text-amber-400" : "text-slate-100"),
     },
     {
-      key: "fuel_lph", label: "Burn rate", unit: "L/h", fmt: (v) => v.toFixed(2), color: "text-cyan-400",
+      key: "fuel_lph", label: "Burn rate", unit: "L/h", fmt: (v) => v.toFixed(2),
       min: 0, max: 12,
       getColor: (pct) => (pct > 0.8 ? "bg-rose-500" : pct > 0.5 ? "bg-amber-400" : "bg-cyan-400"),
+      getValueColor: (pct) => (pct > 0.8 ? "text-rose-400" : pct > 0.5 ? "text-amber-400" : "text-slate-100"),
     },
   ];
 
   return (
     <>
-      <div className={`${isMobileLandscape || mobileTab === "live" ? "block" : "hidden"} lg:block space-y-3 md:space-y-4`}>
+      <div className={`${isMobileLandscape || mobileTab === "live" ? "block" : "hidden"} space-y-3 md:space-y-4`}>
         {!status.connected && (
           <div className="bg-sky-950/50 border border-sky-700/60 rounded-xl p-2.5 md:p-3 flex items-center justify-between gap-2">
             <div className="text-xs text-sky-100 min-w-0">
               <span className="font-semibold text-white">{activeProfile.name}</span>
-              <span className="text-sky-200/80"> · Connect adapter from Garage</span>
+              <span className="text-sky-200"> · Connect adapter from Garage</span>
             </div>
           </div>
         )}
@@ -113,14 +125,16 @@ export function LiveView({
         </div>
 
         <div className={`${isMobileLandscape || liveSubTab === "overview" ? "block" : "hidden"} lg:block space-y-3 md:space-y-4`}>
-          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-2.5 md:gap-3">
+          <div className={`grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 ${isMobileLandscape ? "gap-2" : "gap-2.5"} md:gap-3`}>
             {kpiCards.map((k) => {
               const val = metrics[k.key];
               const st = stats[k.key];
+              const pct = val != null ? Math.max(0, Math.min(1, (val - k.min) / (k.max - k.min))) : 0;
+              const valColor = val != null ? k.getValueColor(pct, val) : "text-slate-100";
               return (
-                <div key={k.key} className="bg-panel border border-borderc rounded-xl p-3">
+                <div key={k.key} className={`bg-panel border border-borderc rounded-xl ${isMobileLandscape ? "p-2" : "p-3"}`}>
                   <div className="text-[11px] text-slate-400">{k.label}</div>
-                  <div className={`text-xl md:text-2xl font-bold font-mono mt-0.5 ${k.color}`}>
+                  <div className={`text-xl md:text-2xl font-bold font-mono mt-0.5 ${valColor}`}>
                     {val != null ? k.fmt(val) : "--"} <span className="text-[11px] font-normal text-slate-400">{k.unit}</span>
                   </div>
                   <BlockGauge value={val} min={k.min} max={k.max} segments={10} getColor={k.getColor} />
@@ -133,7 +147,7 @@ export function LiveView({
           </div>
 
           <div className="bg-panel border border-borderc rounded-xl p-3.5 space-y-3">
-            <div className={`grid gap-3 items-center ${metrics.fuel_level_pct != null ? "grid-cols-2 md:grid-cols-4" : "grid-cols-3"}`}>
+            <div className={`grid gap-3 items-center ${metrics.fuel_level_pct != null ? "grid-cols-2 md:grid-cols-4" : "grid-cols-2 md:grid-cols-3"}`}>
               <div>
                 <div className="text-[11px] text-slate-400">Fuel economy</div>
                 <div className="text-lg md:text-xl font-bold font-mono text-emerald-400">
@@ -212,10 +226,16 @@ export function LiveView({
               </div>
             </div>
 
-            <div className="pt-2 border-t border-borderc flex justify-end">
+            <div className="pt-2 border-t border-borderc flex flex-wrap justify-end gap-2">
+              <button
+                onClick={onResetPeaks}
+                className="flex-1 sm:flex-none bg-slate-800 hover:bg-slate-700 border border-slate-600 rounded-lg px-3 py-2 text-xs text-slate-200 min-h-[38px]"
+              >
+                Reset min/max
+              </button>
               <button
                 onClick={onResetTrip}
-                className="w-full lg:w-auto bg-slate-800 hover:bg-slate-700 border border-slate-600 rounded-lg px-4 py-2 text-xs text-slate-200 min-h-[38px]"
+                className="flex-1 sm:flex-none bg-slate-800 hover:bg-slate-700 border border-slate-600 rounded-lg px-4 py-2 text-xs text-slate-200 min-h-[38px]"
               >
                 Reset trip
               </button>
@@ -302,6 +322,7 @@ export function LiveView({
         />
 
         <MechanicWorkbench
+          connected={Boolean(status.connected)}
           liveSubTab={liveSubTab}
           rightTab={rightTab}
           onSelectRightTab={onSelectRightTab}
@@ -320,6 +341,35 @@ export function LiveView({
           onSendRaw={onSendRaw}
         />
       </div>
+
+      {isMobileLandscape && (
+        <div
+          role="region"
+          aria-label="Landscape quick actions"
+          className="fixed bottom-2 right-2 z-40 flex items-center gap-1 rounded-full bg-panel/95 border border-borderc px-2 py-1 shadow-lg"
+        >
+          <button
+            onClick={onExitLandscapeToGarage}
+            className="landscape-compact-tab px-2.5 py-1 rounded-full text-[11px] font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700"
+          >
+            Garage
+          </button>
+          <button
+            onClick={onExitLandscapeToCharts}
+            className="landscape-compact-tab px-2.5 py-1 rounded-full text-[11px] font-semibold bg-sky-700 hover:bg-sky-600 text-white border border-sky-500"
+          >
+            Charts
+          </button>
+          <button
+            onClick={onToggleTheme}
+            title={theme === "light" ? "Switch to AMOLED dark theme" : "Switch to light theme"}
+            aria-label={theme === "light" ? "Switch to AMOLED dark theme" : "Switch to light theme"}
+            className="landscape-compact-tab px-2 py-1 rounded-full text-[11px] font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700"
+          >
+            {theme === "light" ? "Dark" : "Light"}
+          </button>
+        </div>
+      )}
     </>
   );
 }

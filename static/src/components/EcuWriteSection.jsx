@@ -33,7 +33,7 @@ export function EcuWriteSection({ unlocked, connected, isMobileLandscape, mobile
   return (
     <section
       aria-label="ECU Write and Maintenance"
-      className={`${!isMobileLandscape && mobileTab === "garage" ? "block" : "hidden"} lg:block bg-rose-950/20 border-2 border-rose-800/70 rounded-xl p-3.5 md:p-4 space-y-3`}
+      className={`${!isMobileLandscape && mobileTab === "garage" ? "block" : "hidden"} bg-rose-950/20 border-2 border-rose-800/70 rounded-xl p-3.5 md:p-4 space-y-3`}
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="space-y-0.5">

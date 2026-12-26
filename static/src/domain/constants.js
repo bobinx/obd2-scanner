@@ -155,6 +155,8 @@ export const CHART_GROUPS = {
   drive: {
     label: "Drive",
     subtitle: "Healthy drive: warm idle ~750–950 rpm; timing ~5–15° at idle, advancing with RPM and retarding under boost.",
+    yLabel: "RPM",
+    y1Label: "km/h / °",
     series: [
       { key: "rpm", label: "RPM", color: "#38bdf8", yAxisID: "y" },
       { key: "speed", label: "Speed (km/h)", color: "#22c55e", yAxisID: "y1" },
@@ -164,6 +166,8 @@ export const CHART_GROUPS = {
   air: {
     label: "Turbo & Air",
     subtitle: "Healthy air: turbo idles in vacuum (-6 to -9 psi) and builds boost on throttle (NA MAP ~25–35 kPa at idle); load tracks pedal.",
+    yLabel: "PSI / kPa",
+    y1Label: "%",
     series: [
       { key: "boost_psi", label: "Boost (PSI)", color: "#fb7185", yAxisID: "y", onlyTurbo: true },
       { key: "map_kpa", label: "MAP (kPa)", color: "#38bdf8", yAxisID: "y", onlyNA: true },
@@ -189,9 +193,11 @@ export const CHART_GROUPS = {
   economy: {
     label: "Fuel Economy",
     subtitle: "Healthy fuel: efficiency peaks on steady cruise and drops to 0 km/L stopped; warm idle burn ~0.5–1.1 L/h.",
+    yLabel: "km/L",
+    y1Label: "km/h / L/h",
     series: [
       { key: "inst_kml", label: "Efficiency (km/L)", color: "#22c55e", yAxisID: "y" },
-      { key: "speed", label: "Speed (km/h)", color: "#38bdf8", yAxisID: "y" },
+      { key: "speed", label: "Speed (km/h)", color: "#38bdf8", yAxisID: "y1" },
       { key: "fuel_lph", label: "Burn Rate (L/h)", color: "#fb7185", yAxisID: "y1" },
     ],
   },

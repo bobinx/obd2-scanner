@@ -72,7 +72,7 @@ export function LineChartCanvas({
 
     const plugins = {
       legend: {
-        labels: { color: c.legend, boxWidth: 12, font: { size: 11 } },
+        labels: { color: c.legend, boxWidth: 12, padding: 12, font: { size: 12 } },
       },
     };
     if (isCustom) {
@@ -100,7 +100,7 @@ export function LineChartCanvas({
         plugins,
         scales: {
           x: {
-            ticks: { color: c.tick, maxTicksLimit: 8, font: { size: 10 } },
+            ticks: { color: c.tick, maxTicksLimit: 8, font: { size: 11 } },
             grid: { color: c.grid },
           },
           y: {
@@ -108,8 +108,8 @@ export function LineChartCanvas({
             position: "left",
             min: grp?.yMin,
             max: grp?.yMax,
-            title: grp?.yLabel ? { display: true, text: grp.yLabel, color: c.tick, font: { size: 10 } } : { display: false },
-            ticks: { color: c.tick, font: { size: 10 } },
+            title: grp?.yLabel ? { display: true, text: grp.yLabel, color: c.tick, font: { size: 11 } } : { display: false },
+            ticks: { color: c.tick, font: { size: 11 } },
             grid: { color: c.grid },
           },
           y1: {
@@ -118,8 +118,8 @@ export function LineChartCanvas({
             display: false,
             min: grp?.y1Min,
             max: grp?.y1Max,
-            title: grp?.y1Label ? { display: true, text: grp.y1Label, color: c.tick, font: { size: 10 } } : { display: false },
-            ticks: { color: c.tick, font: { size: 10 } },
+            title: grp?.y1Label ? { display: true, text: grp.y1Label, color: c.tick, font: { size: 11 } } : { display: false },
+            ticks: { color: c.tick, font: { size: 11 } },
             grid: { drawOnChartArea: false },
           },
         },
@@ -209,15 +209,15 @@ export function LineChartCanvas({
     if (normalize) {
       ySc.min = 0;
       ySc.max = 100;
-      ySc.title = { display: true, text: "%", color: tickColor, font: { size: 10 } };
+      ySc.title = { display: true, text: "%", color: tickColor, font: { size: 11 } };
       y1Sc.display = false;
     } else {
       ySc.min = undefined;
       ySc.max = undefined;
-      ySc.title = unitOrder[0] ? { display: true, text: unitOrder[0], color: tickColor, font: { size: 10 } } : { display: false };
+      ySc.title = unitOrder[0] ? { display: true, text: unitOrder[0], color: tickColor, font: { size: 11 } } : { display: false };
       const hasY1 = datasets.some((d) => d.yAxisID === "y1");
       y1Sc.display = hasY1;
-      y1Sc.title = unitOrder[1] ? { display: true, text: unitOrder[1], color: tickColor, font: { size: 10 } } : { display: false };
+      y1Sc.title = unitOrder[1] ? { display: true, text: unitOrder[1], color: tickColor, font: { size: 11 } } : { display: false };
     }
     chartRef.current.data.labels = labels;
     chartRef.current.data.datasets = datasets;
