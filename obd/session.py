@@ -4,7 +4,7 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 from obd.faults import FaultEvaluator
-from obd.pids import OBD_PIDS, PID_BY_CODE, PIDDefinition
+from obd.pids import OBD_PIDS, PID_BY_CODE, PIDDefinition, _dec_wb_ma, _dec_wb_v
 from obd.profiles import VEHICLE_PROFILES, normalize_custom_profile
 from obd.protocol import (
     decode_dtc, extract_dtcs_from_response, parse_ecu_responses,
@@ -357,6 +357,14 @@ class OBD2Session:
             out[p.key] = val
         if p.key in ("o2_b1s1", "o2_b1s2") and len(data) >= 2 and data[1] != 0xFF:
             out[f"{p.key}_stft"] = round((data[1] - 128) * 100.0 / 128.0, 1)
+        if p.pid == "0124" and len(data) >= 4:
+            v = _dec_wb_v(data)
+            if v is not None:
+                out["o2_b1s1_wb_v"] = v
+        if p.pid == "0134" and len(data) >= 4:
+            ma = _dec_wb_ma(data)
+            if ma is not None:
+                out["o2_b1s1_wb_ma"] = ma
 
     def _parse_multi_pid(self, data_bytes: List[int], pids: List[PIDDefinition]) -> Dict[str, Any]:
         """Parse concatenated 41 <pid1><data1><pid2><data2>... CAN multi-PID payload."""

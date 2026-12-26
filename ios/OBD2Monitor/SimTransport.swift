@@ -30,9 +30,9 @@ final class SimTransport: OBDTransport {
         if c == "ATDP" { return "ISO 15765-4 (CAN 11/500)" }
         if c == "ATRV" { return String(format: "%.1fV", 14.2 + 0.1 * sin(t * 0.7)) }
         if c == "0100" { return isTurbo ? "4100BE3F9803" : "4100BE3E9801" }
-        if c == "0120" { return isTurbo ? "4120A003A011" : "412080018001" }
+        if c == "0120" { return isTurbo ? "4120B003A011" : "412080018001" }
         if c == "012F" { return "412FA6" }
-        if c == "0140" { return isTurbo ? "414054800011" : "414040000000" }
+        if c == "0140" { return isTurbo ? "41406C800011" : "414040000000" }
         if c == "0160" { return "416000000000" }
         if c == "0101" { return "410100076500" }
         if c == "0103" { return "41030200" }
@@ -89,10 +89,25 @@ final class SimTransport: OBDTransport {
         case "0107": return "410783"
         case "0114": return String(format: "4114%02XFF", Int((0.45 + 0.35 * sin(t * 2.5)) * 200) & 0xFF)
         case "0115": return String(format: "4115%02XFF", Int((0.65 + 0.05 * sin(t * 0.5)) * 200) & 0xFF)
+        case "0124":
+            let eq = pedal > 65 ? 0.94 : 1.0
+            let ab = Int(eq * 65536.0 / 2.0)
+            let cd = Int((3.3 + (eq - 1.0) * 4.0) * 65536.0 / 8.0)
+            return isTurbo ? String(format: "4124%02X%02X%02X%02X", (ab >> 8) & 0xFF, ab & 0xFF, (cd >> 8) & 0xFF, cd & 0xFF) : "NO DATA"
+        case "0134":
+            let eq = pedal > 65 ? 0.94 : 1.0
+            let ab = Int(eq * 65536.0 / 2.0)
+            let cd = Int(((eq - 1.0) * 1.5 + 128.0) * 256.0)
+            return isTurbo ? String(format: "4134%02X%02X%02X%02X", (ab >> 8) & 0xFF, ab & 0xFF, (cd >> 8) & 0xFF, cd & 0xFF) : "NO DATA"
+        case "0143":
+            let v = Int(min(180.0, 20.0 + pedal * 1.4) * 255.0 / 100.0)
+            return isTurbo ? String(format: "4143%02X%02X", (v >> 8) & 0xFF, v & 0xFF) : "NO DATA"
         case "0144":
             let eq = pedal > 65 ? 0.94 : 1.0
             let v = Int(eq * 65536.0 / 2.0)
             return isTurbo ? String(format: "4144%02X%02X", (v >> 8) & 0xFF, v & 0xFF) : "NO DATA"
+        case "0145":
+            return isTurbo ? String(format: "4145%02X", Int(max(0.0, pedal - 5.0) * 255.0 / 100.0) & 0xFF) : "NO DATA"
         case "013C":
             let v = Int((460.0 + pedal * 2.0 + 40.0) * 10.0)
             return isTurbo ? String(format: "413C%02X%02X", (v >> 8) & 0xFF, v & 0xFF) : "NO DATA"

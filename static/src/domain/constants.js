@@ -16,7 +16,12 @@ export const PID_GUIDE = {
   stft: "Short-term fuel correction. Healthy is within ±5%.",
   ltft: "Long-term learned fuel correction. >±10% flags lean/rich mixture.",
   o2_b1s1: "Upstream O2 sensor (pre-cat). Should oscillate 0.1–0.85 V in closed loop.",
+  o2_b1s1_wb_lambda: "Wideband upstream O2 equivalence ratio (0124/0134). ~1.000 at stoich; <1.000 rich under boost.",
+  o2_b1s1_wb_v: "Wideband upstream O2 sensor voltage (0124).",
+  o2_b1s1_wb_ma: "Wideband upstream O2 pump current (0134, mA). ~0 mA at stoich; negative rich, positive lean.",
   o2_b1s2: "Post-cat O2 sensor. Steady ~0.6–0.7 V means cat is working; 1.275 V = no signal.",
+  abs_load_pct: "Absolute engine load (0143, %). Can exceed 100% under turbo boost.",
+  rel_throttle_pct: "Relative throttle position above closed-stop (0145, %). ~0–5% at idle.",
   equiv_ratio: "Commanded lambda (1.0 = stoich 14.7:1, <1.0 = rich under boost).",
   cat_temp_b1s1: "Catalytic converter temp. Needs >350 °C to light off for PUC.",
   ambient_temp: "Outside air temperature.",
@@ -53,8 +58,13 @@ export const SEVERITY_STYLES = {
 
 export const EXTRA_PIDS = [
   { pid: "0103", key: "fuel_status", label: "Fuel System Status", unit: "" },
+  { pid: "0124", key: "o2_b1s1_wb_lambda", label: "O2 B1S1 (λ)", unit: "λ" },
+  { pid: "0124", key: "o2_b1s1_wb_v", label: "O2 B1S1 WB (V)", unit: "V" },
   { pid: "012F", key: "fuel_level_pct", label: "Fuel Level", unit: "%" },
+  { pid: "0134", key: "o2_b1s1_wb_ma", label: "O2 B1S1 WB (mA)", unit: "mA" },
   { pid: "0142", key: "ctrl_mod_v", label: "Control Module Voltage", unit: "V" },
+  { pid: "0143", key: "abs_load_pct", label: "Absolute Load", unit: "%" },
+  { pid: "0145", key: "rel_throttle_pct", label: "Relative Throttle", unit: "%" },
   { pid: "0151", key: "fuel_type", label: "Fuel Type", unit: "" },
 ];
 
@@ -76,7 +86,7 @@ export function formatPidValue(key, val) {
   if (["rpm", "speed", "coolant_temp", "intake_temp", "ambient_temp", "oil_temp", "map_kpa", "baro_kpa", "rail_pressure_kpa", "run_time_s", "mil_dist_km", "warmups_since_clear", "dist_since_clear_km"].includes(key)) {
     return String(Math.round(val));
   }
-  if (["o2_b1s1", "o2_b1s2", "equiv_ratio"].includes(key)) return Number(val).toFixed(3);
+  if (["o2_b1s1", "o2_b1s2", "o2_b1s1_wb_lambda", "o2_b1s1_wb_v", "equiv_ratio"].includes(key)) return Number(val).toFixed(3);
   if (["fuel_lph", "trip_km", "trip_cost_inr"].includes(key)) return Number(val).toFixed(2);
   if (key === "trip_fuel_l") return Number(val).toFixed(3);
   return Number(val).toFixed(1);
@@ -125,13 +135,17 @@ export function isClosedLoopFuel(metrics) {
 export const CHART_GROUPS = {
   o2_cat: {
     label: "O2 & Catalyst",
-    subtitle: "Healthy cat: B1S1 oscillates 0.1–0.9 V while B1S2 stays steady ~0.45–0.7 V.",
+    subtitle: "Healthy cat: B1S1 oscillates 0.1–0.9 V (or ~1.0 λ wideband) while B1S2 stays steady ~0.45–0.7 V.",
     yMin: 0,
     yMax: 1.05,
     yLabel: "V",
+    y1Min: 0.6,
+    y1Max: 1.5,
+    y1Label: "λ",
     series: [
       { key: "o2_b1s1", label: "O2 B1S1 (V)", color: "#22c55e", yAxisID: "y" },
       { key: "o2_b1s2", label: "O2 B1S2 (V)", color: "#fb7185", yAxisID: "y", hideIfAbove: 1.26 },
+      { key: "o2_b1s1_wb_lambda", label: "O2 B1S1 (λ)", color: "#38bdf8", yAxisID: "y1" },
     ],
   },
   fuel_trims: {
@@ -160,6 +174,7 @@ export const CHART_GROUPS = {
       { key: "throttle", label: "Throttle (%)", color: "#22c55e", yAxisID: "y1" },
       { key: "accel_pedal", label: "Pedal (%)", color: "#f59e0b", yAxisID: "y1" },
       { key: "engine_load", label: "Load (%)", color: "#a855f7", yAxisID: "y1" },
+      { key: "abs_load_pct", label: "Abs Load (%)", color: "#22d3ee", yAxisID: "y1" },
     ],
   },
   temps: {

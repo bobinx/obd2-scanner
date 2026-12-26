@@ -319,7 +319,20 @@ _PID_SIM_ENCODERS: Dict[str, Callable[[_SimSnapshot], Optional[str]]] = {
     "0106": lambda s: f"4106{int((s.stft * 128 / 100) + 128) & 0xFF:02X}",
     "0107": lambda s: f"4107{int((s.ltft * 128 / 100) + 128) & 0xFF:02X}",
     "0114": lambda s: f"4114{int(s.o2 * 200) & 0xFF:02X}FF",
+    "0124": lambda s: (
+        f"4124{(int(s.equiv * 65536 / 2) >> 8) & 0xFF:02X}{int(s.equiv * 65536 / 2) & 0xFF:02X}3000"
+        if s.is_turbo else None
+    ),
+    "0134": lambda s: (
+        f"4134{(int(s.equiv * 65536 / 2) >> 8) & 0xFF:02X}{int(s.equiv * 65536 / 2) & 0xFF:02X}8000"
+        if s.is_turbo else None
+    ),
+    "0143": lambda s: (
+        f"4143{(int(s.load * 1.15 * 255 / 100) >> 8) & 0xFF:02X}{int(s.load * 1.15 * 255 / 100) & 0xFF:02X}"
+        if s.is_turbo else None
+    ),
     "0144": lambda s: f"4144{(int(s.equiv * 65536 / 2) >> 8) & 0xFF:02X}{int(s.equiv * 65536 / 2) & 0xFF:02X}" if s.is_turbo else None,
+    "0145": lambda s: f"4145{int(max(0.0, s.pedal - 10.0) * 255 / 100) & 0xFF:02X}" if s.is_turbo else None,
     "013C": lambda s: f"413C{(int((s.cat_temp + 40) * 10) >> 8) & 0xFF:02X}{int((s.cat_temp + 40) * 10) & 0xFF:02X}" if s.is_turbo else None,
     "0146": lambda s: f"4146{int(s.ambient + 40) & 0xFF:02X}" if s.is_turbo else None,
     "015C": lambda s: f"415C{int(s.oil_temp + 40) & 0xFF:02X}" if s.is_turbo else None,
@@ -351,9 +364,9 @@ class SimulatedTransport(BaseTransport):
         if c == "0100":
             return "4100BE3F9803" if is_turbo else "4100BE3E9801"
         if c == "0120":
-            return "4120A003A011" if is_turbo else "412080018001"
+            return "4120B003A011" if is_turbo else "412080018001"
         if c == "0140":
-            return "414054800011" if is_turbo else "414040000000"
+            return "41406C800011" if is_turbo else "414040000000"
         if c == "0902":
             return _sim_vin(is_turbo)
 

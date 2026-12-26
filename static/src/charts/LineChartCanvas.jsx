@@ -116,6 +116,8 @@ export function LineChartCanvas({
             type: "linear",
             position: "right",
             display: false,
+            min: grp?.y1Min,
+            max: grp?.y1Max,
             title: grp?.y1Label ? { display: true, text: grp.y1Label, color: c.tick, font: { size: 10 } } : { display: false },
             ticks: { color: c.tick, font: { size: 10 } },
             grid: { drawOnChartArea: false },

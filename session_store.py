@@ -121,8 +121,11 @@ class SessionStore:
             row[1]
             for row in self._conn.execute("PRAGMA table_info(samples)").fetchall()
         }
-        if "fuel_level_pct" not in cols:
-            self._conn.execute("ALTER TABLE samples ADD COLUMN fuel_level_pct REAL;")
+        for col in _SAMPLE_COLUMNS_SPEC:
+            if col["key"] not in cols:
+                self._conn.execute(
+                    f"ALTER TABLE samples ADD COLUMN {col['key']} {col['sql_type']};"
+                )
 
     def recover_interrupted(self) -> int:
         """Mark any unclosed 'recording' sessions as 'interrupted'."""

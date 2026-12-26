@@ -17,7 +17,12 @@
     stft: "Short-term fuel correction. Healthy is within \xB15%.",
     ltft: "Long-term learned fuel correction. >\xB110% flags lean/rich mixture.",
     o2_b1s1: "Upstream O2 sensor (pre-cat). Should oscillate 0.1\u20130.85 V in closed loop.",
+    o2_b1s1_wb_lambda: "Wideband upstream O2 equivalence ratio (0124/0134). ~1.000 at stoich; <1.000 rich under boost.",
+    o2_b1s1_wb_v: "Wideband upstream O2 sensor voltage (0124).",
+    o2_b1s1_wb_ma: "Wideband upstream O2 pump current (0134, mA). ~0 mA at stoich; negative rich, positive lean.",
     o2_b1s2: "Post-cat O2 sensor. Steady ~0.6\u20130.7 V means cat is working; 1.275 V = no signal.",
+    abs_load_pct: "Absolute engine load (0143, %). Can exceed 100% under turbo boost.",
+    rel_throttle_pct: "Relative throttle position above closed-stop (0145, %). ~0\u20135% at idle.",
     equiv_ratio: "Commanded lambda (1.0 = stoich 14.7:1, <1.0 = rich under boost).",
     cat_temp_b1s1: "Catalytic converter temp. Needs >350 \xB0C to light off for PUC.",
     ambient_temp: "Outside air temperature.",
@@ -57,16 +62,46 @@
       unit: ""
     },
     {
+      pid: "0124",
+      key: "o2_b1s1_wb_lambda",
+      label: "O2 B1S1 (\u03BB)",
+      unit: "\u03BB"
+    },
+    {
+      pid: "0124",
+      key: "o2_b1s1_wb_v",
+      label: "O2 B1S1 WB (V)",
+      unit: "V"
+    },
+    {
       pid: "012F",
       key: "fuel_level_pct",
       label: "Fuel Level",
       unit: "%"
     },
     {
+      pid: "0134",
+      key: "o2_b1s1_wb_ma",
+      label: "O2 B1S1 WB (mA)",
+      unit: "mA"
+    },
+    {
       pid: "0142",
       key: "ctrl_mod_v",
       label: "Control Module Voltage",
       unit: "V"
+    },
+    {
+      pid: "0143",
+      key: "abs_load_pct",
+      label: "Absolute Load",
+      unit: "%"
+    },
+    {
+      pid: "0145",
+      key: "rel_throttle_pct",
+      label: "Relative Throttle",
+      unit: "%"
     },
     {
       pid: "0151",
@@ -109,6 +144,8 @@
     if ([
       "o2_b1s1",
       "o2_b1s2",
+      "o2_b1s1_wb_lambda",
+      "o2_b1s1_wb_v",
       "equiv_ratio"
     ].includes(key)) return Number(val).toFixed(3);
     if ([
@@ -156,10 +193,13 @@
   var CHART_GROUPS = {
     o2_cat: {
       label: "O2 & Catalyst",
-      subtitle: "Healthy cat: B1S1 oscillates 0.1\u20130.9 V while B1S2 stays steady ~0.45\u20130.7 V.",
+      subtitle: "Healthy cat: B1S1 oscillates 0.1\u20130.9 V (or ~1.0 \u03BB wideband) while B1S2 stays steady ~0.45\u20130.7 V.",
       yMin: 0,
       yMax: 1.05,
       yLabel: "V",
+      y1Min: 0.6,
+      y1Max: 1.5,
+      y1Label: "\u03BB",
       series: [
         {
           key: "o2_b1s1",
@@ -173,6 +213,12 @@
           color: "#fb7185",
           yAxisID: "y",
           hideIfAbove: 1.26
+        },
+        {
+          key: "o2_b1s1_wb_lambda",
+          label: "O2 B1S1 (\u03BB)",
+          color: "#38bdf8",
+          yAxisID: "y1"
         }
       ]
     },
@@ -257,6 +303,12 @@
           key: "engine_load",
           label: "Load (%)",
           color: "#a855f7",
+          yAxisID: "y1"
+        },
+        {
+          key: "abs_load_pct",
+          label: "Abs Load (%)",
+          color: "#22d3ee",
           yAxisID: "y1"
         }
       ]
@@ -706,12 +758,13 @@
       });
     }
     const o1 = metrics?.o2_b1s1;
+    const o1Wb = metrics?.o2_b1s1_wb_lambda;
     const o2 = metrics?.o2_b1s2;
-    if (o1 == null && o2 == null) {
+    if (o1 == null && o1Wb == null && o2 == null) {
       emissionsChecks.push({
         label: "O2 Sensors (B1S1 / B1S2)",
         status: "CAUTION",
-        detail: "Waiting for O2 voltage readings."
+        detail: "Waiting for O2 readings."
       });
     } else {
       const b1s2Note = o2 == null ? "B1S2 not reported" : o2 >= 1.26 ? `B1S2 ${o2.toFixed(3)} V (0xFF no signal / single-O2 calibration)` : `B1S2 ${o2.toFixed(3)} V`;
@@ -720,6 +773,12 @@
           label: "O2 Sensors (B1S1 / B1S2)",
           status: "CAUTION",
           detail: `B1S1 ${o1.toFixed(3)} V (check switching) \xB7 ${b1s2Note}.`
+        });
+      } else if (o1 == null && o1Wb != null) {
+        emissionsChecks.push({
+          label: "O2 Sensors (B1S1 / B1S2)",
+          status: "PASS",
+          detail: `Wideband B1S1 ${o1Wb.toFixed(3)} \u03BB \xB7 ${b1s2Note}.`
         });
       } else {
         emissionsChecks.push({
@@ -2462,6 +2521,8 @@
               type: "linear",
               position: "right",
               display: false,
+              min: grp?.y1Min,
+              max: grp?.y1Max,
               title: grp?.y1Label ? {
                 display: true,
                 text: grp.y1Label,

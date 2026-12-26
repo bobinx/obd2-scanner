@@ -249,12 +249,7 @@ final class ELM327Session {
             }
             let expected = "41" + item.pid.dropFirst(2)
             if let data = OBDParsers.parseHexBytes(raw, prefix: expected, protocol: protoName) {
-                if let val = OBDParsers.decodePIDValue(item.key, bytes: data) {
-                    metrics[item.key] = val
-                }
-                if (item.key == "o2_b1s1" || item.key == "o2_b1s2") && data.count >= 2 && data[1] != 0xFF {
-                    metrics["\(item.key)_stft"] = round((Double(data[1] - 128) * 100.0 / 128.0) * 10) / 10
-                }
+                OBDParsers.applyDecodedPid(item, bytes: data, to: &metrics)
             }
         }
 

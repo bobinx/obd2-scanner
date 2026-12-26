@@ -60,6 +60,7 @@
       "throttle", "accel_pedal", "engine_load", "rail_pressure_kpa",
       "intake_temp", "oil_temp", "cat_temp_b1s1", "ambient_temp",
       "timing_adv", "stft", "ltft", "equiv_ratio", "o2_b1s1",
+      "o2_b1s1_wb_lambda", "o2_b1s2", "abs_load_pct", "rel_throttle_pct",
       "fuel_level_pct",
       "fuel_lph", "inst_kml", "trip_km", "trip_fuel_l", "trip_cost_inr"
     ]

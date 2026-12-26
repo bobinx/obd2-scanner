@@ -99,20 +99,20 @@ final class SessionStore {
 
         execSQL("CREATE INDEX IF NOT EXISTS idx_samples_session_ts ON samples(session_id, ts);")
 
-        // Migrate existing databases that lack fuel_level_pct.
-        var hasFuelLevelPct = false
+        // Migrate existing databases lacking any newer schema columns.
+        var existingCols: Set<String> = []
         var pragmaStmt: OpaquePointer?
         if sqlite3_prepare_v2(db, "PRAGMA table_info(samples);", -1, &pragmaStmt, nil) == SQLITE_OK, let pragmaStmt {
             defer { sqlite3_finalize(pragmaStmt) }
             while sqlite3_step(pragmaStmt) == SQLITE_ROW {
-                if colText(pragmaStmt, 1) == "fuel_level_pct" {
-                    hasFuelLevelPct = true
-                    break
+                let name = colText(pragmaStmt, 1)
+                if !name.isEmpty {
+                    existingCols.insert(name)
                 }
             }
         }
-        if !hasFuelLevelPct {
-            execSQL("ALTER TABLE samples ADD COLUMN fuel_level_pct REAL;")
+        for col in GeneratedSchema.sampleColumns where !existingCols.contains(col.key) {
+            execSQL("ALTER TABLE samples ADD COLUMN \(col.key) \(col.sqlType);")
         }
 
         // Crash recovery: close any session left in 'recording' state from a prior run.

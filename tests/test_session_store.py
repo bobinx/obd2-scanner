@@ -178,7 +178,7 @@ class TestSessionStore(unittest.TestCase):
         self.assertEqual(tuple(header), CSV_COLUMNS)
 
     def test_csv_export_columns_timestamps_empty_cells_and_quoting(self) -> None:
-        self.assertEqual(len(RAW_TELEMETRY_COLUMNS), 31)
+        self.assertEqual(len(RAW_TELEMETRY_COLUMNS), 36)
         self.assertEqual(
             CSV_COLUMNS,
             ("timestamp_iso", "elapsed_s", "hz", "poll_ms") + RAW_TELEMETRY_COLUMNS,

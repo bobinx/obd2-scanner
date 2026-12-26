@@ -214,12 +214,13 @@ export function evaluateHealthPassport({ status, metrics, dtcData, mode06Data, p
   }
 
   const o1 = metrics?.o2_b1s1;
+  const o1Wb = metrics?.o2_b1s1_wb_lambda;
   const o2 = metrics?.o2_b1s2;
-  if (o1 == null && o2 == null) {
+  if (o1 == null && o1Wb == null && o2 == null) {
     emissionsChecks.push({
       label: "O2 Sensors (B1S1 / B1S2)",
       status: "CAUTION",
-      detail: "Waiting for O2 voltage readings.",
+      detail: "Waiting for O2 readings.",
     });
   } else {
     const b1s2Note = o2 == null
@@ -232,6 +233,12 @@ export function evaluateHealthPassport({ status, metrics, dtcData, mode06Data, p
         label: "O2 Sensors (B1S1 / B1S2)",
         status: "CAUTION",
         detail: `B1S1 ${o1.toFixed(3)} V (check switching) · ${b1s2Note}.`,
+      });
+    } else if (o1 == null && o1Wb != null) {
+      emissionsChecks.push({
+        label: "O2 Sensors (B1S1 / B1S2)",
+        status: "PASS",
+        detail: `Wideband B1S1 ${o1Wb.toFixed(3)} λ · ${b1s2Note}.`,
       });
     } else {
       emissionsChecks.push({

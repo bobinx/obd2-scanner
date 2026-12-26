@@ -101,6 +101,22 @@ def _dec_ctrl_mod_v(b: List[int]) -> Optional[float]:
     return round(((b[0] * 256) + b[1]) / 1000.0, 3) if len(b) >= 2 else None
 
 
+def _dec_wb_lambda(b: List[int]) -> Optional[float]:
+    return round(((b[0] * 256) + b[1]) * 2.0 / 65536.0, 3) if len(b) >= 2 else None
+
+
+def _dec_wb_v(b: List[int]) -> Optional[float]:
+    return round(((b[2] * 256) + b[3]) * 8.0 / 65536.0, 3) if len(b) >= 4 else None
+
+
+def _dec_wb_ma(b: List[int]) -> Optional[float]:
+    return round((((b[2] * 256) + b[3]) / 256.0) - 128.0, 2) if len(b) >= 4 else None
+
+
+def _dec_abs_load(b: List[int]) -> Optional[float]:
+    return round(((b[0] * 256) + b[1]) * 100.0 / 255.0, 1) if len(b) >= 2 else None
+
+
 OBD_PIDS: List[PIDDefinition] = [
     PIDDefinition("0103", "fuel_status", "Fuel System Status", "", _dec_fuel_status, 2),
     PIDDefinition("010C", "rpm", "Engine RPM", "rpm", _dec_rpm, 2),
@@ -119,9 +135,13 @@ OBD_PIDS: List[PIDDefinition] = [
     PIDDefinition("0106", "stft", "Short Fuel Trim", "%", _dec_trim, 1),
     PIDDefinition("0107", "ltft", "Long Fuel Trim", "%", _dec_trim, 1),
     PIDDefinition("0114", "o2_b1s1", "O2 Sensor B1S1", "V", _dec_o2, 2),
+    PIDDefinition("0124", "o2_b1s1_wb_lambda", "O2 B1S1 Wideband (λ)", "λ", _dec_wb_lambda, 4),
+    PIDDefinition("0134", "o2_b1s1_wb_lambda", "O2 B1S1 Wideband (λ)", "λ", _dec_wb_lambda, 4),
     PIDDefinition("0115", "o2_b1s2", "O2 Sensor B1S2 (Post-Cat)", "V", _dec_o2, 2),
     PIDDefinition("0142", "ctrl_mod_v", "Control Module Voltage", "V", _dec_ctrl_mod_v, 2),
+    PIDDefinition("0143", "abs_load_pct", "Absolute Load", "%", _dec_abs_load, 2),
     PIDDefinition("0144", "equiv_ratio", "Cmd Lambda (Equiv)", "λ", _dec_equiv_ratio, 2),
+    PIDDefinition("0145", "rel_throttle_pct", "Relative Throttle", "%", _dec_pct, 1),
     PIDDefinition("013C", "cat_temp_b1s1", "Catalyst Temp", "°C", _dec_cat_temp, 2),
     PIDDefinition("0146", "ambient_temp", "Ambient Air Temp", "°C", _dec_temp, 1),
     PIDDefinition("0151", "fuel_type", "Fuel Type", "", _dec_fuel_type, 1),
@@ -133,7 +153,7 @@ OBD_PIDS: List[PIDDefinition] = [
 ]
 
 PID_BY_CODE: Dict[str, PIDDefinition] = {p.pid: p for p in OBD_PIDS}
-PID_BY_KEY: Dict[str, PIDDefinition] = {p.key: p for p in OBD_PIDS}
+PID_BY_KEY: Dict[str, PIDDefinition] = {p.key: p for p in reversed(OBD_PIDS)}
 
 _SCHEMA_DATA = json.loads(_SCHEMA_JSON.read_text(encoding="utf-8"))
 DERIVED_PIDS: List[Dict[str, str]] = list(_SCHEMA_DATA.get("derived_pids", []))

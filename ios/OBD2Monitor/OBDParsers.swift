@@ -435,6 +435,20 @@ enum OBDParsers {
         return decodePID(key, bytes: b)
     }
 
+    static func applyDecodedPid(_ item: PIDCatalogItem, bytes data: [Int], to metrics: inout [String: Any]) {
+        if let val = decodePIDValue(item.key, bytes: data) {
+            metrics[item.key] = val
+        }
+        if (item.key == "o2_b1s1" || item.key == "o2_b1s2") && data.count >= 2 && data[1] != 0xFF {
+            metrics["\(item.key)_stft"] = round((Double(data[1] - 128) * 100.0 / 128.0) * 10) / 10
+        }
+        if item.pid == "0124" && data.count >= 4 {
+            metrics["o2_b1s1_wb_v"] = round((Double((data[2] * 256) + data[3]) * 8.0 / 65536.0) * 1000) / 1000
+        } else if item.pid == "0134" && data.count >= 4 {
+            metrics["o2_b1s1_wb_ma"] = round(((Double((data[2] * 256) + data[3]) / 256.0) - 128.0) * 100) / 100
+        }
+    }
+
     static func parseMultiPid(dataBytes: [Int], pids: [PIDCatalogItem]) -> [String: Any] {
         var out: [String: Any] = [:]
         var pidMap: [Int: PIDCatalogItem] = [:]
@@ -450,12 +464,7 @@ enum OBDParsers {
             guard let item = pidMap[pidByte] else { return [:] }
             if idx + item.nBytes > dataBytes.count { break }
             let slice = Array(dataBytes[idx..<(idx + item.nBytes)])
-            if let val = decodePIDValue(item.key, bytes: slice) {
-                out[item.key] = val
-            }
-            if (item.key == "o2_b1s1" || item.key == "o2_b1s2") && slice.count >= 2 && slice[1] != 0xFF {
-                out["\(item.key)_stft"] = round((Double(slice[1] - 128) * 100.0 / 128.0) * 10) / 10
-            }
+            applyDecodedPid(item, bytes: slice, to: &out)
             idx += item.nBytes
         }
         return out
@@ -468,14 +477,15 @@ enum OBDParsers {
         case "speed", "map_kpa", "baro_kpa", "warmups_since_clear": return Double(b[0])
         case "run_time_s", "mil_dist_km", "dist_since_clear_km": return b.count >= 2 ? Double(b[0] * 256 + b[1]) : nil
         case "coolant_temp", "intake_temp", "ambient_temp", "oil_temp": return Double(b[0] - 40)
-        case "throttle", "accel_pedal", "engine_load", "fuel_level_pct": return round((Double(b[0]) * 100.0 / 255.0) * 10) / 10
+        case "throttle", "accel_pedal", "engine_load", "fuel_level_pct", "rel_throttle_pct": return round((Double(b[0]) * 100.0 / 255.0) * 10) / 10
+        case "abs_load_pct": return b.count >= 2 ? round((Double((b[0] * 256) + b[1]) * 100.0 / 255.0) * 10) / 10 : nil
         case "timing_adv": return round(((Double(b[0]) / 2.0) - 64.0) * 10) / 10
         case "stft", "ltft": return round((Double(b[0] - 128) * 100.0 / 128.0) * 10) / 10
         case "o2_b1s1", "o2_b1s2": return round((Double(b[0]) / 200.0) * 1000) / 1000
         case "maf_gps": return b.count >= 2 ? round((Double(b[0] * 256 + b[1]) / 100.0) * 100) / 100 : nil
         case "rail_pressure_kpa": return b.count >= 2 ? Double(b[0] * 256 + b[1]) * 10.0 : nil
         case "cat_temp_b1s1": return b.count >= 2 ? round((Double(b[0] * 256 + b[1]) / 10.0 - 40.0) * 10) / 10 : nil
-        case "equiv_ratio": return b.count >= 2 ? round((Double(b[0] * 256 + b[1]) * 2.0 / 65536.0) * 1000) / 1000 : nil
+        case "equiv_ratio", "o2_b1s1_wb_lambda": return b.count >= 2 ? round((Double((b[0] * 256) + b[1]) * 2.0 / 65536.0) * 1000) / 1000 : nil
         case "ctrl_mod_v": return b.count >= 2 ? round((Double(b[0] * 256 + b[1]) / 1000.0) * 1000) / 1000 : nil
         default: return nil
         }
