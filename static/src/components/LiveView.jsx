@@ -304,7 +304,7 @@ export function LiveView({
         </div>
       </div>
 
-      <div className={`${!isMobileLandscape && mobileTab === "live" ? "grid" : "hidden"} lg:grid grid-cols-1 lg:grid-cols-12 gap-4 items-start`}>
+      <div className={`${!isMobileLandscape && mobileTab === "live" ? "grid" : "hidden"} grid-cols-1 lg:grid-cols-12 gap-4 items-start`}>
         <LiveChartsPanel
           liveSubTab={liveSubTab}
           history={history}
@@ -346,7 +346,7 @@ export function LiveView({
         <div
           role="region"
           aria-label="Landscape quick actions"
-          className="fixed bottom-2 right-2 z-40 flex items-center gap-1 rounded-full bg-panel/95 border border-borderc px-2 py-1 shadow-lg"
+          className="fixed bottom-[max(0.5rem,env(safe-area-inset-bottom))] right-[max(0.5rem,env(safe-area-inset-right))] z-40 flex items-center gap-1 rounded-full bg-panel border border-borderc px-2 py-1 shadow-lg"
         >
           <button
             onClick={onExitLandscapeToGarage}

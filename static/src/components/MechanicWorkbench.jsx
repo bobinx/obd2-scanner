@@ -183,11 +183,12 @@ export function MechanicWorkbench({
           <div className="flex gap-2">
             <input
               aria-label="Raw AT or OBD hex command"
+              disabled={!connected}
               value={rawCmd}
               onChange={(e) => onRawCmdChange(e.target.value)}
               onKeyDown={(e) => connected && e.key === "Enter" && onSendRaw()}
               placeholder="AT or OBD hex (e.g. 010C, 2101)"
-              className="flex-1 bg-slatebg border border-slate-700 rounded-lg px-2.5 py-1.5 font-mono text-base sm:text-xs text-slate-100 min-h-[38px]"
+              className="flex-1 bg-slatebg border border-slate-700 rounded-lg px-2.5 py-1.5 font-mono text-base sm:text-xs text-slate-100 min-h-[38px] disabled:opacity-50 disabled:cursor-not-allowed"
             />
             <button
               disabled={!connected}
