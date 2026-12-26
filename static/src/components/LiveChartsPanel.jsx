@@ -138,7 +138,6 @@ export function LiveChartsPanel({
             <div key={key} className="bg-panel border border-borderc rounded-xl p-3.5 space-y-2">
               <div className="flex flex-wrap items-baseline justify-between gap-2">
                 <span className="text-xs font-semibold text-slate-200">{g.label}</span>
-                {g.subtitle && <span className="text-[11px] text-slate-400">{g.subtitle}</span>}
               </div>
               {b1s2Note && (
                 <div className="text-[11px] font-mono text-amber-300 bg-amber-950/40 border border-amber-800/50 rounded-md px-2.5 py-1">
@@ -154,6 +153,7 @@ export function LiveChartsPanel({
                 hasTurbo={activeProfile.has_turbo}
                 theme={theme}
               />
+              {g.subtitle && <div className="text-[11px] text-slate-400 pt-1">{g.subtitle}</div>}
             </div>
           );
         })

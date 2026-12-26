@@ -150,6 +150,7 @@ export const CHART_GROUPS = {
   },
   fuel_trims: {
     label: "Fuel Trims & Rail",
+    subtitle: "Healthy trims: STFT and LTFT stay within ±10% (ideal ±5%); GDI rail ~7,500–9,500 kPa at idle, rising under load.",
     yLabel: "%",
     y1Label: "kPa",
     series: [
@@ -160,6 +161,7 @@ export const CHART_GROUPS = {
   },
   drive: {
     label: "Drive",
+    subtitle: "Healthy drive: warm idle ~750–950 rpm; timing ~5–15° at idle, advancing with RPM and retarding under boost.",
     series: [
       { key: "rpm", label: "RPM", color: "#38bdf8", yAxisID: "y" },
       { key: "speed", label: "Speed (km/h)", color: "#22c55e", yAxisID: "y1" },
@@ -168,6 +170,7 @@ export const CHART_GROUPS = {
   },
   air: {
     label: "Turbo & Air",
+    subtitle: "Healthy air: turbo idles in vacuum (-6 to -9 psi) and builds boost on throttle (NA MAP ~25–35 kPa at idle); load tracks pedal.",
     series: [
       { key: "boost_psi", label: "Boost (PSI)", color: "#fb7185", yAxisID: "y", onlyTurbo: true },
       { key: "map_kpa", label: "MAP (kPa)", color: "#38bdf8", yAxisID: "y", onlyNA: true },
@@ -179,6 +182,7 @@ export const CHART_GROUPS = {
   },
   temps: {
     label: "Temperatures",
+    subtitle: "Healthy temps: coolant settles at 85–98 °C (>103 °C is hot); intake stays near ambient; catalyst reaches ≥350 °C at light-off.",
     yLabel: "°C",
     y1Label: "Cat °C",
     series: [
@@ -191,6 +195,7 @@ export const CHART_GROUPS = {
   },
   economy: {
     label: "Fuel Economy",
+    subtitle: "Healthy fuel: efficiency peaks on steady cruise and drops to 0 km/L stopped; warm idle burn ~0.5–1.1 L/h.",
     series: [
       { key: "inst_kml", label: "Efficiency (km/L)", color: "#22c55e", yAxisID: "y" },
       { key: "speed", label: "Speed (km/h)", color: "#38bdf8", yAxisID: "y" },
@@ -199,6 +204,7 @@ export const CHART_GROUPS = {
   },
   voltage: {
     label: "Voltage",
+    subtitle: "Healthy 12V: running ~13.5–14.8 V (smart alternators may dip to ~12.8 V at cruise); resting ~12.4 V.",
     yLabel: "V",
     series: [
       { key: "battery_v", label: "Battery (V)", color: "#a855f7", yAxisID: "y" },
