@@ -153,7 +153,7 @@ export function LiveView({
           </div>
 
           <div className="bg-panel border border-borderc rounded-xl p-3.5 space-y-3">
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-3 items-center">
+            <div className={`grid gap-3 items-center ${metrics.fuel_level_pct != null ? "grid-cols-2 md:grid-cols-4" : "grid-cols-3"}`}>
               <div>
                 <div className="text-[11px] text-slate-400">Fuel economy</div>
                 <div className="text-lg md:text-xl font-bold font-mono text-emerald-400">
@@ -179,31 +179,28 @@ export function LiveView({
                 </div>
                 <div className="text-[11px] font-mono text-slate-400">at ₹{confirmedPetrolPrice}/L</div>
               </div>
-              <div className="min-w-[110px]">
-                <div className="text-[11px] text-slate-400">Fuel level</div>
-                <div className={`text-lg md:text-xl font-bold font-mono ${
-                  metrics.fuel_level_pct == null
-                    ? "text-slate-400"
-                    : metrics.fuel_level_pct < 15
+              {metrics.fuel_level_pct != null && (
+                <div className="min-w-[110px]">
+                  <div className="text-[11px] text-slate-400">Fuel level</div>
+                  <div className={`text-lg md:text-xl font-bold font-mono ${
+                    metrics.fuel_level_pct < 15
                       ? "text-rose-400"
                       : metrics.fuel_level_pct < 25
                         ? "text-amber-400"
                         : "text-emerald-400"
-                }`}>
-                  {metrics.fuel_level_pct != null ? Math.round(metrics.fuel_level_pct) : "--"}
-                  {metrics.fuel_level_pct != null && <span className="text-xs font-normal text-slate-400"> %</span>}
+                  }`}>
+                    {Math.round(metrics.fuel_level_pct)}
+                    <span className="text-xs font-normal text-slate-400"> %</span>
+                  </div>
+                  <BlockGauge
+                    value={metrics.fuel_level_pct}
+                    min={0}
+                    max={100}
+                    segments={10}
+                    getColor={(_, v) => (v < 15 ? "bg-rose-500" : v < 25 ? "bg-amber-400" : "bg-emerald-400")}
+                  />
                 </div>
-                <BlockGauge
-                  value={metrics.fuel_level_pct}
-                  min={0}
-                  max={100}
-                  segments={10}
-                  getColor={(_, v) => (v < 15 ? "bg-rose-500" : v < 25 ? "bg-amber-400" : "bg-emerald-400")}
-                />
-                {metrics.fuel_level_pct == null && (
-                  <div className="text-[10px] font-mono text-slate-400 mt-1">N/A</div>
-                )}
-              </div>
+              )}
             </div>
 
             <div className="pt-3 border-t border-borderc flex flex-wrap items-center justify-between gap-3">
