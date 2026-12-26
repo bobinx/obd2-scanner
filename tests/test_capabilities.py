@@ -101,6 +101,61 @@ class TestEcuCapabilities(unittest.TestCase):
 
         asyncio.run(run())
 
+    def test_only_keys_respects_slow_pids_and_dedups_wideband(self):
+        sent = []
+
+        class _CountingTransport:
+            async def send_command(self, cmd: str, timeout: float = 0.8) -> str:
+                sent.append(cmd)
+                return {
+                    "010C": "41 0C 0C 80",
+                    "0133": "41 33 65",
+                    "0124": "41 24 80 00 30 00",
+                    "0134": "41 34 80 00 81 00",
+                    "ATRV": "14.1V",
+                }.get(cmd, "NO DATA")
+
+            async def close(self):
+                pass
+
+        async def run():
+            s = OBD2Session()
+            s.transport = _CountingTransport()
+            s.mode = "serial"
+            s.vehicle = "generic"
+            s.supported_pids = {"010C", "0133", "0124", "0134"}
+
+            # First poll with only_keys and include_slow=False reads 0133 once,
+            # and skips 0134 because 0124 is supported for o2_b1s1_wb_lambda.
+            sent.clear()
+            m1 = await s.poll_live(fast_only=False, include_slow=False, only_keys={"rpm", "baro_kpa", "o2_b1s1_wb_lambda"})
+            self.assertIn("0133", sent)
+            self.assertIn("0124", sent)
+            self.assertNotIn("0134", sent)
+            self.assertEqual(m1["baro_kpa"], 101)
+
+            # Second poll with include_slow=False skips 0133 (already polled once).
+            sent.clear()
+            await s.poll_live(fast_only=False, include_slow=False, only_keys={"rpm", "baro_kpa", "o2_b1s1_wb_lambda"})
+            self.assertNotIn("0133", sent)
+            self.assertIn("0124", sent)
+            self.assertNotIn("0134", sent)
+
+            # Slow tick (include_slow=True) refreshes 0133.
+            sent.clear()
+            await s.poll_live(fast_only=False, include_slow=True, only_keys={"rpm", "baro_kpa"})
+            self.assertIn("0133", sent)
+
+            # Fallback: if 0124 is marked dead, 0134 is polled automatically.
+            s._rt.dead_pids.add("0124")
+            sent.clear()
+            m4 = await s.poll_live(fast_only=False, include_slow=False, only_keys={"o2_b1s1_wb_lambda"})
+            self.assertNotIn("0124", sent)
+            self.assertIn("0134", sent)
+            self.assertAlmostEqual(m4["o2_b1s1_wb_lambda"], 1.0, places=3)
+
+        asyncio.run(run())
+
     def test_wideband_abs_load_and_rel_throttle_decode_store_export_and_migration(self):
         # Direct decoder checks
         self.assertAlmostEqual(_dec_wb_lambda([0x80, 0x00]), 1.0, places=3)

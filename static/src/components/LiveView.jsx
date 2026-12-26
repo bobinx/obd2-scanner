@@ -20,6 +20,11 @@ export function LiveView({
   onSelectLiveSubTab,
   hudPage = "gauges",
   onSelectHudPage,
+  hudChartIdx = 0,
+  onSelectHudChartIdx,
+  hudPidPage = 0,
+  onSelectHudPidPage,
+  recording = true,
   onExitLandscapeToGarage,
   onToggleTheme,
   status,
@@ -122,6 +127,11 @@ export function LiveView({
       <LandscapeHud
         hudPage={hudPage}
         onSelectHudPage={onSelectHudPage}
+        chartIdx={hudChartIdx}
+        onSelectChartIdx={onSelectHudChartIdx}
+        pidPage={hudPidPage}
+        onSelectPidPage={onSelectHudPidPage}
+        recording={recording}
         onExitToGarage={onExitLandscapeToGarage}
         onToggleTheme={onToggleTheme}
         theme={theme}

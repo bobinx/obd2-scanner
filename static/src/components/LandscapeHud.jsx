@@ -21,6 +21,11 @@ function formatPidVal(v) {
 export function LandscapeHud({
   hudPage,
   onSelectHudPage,
+  chartIdx: controlledChartIdx,
+  onSelectChartIdx,
+  pidPage: controlledPidPage,
+  onSelectPidPage,
+  recording = true,
   onExitToGarage,
   onToggleTheme,
   theme,
@@ -35,8 +40,12 @@ export function LandscapeHud({
   severityMap,
   activeAlertCount,
 }) {
-  const [chartIdx, setChartIdx] = useState(0);
-  const [pidPage, setPidPage] = useState(0);
+  const [localChartIdx, setLocalChartIdx] = useState(0);
+  const [localPidPage, setLocalPidPage] = useState(0);
+  const chartIdx = controlledChartIdx ?? localChartIdx;
+  const setChartIdx = onSelectChartIdx ?? setLocalChartIdx;
+  const pidPage = controlledPidPage ?? localPidPage;
+  const setPidPage = onSelectPidPage ?? setLocalPidPage;
   const touchStartRef = useRef(null);
 
   const isDemo = status.mode === "sim" || status.mode === "demo";
@@ -49,9 +58,11 @@ export function LandscapeHud({
     [history, activeProfile.has_turbo]
   );
 
+  // When Recording is OFF, polling is scoped to the active chart group, so keep
+  // all chart groups reachable instead of hiding unpolled ones.
   const chartList = useMemo(
-    () => (activeCharts.length > 0 ? activeCharts : Object.entries(CHART_GROUPS)),
-    [activeCharts]
+    () => (!recording || activeCharts.length === 0 ? Object.entries(CHART_GROUPS) : activeCharts),
+    [recording, activeCharts]
   );
 
   const totalPidPages = Math.max(1, Math.ceil(visiblePids.length / PIDS_PER_PAGE));

@@ -32,6 +32,7 @@ final class ELM327Session {
     private var canBatchSupported = true
     private var deadPids: Set<String> = []
     private var polledStaticPids: Set<String> = []
+    private var polledSlowPids: Set<String> = []
     var cachedDistSinceClear: Int?
     var cachedDistEcu: String?
     var cachedDistByEcu: [String: Int] = [:]
@@ -57,6 +58,7 @@ final class ELM327Session {
         canBatchSupported = true
         deadPids.removeAll()
         polledStaticPids.removeAll()
+        polledSlowPids.removeAll()
         cachedDistSinceClear = nil
         cachedDistEcu = nil
         cachedDistByEcu = [:]
@@ -201,7 +203,7 @@ final class ELM327Session {
         let isCanHw = canBatchSupported && mode != "sim" && (protoUp.contains("CAN") || protoUp.contains("15765"))
         let useOneSuffix = isCanHw && !isMultiEcu
 
-        let activeCatalog = Self.pidCatalog.filter { item in
+        var activeCatalog = Self.pidCatalog.filter { item in
             if item.pid == "CALC" || item.pid == "ATRV" { return false }
             if deadPids.contains(item.pid) { return false }
             if !supportedPids.isEmpty && !supportedPids.contains(item.pid) { return false }
@@ -210,13 +212,18 @@ final class ELM327Session {
             if let onlyKeys, !onlyKeys.contains(item.key) { return false }
             return true
         }
+        // Avoid polling both 0124 and 0134 when both share o2_b1s1_wb_lambda.
+        if activeCatalog.contains(where: { $0.pid == "0124" }) {
+            activeCatalog.removeAll { $0.pid == "0134" }
+        }
 
         var targetPids = activeCatalog
-        if let onlyKeys {
-            let fastSubset = activeCatalog.filter { fastSet.contains($0.key) }
-            if fastOnly && !fastSubset.isEmpty {
-                targetPids = fastSubset
+        if onlyKeys != nil {
+            let eligiblePids = activeCatalog.filter { item in
+                includeSlow || !Self.slowPids.contains(item.pid) || !polledSlowPids.contains(item.pid)
             }
+            let fastSubset = eligiblePids.filter { fastSet.contains($0.key) }
+            targetPids = (fastOnly && !fastSubset.isEmpty) ? fastSubset : eligiblePids
         } else {
             targetPids = activeCatalog.filter { item in
                 if fastOnly { return fastSet.contains(item.key) }
@@ -237,6 +244,9 @@ final class ELM327Session {
                 let parsed = OBDParsers.parseMultiPid(dataBytes: data41, pids: batch)
                 if !parsed.isEmpty {
                     for (k, v) in parsed { metrics[k] = v }
+                    for bp in batch where Self.slowPids.contains(bp.pid) {
+                        polledSlowPids.insert(bp.pid)
+                    }
                     targetPids = Array(targetPids.dropFirst(4))
                 } else {
                     canBatchSupported = false
@@ -249,6 +259,9 @@ final class ELM327Session {
         for item in targetPids {
             if Self.staticPids.contains(item.pid) {
                 polledStaticPids.insert(item.pid)
+            }
+            if Self.slowPids.contains(item.pid) {
+                polledSlowPids.insert(item.pid)
             }
             let allowOne = useOneSuffix && item.pid != "0101" && item.pid != "0130" && item.pid != "0131" && (1 + 1 + item.nBytes) <= 7
             let cmd = allowOne ? "\(item.pid)1" : item.pid

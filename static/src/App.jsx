@@ -22,6 +22,59 @@ import { MobileTabBar } from "./components/MobileTabBar.jsx";
 
 const { useState, useEffect, useRef, useMemo } = React;
 
+const OVERVIEW_KEYS = [
+  "rpm",
+  "speed",
+  "map_kpa",
+  "baro_kpa",
+  "coolant_temp",
+  "intake_temp",
+  "maf_gps",
+  "ctrl_mod_v",
+  "battery_v",
+];
+const KEEPALIVE_KEYS = ["rpm", "coolant_temp", "battery_v"];
+const PASSPORT_KEYS = [
+  "coolant_temp",
+  "fuel_status",
+  "cat_temp_b1s1",
+  "stft",
+  "ltft",
+  "o2_b1s1",
+  "o2_b1s1_wb_lambda",
+  "o2_b1s2",
+  "ctrl_mod_v",
+  "battery_v",
+  "run_time_s",
+];
+const HUD_PIDS_PER_PAGE = 6;
+const DERIVED_FUEL_KEYS = new Set(["fuel_lph", "inst_kml", "trip_km", "trip_fuel_l", "trip_avg_kml", "trip_cost_inr"]);
+
+function expandDerivedKeys(keys) {
+  const out = new Set();
+  for (const k of keys) {
+    if (k === "boost_psi") {
+      out.add("map_kpa");
+      out.add("baro_kpa");
+    } else if (DERIVED_FUEL_KEYS.has(k)) {
+      out.add("rpm");
+      out.add("speed");
+      out.add("map_kpa");
+      out.add("intake_temp");
+      out.add("maf_gps");
+    } else {
+      out.add(k);
+    }
+  }
+  return Array.from(out);
+}
+
+function getGroupSeriesKeys(group, hasTurbo) {
+  return group.series
+    .filter((s) => !(s.onlyTurbo && !hasTurbo) && !(s.onlyNA && hasTurbo))
+    .map((s) => s.key);
+}
+
 export function App() {
   const [theme, setTheme] = useState(() => {
     try { return localStorage.getItem("obd2_theme_v1") === "light" ? "light" : "amoled"; } catch { return "amoled"; }
@@ -102,69 +155,12 @@ export function App() {
     return next;
   });
   const [hudPage, setHudPage] = useState("gauges");
+  const [hudChartIdx, setHudChartIdx] = useState(0);
+  const [hudPidPage, setHudPidPage] = useState(0);
   const [driveStoryModal, setDriveStoryModal] = useState(null);
 
-  const activeKeys = useMemo(() => {
-    if (recording) return null;
-    if (isDesktopLg && mobileTab === "live") return null;
-    if (landscapeHudActive) {
-      if (hudPage === "pids") return null;
-      if (hudPage === "charts") {
-        const allChartKeys = Object.values(CHART_GROUPS).flatMap((g) => g.series.map((s) => s.key));
-        return Array.from(new Set([...allChartKeys, "baro_kpa", "maf_gps"]));
-      }
-      return [
-        "rpm",
-        "speed",
-        "map_kpa",
-        "baro_kpa",
-        "coolant_temp",
-        "intake_temp",
-        "maf_gps",
-        "ctrl_mod_v",
-        "battery_v",
-      ];
-    }
-    if (mobileTab === "live" && liveSubTab === "overview") {
-      return [
-        "rpm",
-        "speed",
-        "map_kpa",
-        "baro_kpa",
-        "coolant_temp",
-        "intake_temp",
-        "maf_gps",
-        "ctrl_mod_v",
-        "battery_v",
-      ];
-    }
-    if (mobileTab === "live" && liveSubTab === "charts") {
-      if (customOpen && customKeys.length > 0) {
-        return Array.from(new Set([...customKeys, "rpm", "speed", "map_kpa", "baro_kpa", "maf_gps", "intake_temp"]));
-      }
-      const allChartKeys = Object.values(CHART_GROUPS).flatMap((g) => g.series.map((s) => s.key));
-      return Array.from(new Set([...allChartKeys, "baro_kpa", "maf_gps"]));
-    }
-    if (mobileTab === "live" && liveSubTab === "mechanic") {
-      return null;
-    }
-    if (mobileTab === "passport") {
-      return [
-        "coolant_temp",
-        "fuel_status",
-        "cat_temp_b1s1",
-        "stft",
-        "ltft",
-        "o2_b1s1",
-        "o2_b1s1_wb_lambda",
-        "o2_b1s2",
-        "ctrl_mod_v",
-        "battery_v",
-        "run_time_s",
-      ];
-    }
-    return ["rpm", "coolant_temp", "battery_v"];
-  }, [recording, isDesktopLg, landscapeHudActive, hudPage, mobileTab, liveSubTab, customOpen, customKeys]);
+  // Initial polling config sent on /api/connect (user connects from Garage).
+  const activeKeys = useMemo(() => (recording ? null : KEEPALIVE_KEYS), [recording]);
 
   const toastTimerRef = useRef(null);
   const petrolInputRef = useRef(null);
@@ -236,6 +232,75 @@ export function App() {
     }
     return Array.from(byKey.values());
   }, [obd.pidCatalog, showUnsupported, obd.status.connected, supportedSet, obd.metrics, activeProfile.has_turbo]);
+
+  const effectiveActiveKeys = useMemo(() => {
+    if (recording) return null;
+    const hasTurbo = Boolean(activeProfile.has_turbo);
+    const chartEntries = Object.entries(CHART_GROUPS);
+
+    if (landscapeHudActive) {
+      if (hudPage === "gauges") return OVERVIEW_KEYS;
+      if (hudPage === "charts") {
+        const [, group] = chartEntries[Math.min(hudChartIdx, chartEntries.length - 1)];
+        const keys = expandDerivedKeys(getGroupSeriesKeys(group, hasTurbo));
+        return keys.length > 0 ? keys : KEEPALIVE_KEYS;
+      }
+      const totalPages = Math.max(1, Math.ceil(visiblePids.length / HUD_PIDS_PER_PAGE));
+      const safePage = Math.min(hudPidPage, totalPages - 1);
+      const pageKeys = expandDerivedKeys(
+        visiblePids.slice(safePage * HUD_PIDS_PER_PAGE, (safePage + 1) * HUD_PIDS_PER_PAGE).map((p) => p.key)
+      );
+      return pageKeys.length > 0 ? pageKeys : KEEPALIVE_KEYS;
+    }
+
+    if (isDesktopLg && mobileTab === "live") {
+      if (rightTab === "pids") return null;
+      const allChartKeys = chartEntries.flatMap(([, g]) => getGroupSeriesKeys(g, hasTurbo));
+      const customExtra = customOpen ? customKeys : [];
+      return expandDerivedKeys([...OVERVIEW_KEYS, ...allChartKeys, ...customExtra]);
+    }
+
+    if (mobileTab === "live" && liveSubTab === "overview") return OVERVIEW_KEYS;
+    if (mobileTab === "live" && liveSubTab === "charts") {
+      if (customOpen && customKeys.length > 0) {
+        return expandDerivedKeys([...customKeys, "rpm", "speed", "map_kpa", "baro_kpa", "maf_gps", "intake_temp"]);
+      }
+      const allChartKeys = chartEntries.flatMap(([, g]) => getGroupSeriesKeys(g, hasTurbo));
+      return expandDerivedKeys([...allChartKeys, "baro_kpa", "maf_gps"]);
+    }
+    if (mobileTab === "live" && liveSubTab === "mechanic") {
+      return rightTab === "pids" ? null : KEEPALIVE_KEYS;
+    }
+    if (mobileTab === "passport") return PASSPORT_KEYS;
+    return KEEPALIVE_KEYS;
+  }, [
+    recording,
+    activeProfile.has_turbo,
+    landscapeHudActive,
+    hudPage,
+    hudChartIdx,
+    hudPidPage,
+    visiblePids,
+    isDesktopLg,
+    mobileTab,
+    liveSubTab,
+    rightTab,
+    customOpen,
+    customKeys,
+  ]);
+
+  const effectiveActiveKeysKey = effectiveActiveKeys ? effectiveActiveKeys.slice().sort().join(",") : "";
+  useEffect(() => {
+    if (!obd.status.connected) return;
+    fetch("/api/polling", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        recording,
+        active_keys: recording ? null : effectiveActiveKeys,
+      }),
+    }).catch(() => {});
+  }, [obd.status.connected, recording, effectiveActiveKeysKey]);
 
   const redFlags = useMemo(() => {
     const metricFlags = (obd.backendAlerts || []).map((a) => ({
@@ -415,6 +480,11 @@ export function App() {
           onSelectLiveSubTab={setLiveSubTab}
           hudPage={hudPage}
           onSelectHudPage={setHudPage}
+          hudChartIdx={hudChartIdx}
+          onSelectHudChartIdx={setHudChartIdx}
+          hudPidPage={hudPidPage}
+          onSelectHudPidPage={setHudPidPage}
+          recording={recording}
           onExitLandscapeToGarage={() => { setLandscapeExit(true); setMobileTab("garage"); }}
           onToggleTheme={() => setTheme((t) => (t === "light" ? "amoled" : "light"))}
           status={obd.status}

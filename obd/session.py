@@ -46,6 +46,7 @@ class SessionRuntimeState:
     cap_direct_injection: Optional[bool] = None
     cap_turbo_detected: Optional[bool] = None
     polled_static_pids: Set[str] = field(default_factory=set)
+    polled_slow_pids: Set[str] = field(default_factory=set)
     dead_pids: Set[str] = field(default_factory=set)
 
 
@@ -299,9 +300,16 @@ class OBD2Session:
             and (p.pid not in STATIC_PIDS or p.pid not in self._rt.polled_static_pids)
             and (only_keys is None or p.key in only_keys)
         ]
+        # Avoid polling both 0124 and 0134 when both share o2_b1s1_wb_lambda.
+        if any(p.pid == "0124" for p in active_pids):
+            active_pids = [p for p in active_pids if p.pid != "0134"]
         if only_keys is not None:
-            fast_subset = [p for p in active_pids if p.key in fast_keys]
-            target_pids = fast_subset if (fast_only and fast_subset) else active_pids
+            eligible_pids = [
+                p for p in active_pids
+                if include_slow or p.pid not in SLOW_PIDS or p.pid not in self._rt.polled_slow_pids
+            ]
+            fast_subset = [p for p in eligible_pids if p.key in fast_keys]
+            target_pids = fast_subset if (fast_only and fast_subset) else eligible_pids
         else:
             target_pids = [
                 p for p in active_pids
@@ -316,6 +324,9 @@ class OBD2Session:
                 parsed = self._parse_multi_pid(data_41, batch) if data_41 else {}
                 if parsed:
                     metrics.update(parsed)
+                    for bp in batch:
+                        if bp.pid in SLOW_PIDS:
+                            self._rt.polled_slow_pids.add(bp.pid)
                     target_pids = target_pids[4:]
                 else:
                     self._rt.can_batch_supported = False
@@ -330,6 +341,8 @@ class OBD2Session:
             raw_upper = raw.upper()
             if p.pid in STATIC_PIDS:
                 self._rt.polled_static_pids.add(p.pid)
+            if p.pid in SLOW_PIDS:
+                self._rt.polled_slow_pids.add(p.pid)
             if any(tok in raw_upper for tok in ("NO DATA", "ERROR", "7F 01 11", "7F 01 12", "7F0111", "7F0112")):
                 self._rt.dead_pids.add(p.pid)
                 continue

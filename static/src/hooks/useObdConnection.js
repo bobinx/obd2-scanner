@@ -58,19 +58,6 @@ export function useObdConnection({
 
   useEffect(() => { scanDevices(); }, []);
 
-  const activeKeysKey = activeKeys ? activeKeys.join(",") : "";
-  useEffect(() => {
-    if (!sock.status.connected) return;
-    fetch("/api/polling", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        recording,
-        active_keys: recording ? null : activeKeys,
-      }),
-    }).catch(() => {});
-  }, [sock.status.connected, recording, activeKeysKey]);
-
   const doConnect = async (payload) => {
     setErrorMsg("");
     setConnecting(true);
