@@ -11,7 +11,6 @@ export function GaragePanel({
   selectedDevice,
   adapterTest,
   petrolPrice,
-  confirmedPetrolPrice,
   petrolInputRef,
   onSelectVehicle,
   onOpenAddCar,
@@ -28,26 +27,29 @@ export function GaragePanel({
   onPetrolPriceChange,
   onUpdatePetrolPrice,
 }) {
+  const isNativeIOS = Boolean(window.webkit?.messageHandlers?.obdBridge);
+  const sp = activeProfile.specs;
+
   return (
     <section
       aria-label="Garage and adapter setup"
-      className={`${!isMobileLandscape && mobileTab === "garage" ? "block" : "hidden"} lg:block bg-panel border border-borderc rounded-xl p-4 lg:p-3.5 space-y-4 lg:space-y-3`}
+      className={`${!isMobileLandscape && mobileTab === "garage" ? "block" : "hidden"} lg:block space-y-3 lg:bg-panel lg:border lg:border-borderc lg:rounded-xl lg:p-3.5`}
     >
-      <div className="grid grid-cols-1 lg:grid-cols-[minmax(220px,280px)_1fr_auto] gap-4 lg:gap-3 lg:items-end">
-        {/* My Vehicles & Custom Car Builder */}
-        <div className="space-y-1.5">
+      <div className="space-y-3 lg:space-y-0 lg:grid lg:grid-cols-[minmax(220px,280px)_1fr_auto] lg:gap-3 lg:items-end">
+        {/* Vehicle Card */}
+        <div className="bg-panel border border-borderc rounded-xl p-3.5 lg:bg-transparent lg:border-0 lg:rounded-none lg:p-0 space-y-2">
           <div className="flex items-center justify-between gap-2">
             <label htmlFor="vehicle-select" className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
-              My Vehicles
+              Vehicle
             </label>
             <div className="flex items-center gap-1.5">
               <button
                 type="button"
                 onClick={onOpenAddCar}
                 disabled={status.connected || connecting}
-                className="text-[11px] font-medium text-sky-300 hover:text-sky-200 px-1.5 py-0.5 rounded border border-sky-800/70 bg-sky-950/50 disabled:opacity-40"
+                className="text-[11px] font-medium text-sky-300 hover:text-sky-200 px-2 py-0.5 rounded border border-sky-800/70 bg-sky-950/50 disabled:opacity-40"
               >
-                + Add Car
+                + Add
               </button>
               {allProfiles[vehicle]?.isCustom && (
                 <>
@@ -55,7 +57,7 @@ export function GaragePanel({
                     type="button"
                     onClick={() => onOpenEditCar(allProfiles[vehicle].customData)}
                     disabled={status.connected || connecting}
-                    className="text-[11px] text-slate-300 hover:text-white px-1.5 py-0.5 rounded border border-slate-700 disabled:opacity-40"
+                    className="text-[11px] text-slate-300 hover:text-white px-2 py-0.5 rounded border border-slate-700 disabled:opacity-40"
                   >
                     Edit
                   </button>
@@ -63,7 +65,7 @@ export function GaragePanel({
                     type="button"
                     onClick={() => onDeleteCustomCar(vehicle)}
                     disabled={status.connected || connecting}
-                    className="text-[11px] text-rose-300 hover:text-rose-200 px-1.5 py-0.5 rounded border border-rose-800/70 disabled:opacity-40"
+                    className="text-[11px] text-rose-300 hover:text-rose-200 px-2 py-0.5 rounded border border-rose-800/70 disabled:opacity-40"
                   >
                     Delete
                   </button>
@@ -71,6 +73,7 @@ export function GaragePanel({
               )}
             </div>
           </div>
+
           <select
             id="vehicle-select"
             value={vehicle}
@@ -92,18 +95,52 @@ export function GaragePanel({
               </>
             )}
           </select>
+
+          {sp && (
+            <div className="lg:hidden text-xs text-slate-400 font-mono leading-relaxed">
+              {sp.cylinders}-cyl · {activeProfile.displacement_l}L · {sp.aspiration} {sp.injection} · Idle {sp.idle_rpm_min}–{sp.idle_rpm_max} rpm · Coolant ≤{sp.coolant_max}°C · {activeProfile.has_turbo && sp.max_boost_psi ? `Boost ≤${sp.max_boost_psi} psi` : `Idle MAP ≤${sp.idle_map_max_kpa} kPa`}
+            </div>
+          )}
+
+          {status.connected && (status.capabilities?.ignition || status.capabilities?.fuel_type || status.capabilities?.direct_injection || status.capabilities?.turbo_detected) && (
+            <div className="lg:hidden flex flex-wrap items-center gap-1.5 pt-1 text-[11px] font-mono">
+              {status.capabilities?.ignition && (
+                <span className="px-2 py-0.5 rounded bg-slatebg border border-slate-800 text-slate-300">
+                  {status.capabilities.ignition === "compression" ? "Diesel (CI)" : "Spark (SI)"}
+                </span>
+              )}
+              {status.capabilities?.fuel_type && (
+                <span className="px-2 py-0.5 rounded bg-slatebg border border-slate-800 text-slate-300">
+                  {status.capabilities.fuel_type}
+                </span>
+              )}
+              {status.capabilities?.direct_injection && (
+                <span className="px-2 py-0.5 rounded bg-slatebg border border-slate-800 text-slate-300">
+                  Direct Inj
+                </span>
+              )}
+              {status.capabilities?.turbo_detected && (
+                <span className="px-2 py-0.5 rounded bg-emerald-950/60 border border-emerald-700/60 text-emerald-200">
+                  Boost detected
+                </span>
+              )}
+            </div>
+          )}
         </div>
 
-        {/* OBD2 Adapter Selection */}
-        <div className="space-y-1.5 pt-3 border-t border-slate-800/80 lg:pt-0 lg:border-t-0">
+        {/* Adapter & Connection Card */}
+        <div className="bg-panel border border-borderc rounded-xl p-3.5 lg:bg-transparent lg:border-0 lg:rounded-none lg:p-0 space-y-2.5 lg:space-y-2">
           <div className="flex items-center justify-between lg:justify-start gap-2">
             <label htmlFor="adapter-select" className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
-              OBD2 Adapter
+              Adapter
             </label>
-            <span className="text-[11px] text-slate-400 font-mono">
-              {scanning ? "Searching..." : devices.length > 0 ? `${devices.length} found` : "Tap Scan"}
-            </span>
+            {(scanning || devices.length > 0) && (
+              <span className="text-[11px] text-slate-400 font-mono">
+                {scanning ? "Searching..." : `${devices.length} found`}
+              </span>
+            )}
           </div>
+
           <div className="flex gap-2 items-center">
             <select
               id="adapter-select"
@@ -111,7 +148,7 @@ export function GaragePanel({
               onChange={(e) => onSelectDevice(e.target.value)}
               className="bg-slatebg border border-slate-700 rounded-lg px-3 py-2 text-base sm:text-sm text-slate-100 flex-1 min-w-0 min-h-[42px] lg:min-h-[38px]"
             >
-              <option value="">{devices.length === 0 ? "No adapters found" : "Select adapter..."}</option>
+              <option value="">{devices.length === 0 ? "Tap Scan to find adapter" : "Select adapter..."}</option>
               {devices.map((d) => (
                 <option key={`${d.mode}:${d.address}`} value={JSON.stringify({ mode: d.mode, address: d.address })}>
                   {d.name} [{d.mode.toUpperCase()}{d.rssi != null ? ` ${d.rssi} dBm` : ""}{d.likely_obd ? ", OBD" : ""}]
@@ -126,65 +163,101 @@ export function GaragePanel({
               {scanning ? "Scanning..." : "Scan"}
             </button>
           </div>
-        </div>
 
-        {/* Connection Actions & Utilities */}
-        <div className="space-y-2 lg:space-y-1.5 pt-3 border-t border-slate-800/80 lg:pt-0 lg:border-t-0">
-          <div className="hidden lg:block text-[11px] font-semibold uppercase tracking-wide text-slate-400">
-            Actions
-          </div>
-          <div className="space-y-2 lg:space-y-0 lg:flex lg:items-center lg:gap-2">
-            <div className="grid grid-cols-2 gap-2 lg:flex lg:gap-2">
-              <button
-                onClick={onConnectSelected}
-                disabled={status.connected || connecting}
-                className="bg-sky-700 hover:bg-sky-600 text-white font-semibold rounded-lg px-4 py-2 text-sm min-h-[42px] lg:min-h-[38px] whitespace-nowrap disabled:opacity-40"
-              >
-                {connecting ? "Connecting..." : "Connect"}
-              </button>
+          <div className="flex items-center gap-2 lg:hidden">
+            {status.connected ? (
               <button
                 onClick={onDisconnect}
-                disabled={!status.connected}
-                className="bg-slate-800 hover:bg-slate-700 border border-slate-600 rounded-lg px-3.5 py-2 text-sm text-slate-100 min-h-[42px] lg:min-h-[38px] whitespace-nowrap disabled:opacity-40"
+                className="flex-1 bg-slate-800 hover:bg-slate-700 border border-slate-600 rounded-lg px-4 py-2 text-sm font-medium text-slate-100 min-h-[42px] whitespace-nowrap"
               >
                 Disconnect
               </button>
-            </div>
-            <div className={`grid ${!window.webkit?.messageHandlers?.obdBridge ? "grid-cols-3" : "grid-cols-2"} gap-2 lg:flex lg:gap-2`}>
-              {!window.webkit?.messageHandlers?.obdBridge && (
-                <button
-                  onClick={onConnectSim}
-                  disabled={connecting}
-                  className={`border rounded-lg px-3 py-2 text-sm min-h-[40px] lg:min-h-[38px] whitespace-nowrap disabled:opacity-40 ${
-                    status.connected && status.mode === "sim"
-                      ? "bg-emerald-950/70 border-emerald-600/70 text-emerald-200"
-                      : "bg-slate-800/70 hover:bg-slate-700 border-slate-700 text-slate-200"
-                  }`}
-                >
-                  {status.connected && status.mode === "sim" ? "Demo (ON)" : "Demo"}
-                </button>
-              )}
+            ) : (
+              <button
+                onClick={onConnectSelected}
+                disabled={connecting}
+                className="flex-1 bg-sky-700 hover:bg-sky-600 text-white font-semibold rounded-lg px-4 py-2 text-sm min-h-[42px] whitespace-nowrap disabled:opacity-40"
+              >
+                {connecting ? "Connecting..." : "Connect"}
+              </button>
+            )}
+            {status.connected && (
               <button
                 onClick={onTestAdapter}
-                disabled={!status.connected || adapterTest.running}
-                className="bg-slate-800/70 hover:bg-slate-700 border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-200 min-h-[40px] lg:min-h-[38px] whitespace-nowrap disabled:opacity-40"
+                disabled={adapterTest.running}
+                className="bg-slate-800/70 hover:bg-slate-700 border border-slate-700 rounded-lg px-3.5 py-2 text-sm text-slate-200 min-h-[42px] whitespace-nowrap disabled:opacity-40"
               >
-                {adapterTest.running ? "Testing..." : "Test Adapter"}
+                {adapterTest.running ? "Testing..." : "Test"}
               </button>
+            )}
+            {!isNativeIOS && (
               <button
-                onClick={onResetPeaks}
-                className="bg-slate-800/70 hover:bg-slate-700 border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-200 min-h-[40px] lg:min-h-[38px] whitespace-nowrap"
+                onClick={onConnectSim}
+                disabled={connecting}
+                className={`border rounded-lg px-3.5 py-2 text-sm min-h-[42px] whitespace-nowrap disabled:opacity-40 ${
+                  status.connected && status.mode === "sim"
+                    ? "bg-emerald-950/70 border-emerald-600/70 text-emerald-200"
+                    : "bg-slate-800/70 hover:bg-slate-700 border-slate-700 text-slate-200"
+                }`}
               >
-                Reset stats
+                {status.connected && status.mode === "sim" ? "Demo (ON)" : "Demo"}
               </button>
-            </div>
+            )}
           </div>
+        </div>
+
+        {/* Desktop Actions */}
+        <div className="hidden lg:flex lg:items-center lg:gap-2">
+          {status.connected ? (
+            <button
+              onClick={onDisconnect}
+              className="bg-slate-800 hover:bg-slate-700 border border-slate-600 rounded-lg px-3.5 py-2 text-sm font-medium text-slate-100 min-h-[38px] whitespace-nowrap"
+            >
+              Disconnect
+            </button>
+          ) : (
+            <button
+              onClick={onConnectSelected}
+              disabled={connecting}
+              className="bg-sky-700 hover:bg-sky-600 text-white font-semibold rounded-lg px-4 py-2 text-sm min-h-[38px] whitespace-nowrap disabled:opacity-40"
+            >
+              {connecting ? "Connecting..." : "Connect"}
+            </button>
+          )}
+          {!isNativeIOS && (
+            <button
+              onClick={onConnectSim}
+              disabled={connecting}
+              className={`border rounded-lg px-3 py-2 text-sm min-h-[38px] whitespace-nowrap disabled:opacity-40 ${
+                status.connected && status.mode === "sim"
+                  ? "bg-emerald-950/70 border-emerald-600/70 text-emerald-200"
+                  : "bg-slate-800/70 hover:bg-slate-700 border-slate-700 text-slate-200"
+              }`}
+            >
+              {status.connected && status.mode === "sim" ? "Demo (ON)" : "Demo"}
+            </button>
+          )}
+          {status.connected && (
+            <button
+              onClick={onTestAdapter}
+              disabled={adapterTest.running}
+              className="bg-slate-800/70 hover:bg-slate-700 border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-200 min-h-[38px] whitespace-nowrap disabled:opacity-40"
+            >
+              {adapterTest.running ? "Testing..." : "Test"}
+            </button>
+          )}
+          <button
+            onClick={onResetPeaks}
+            className="bg-slate-800/70 hover:bg-slate-700 border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-200 min-h-[38px] whitespace-nowrap"
+          >
+            Reset stats
+          </button>
         </div>
       </div>
 
-      {/* Test Adapter Output */}
+      {/* Adapter Self-Test Output */}
       {(adapterTest.results || adapterTest.error) && (
-        <div className="bg-slatebg/90 border border-slate-700/80 rounded-lg p-2.5 text-xs font-mono space-y-1">
+        <div className="bg-panel lg:bg-slatebg/90 border border-borderc lg:border-slate-700/80 rounded-xl lg:rounded-lg p-3 lg:p-2.5 text-xs font-mono space-y-1">
           <div className="flex items-center justify-between">
             <span className="text-[11px] font-sans font-semibold text-sky-300">Adapter Self-Test (ATI / ATDP / 0100)</span>
             <button
@@ -204,87 +277,40 @@ export function GaragePanel({
         </div>
       )}
 
-      {/* Engine Spec Chips */}
-      {activeProfile.specs && (
-        <div className="pt-3 border-t border-slate-800/80 space-y-1.5 lg:space-y-0 lg:flex lg:items-center lg:gap-2">
-          <span className="block lg:inline text-[10px] font-semibold uppercase tracking-wide text-slate-400 shrink-0">
-            Engine Specs
-          </span>
-          <div className="grid grid-cols-2 md:grid-cols-3 gap-1.5 lg:flex-1 lg:flex lg:flex-wrap lg:gap-2">
-            {[
-              { k: "Engine", v: `${activeProfile.specs.cylinders}-cyl · ${activeProfile.displacement_l}L` },
-              { k: "Setup", v: `${activeProfile.specs.aspiration} ${activeProfile.specs.injection}` },
-              { k: "Idle", v: `${activeProfile.specs.idle_rpm_min}–${activeProfile.specs.idle_rpm_max} rpm` },
-              { k: "Coolant", v: `≤${activeProfile.specs.coolant_max}°C` },
-              { k: "IAT warn", v: `>${activeProfile.specs.iat_warn_c}°C` },
-              ...(activeProfile.has_turbo && activeProfile.specs.max_boost_psi
-                ? [{ k: "Max boost", v: `${activeProfile.specs.max_boost_psi} psi` }]
-                : [{ k: "Idle MAP", v: `≤${activeProfile.specs.idle_map_max_kpa} kPa` }]),
-            ].map((s) => (
-              <div
-                key={s.k}
-                className="min-w-0 bg-slatebg/80 border border-slate-800 rounded-lg px-2.5 py-1.5 lg:px-3 lg:py-1 font-mono flex flex-col items-start gap-0.5 lg:flex-row lg:items-center lg:justify-between lg:flex-1 lg:whitespace-nowrap lg:gap-2"
-              >
-                <span className="text-[10px] lg:text-[11px] font-sans lg:font-mono text-slate-400 leading-none">{s.k}</span>
-                <span className="text-[11px] text-slate-200 font-medium leading-tight tabular-nums">{s.v}</span>
-              </div>
-            ))}
+      {/* Settings Card (Mobile) & Compact Footer (Desktop) */}
+      <div className="bg-panel border border-borderc rounded-xl p-3.5 lg:bg-transparent lg:border-0 lg:border-t lg:border-slate-800/80 lg:rounded-none lg:p-0 lg:pt-2.5 flex flex-wrap items-center justify-between gap-3">
+        {sp && (
+          <div className="hidden lg:block text-xs text-slate-400 font-mono">
+            {sp.cylinders}-cyl · {activeProfile.displacement_l}L · {sp.aspiration} {sp.injection} · Idle {sp.idle_rpm_min}–{sp.idle_rpm_max} rpm · Coolant ≤{sp.coolant_max}°C · {activeProfile.has_turbo && sp.max_boost_psi ? `Boost ≤${sp.max_boost_psi} psi` : `Idle MAP ≤${sp.idle_map_max_kpa} kPa`}
           </div>
-        </div>
-      )}
+        )}
 
-      {/* Fuel Price (below Engine Specs) */}
-      <div className="pt-3 border-t border-slate-800/80 flex items-center justify-between lg:justify-start gap-3">
-        <label htmlFor="petrol-price" className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
-          Fuel Price (₹/L)
-        </label>
-        <div className="flex items-center gap-2">
-          <input
-            ref={petrolInputRef}
-            id="petrol-price"
-            type="number"
-            min="1"
-            step="0.5"
-            value={petrolPrice}
-            onChange={(e) => onPetrolPriceChange(e.target.value)}
-            onBlur={(e) => onUpdatePetrolPrice(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && onUpdatePetrolPrice(e.target.value)}
-            className="w-24 bg-slatebg border border-slate-700 rounded-lg px-2.5 py-1.5 font-mono text-slate-100 text-base sm:text-sm min-h-[40px] lg:min-h-[36px]"
-          />
-          <span className="text-[11px] font-mono text-slate-400">
-            Active: ₹{confirmedPetrolPrice}/L
-          </span>
+        <div className="flex items-center justify-between w-full lg:w-auto gap-3">
+          <div className="flex items-center gap-2">
+            <label htmlFor="petrol-price" className="text-[11px] font-semibold uppercase tracking-wide text-slate-400 whitespace-nowrap">
+              Fuel (₹/L)
+            </label>
+            <input
+              ref={petrolInputRef}
+              id="petrol-price"
+              type="number"
+              min="1"
+              step="0.5"
+              value={petrolPrice}
+              onChange={(e) => onPetrolPriceChange(e.target.value)}
+              onBlur={(e) => onUpdatePetrolPrice(e.target.value)}
+              onKeyDown={(e) => e.key === "Enter" && onUpdatePetrolPrice(e.target.value)}
+              className="w-20 bg-slatebg border border-slate-700 rounded-lg px-2.5 py-1.5 font-mono text-slate-100 text-base sm:text-sm min-h-[38px] lg:min-h-[34px]"
+            />
+          </div>
+          <button
+            onClick={onResetPeaks}
+            className="lg:hidden bg-slate-800/70 hover:bg-slate-700 border border-slate-700 rounded-lg px-3 py-1.5 text-sm text-slate-200 min-h-[38px] whitespace-nowrap"
+          >
+            Reset stats
+          </button>
         </div>
       </div>
-
-      {/* Detected from ECU */}
-      {status.connected && (status.capabilities?.ignition || status.capabilities?.fuel_type || status.capabilities?.direct_injection || status.capabilities?.turbo_detected) && (
-        <div className="pt-2.5 border-t border-slate-800/70 flex flex-wrap items-center gap-1.5 text-[11px] font-mono">
-          <span className="text-[10px] font-sans font-semibold uppercase tracking-wide text-slate-400 mr-1">
-            Detected
-          </span>
-          {status.capabilities?.ignition && (
-            <span className="px-2 py-0.5 rounded bg-slatebg border border-slate-800 text-slate-300">
-              {status.capabilities.ignition === "compression" ? "Diesel (CI)" : "Spark (SI)"}
-            </span>
-          )}
-          {status.capabilities?.fuel_type && (
-            <span className="px-2 py-0.5 rounded bg-slatebg border border-slate-800 text-slate-300">
-              {status.capabilities.fuel_type}
-            </span>
-          )}
-          {status.capabilities?.direct_injection && (
-            <span className="px-2 py-0.5 rounded bg-slatebg border border-slate-800 text-slate-300">
-              Direct Inj
-            </span>
-          )}
-          {status.capabilities?.turbo_detected && (
-            <span className="px-2 py-0.5 rounded bg-emerald-950/60 border border-emerald-700/60 text-emerald-200">
-              Boost detected
-            </span>
-          )}
-        </div>
-      )}
     </section>
   );
 }
