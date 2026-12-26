@@ -245,7 +245,7 @@ export function LiveView({
             </div>
           </div>
 
-          <div className="bg-panel border border-borderc rounded-xl p-3.5 flex items-center justify-between gap-3">
+          <div className="bg-panel border border-borderc rounded-xl p-3.5 space-y-3">
             <div>
               <div className="text-xs text-slate-400">Acceleration timer</div>
               <div className="flex gap-6 mt-1 font-mono">
@@ -272,12 +272,14 @@ export function LiveView({
                 State: {perfTimer.state} (arms at 0 km/h)
               </div>
             </div>
-            <button
-              onClick={onResetPerfRun}
-              className="bg-slate-800 hover:bg-slate-700 border border-slate-600 rounded-lg px-3 py-2 text-xs text-slate-200 min-h-[38px]"
-            >
-              Reset run
-            </button>
+            <div className="pt-2 border-t border-borderc flex justify-end">
+              <button
+                onClick={onResetPerfRun}
+                className="w-full lg:w-auto bg-slate-800 hover:bg-slate-700 border border-slate-600 rounded-lg px-4 py-2 text-xs text-slate-200 min-h-[38px]"
+              >
+                Reset run
+              </button>
+            </div>
           </div>
 
           {redFlags.length > 0 && (
