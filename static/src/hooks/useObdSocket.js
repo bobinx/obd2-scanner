@@ -10,6 +10,7 @@ export function useObdSocket({
   petrolInputRef,
   setErrorMsg,
   setDriveStoryModal,
+  recordHistory = true,
 }) {
   const [profiles, setProfiles] = useState({});
   const [pidCatalog, setPidCatalog] = useState([]);
@@ -32,6 +33,7 @@ export function useObdSocket({
   const anomalyCooldownRef = useRef({});
   const profilesRef = useRef({});
   const vehicleRef = useRef(vehicle);
+  const recordHistoryRef = useRef(recordHistory);
   const prevConnectedRef = useRef(false);
   const liveDriveRef = useRef({
     startedAt: null, sampleCount: 0, tripKm: 0, tripCostInr: 0, tripAvgKml: null, driveScore: 100, vehicleName: "",
@@ -39,6 +41,7 @@ export function useObdSocket({
 
   useEffect(() => { profilesRef.current = allProfiles; }, [allProfiles]);
   useEffect(() => { vehicleRef.current = vehicle; }, [vehicle]);
+  useEffect(() => { recordHistoryRef.current = recordHistory; }, [recordHistory]);
 
   const resetDriveScoreState = () => {
     setDriveScore(INITIAL_DRIVE_SCORE);
@@ -153,6 +156,7 @@ export function useObdSocket({
         }
         if (msg.type === "telemetry" && msg.metrics) {
           const m = msg.metrics;
+          liveDriveRef.current.sampleCount += 1;
           setMetrics((prev) => ({ ...prev, ...m }));
 
           setStats((prev) => {
@@ -165,35 +169,46 @@ export function useObdSocket({
             return next;
           });
 
-          setHistory((prev) => {
-            const nowMs = Date.now();
-            const lbl = new Date(nowMs).toLocaleTimeString([], { minute: "2-digit", second: "2-digit" });
-            const timestamps = [...(prev.timestamps || []), nowMs];
-            const labels = [...(prev.labels || []), lbl];
-            const cutoff = nowMs - MAX_CHART_WINDOW_SEC * 1000;
-            let start = 0;
-            while (start < timestamps.length && timestamps[start] < cutoff) start++;
-            if (timestamps.length - start > MAX_HISTORY_POINTS) {
-              start = timestamps.length - MAX_HISTORY_POINTS;
-            }
-            const trim = (arr) => (start > 0 ? arr.slice(start) : arr);
-            const next = {
-              ...prev,
-              labels: trim(labels),
-              timestamps: trim(timestamps),
-            };
-            const seen = new Set();
-            for (const [k, v] of Object.entries(m)) {
-              if (typeof v !== "number" || !Number.isFinite(v) || k === "timestamp") continue;
-              seen.add(k);
-              next[k] = trim([...(prev[k] || []), v]);
-            }
-            for (const k of Object.keys(prev)) {
-              if (k === "labels" || k === "timestamps" || seen.has(k)) continue;
-              next[k] = trim([...prev[k], null]);
-            }
-            return next;
-          });
+          if (recordHistoryRef.current) {
+            setHistory((prev) => {
+              const nowMs = Date.now();
+              const lbl = new Date(nowMs).toLocaleTimeString([], { minute: "2-digit", second: "2-digit" });
+              const prevLabels = prev.labels || [];
+              const prevTimestamps = prev.timestamps || [];
+              const prevLen = prevLabels.length;
+              const timestamps = [...prevTimestamps, nowMs];
+              const labels = [...prevLabels, lbl];
+              const cutoff = nowMs - MAX_CHART_WINDOW_SEC * 1000;
+              let start = 0;
+              while (start < timestamps.length && timestamps[start] < cutoff) start++;
+              if (timestamps.length - start > MAX_HISTORY_POINTS) {
+                start = timestamps.length - MAX_HISTORY_POINTS;
+              }
+              const trim = (arr) => (start > 0 ? arr.slice(start) : arr);
+              const align = (existing) => {
+                if (!Array.isArray(existing)) return Array(prevLen).fill(null);
+                if (existing.length < prevLen) return [...Array(prevLen - existing.length).fill(null), ...existing];
+                if (existing.length > prevLen) return existing.slice(existing.length - prevLen);
+                return existing;
+              };
+              const next = {
+                ...prev,
+                labels: trim(labels),
+                timestamps: trim(timestamps),
+              };
+              const seen = new Set();
+              for (const [k, v] of Object.entries(m)) {
+                if (typeof v !== "number" || !Number.isFinite(v) || k === "timestamp") continue;
+                seen.add(k);
+                next[k] = trim([...align(prev[k]), v]);
+              }
+              for (const k of Object.keys(prev)) {
+                if (k === "labels" || k === "timestamps" || seen.has(k)) continue;
+                next[k] = trim([...align(prev[k]), null]);
+              }
+              return next;
+            });
+          }
 
           const activeVid = msg.status?.vehicle || vehicleRef.current;
           const profNow = profilesRef.current[activeVid] || {};

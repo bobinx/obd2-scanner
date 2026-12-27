@@ -232,6 +232,9 @@ export function LineChartCanvas({
 
   useEffect(() => {
     if (paused || !chartRef.current) return;
+    if (canvasRef.current?.offsetParent !== null && (chartRef.current.width === 0 || chartRef.current.height === 0)) {
+      chartRef.current.resize();
+    }
     const rawLabels = history.labels || [];
     const rawTimestamps = history.timestamps || [];
     const sampleIdx = pickSampleIndices(rawLabels.length);

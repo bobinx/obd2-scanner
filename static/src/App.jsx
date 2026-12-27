@@ -175,6 +175,12 @@ export function App() {
   const [hudPidPage, setHudPidPage] = useState(0);
   const [driveStoryModal, setDriveStoryModal] = useState(null);
 
+  const isChartViewVisible = landscapeHudActive
+    ? hudPage === "charts"
+    : isDesktopLg
+      ? mobileTab === "live"
+      : mobileTab === "live" && liveSubTab === "charts";
+
   // Initial polling config sent on /api/connect (user connects from Garage).
   const activeKeys = useMemo(() => (recording ? null : KEEPALIVE_KEYS), [recording]);
 
@@ -198,6 +204,7 @@ export function App() {
     setDriveStoryModal,
     recording,
     activeKeys,
+    recordHistory: recording || isChartViewVisible,
   });
 
   const mergedProfiles = useMemo(() => {
@@ -231,11 +238,6 @@ export function App() {
     [obd.history, chartWindowSec]
   );
 
-  const isChartViewVisible = landscapeHudActive
-    ? hudPage === "charts"
-    : isDesktopLg
-      ? mobileTab === "live"
-      : mobileTab === "live" && liveSubTab === "charts";
   const prevChartVisibleRef = useRef(isChartViewVisible);
   useEffect(() => {
     if (prevChartVisibleRef.current && !isChartViewVisible && !recording) {

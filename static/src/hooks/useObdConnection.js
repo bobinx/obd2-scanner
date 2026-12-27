@@ -12,6 +12,7 @@ export function useObdConnection({
   setDriveStoryModal,
   recording,
   activeKeys,
+  recordHistory = true,
 }) {
   const sock = useObdSocket({
     vehicle,
@@ -20,6 +21,7 @@ export function useObdConnection({
     petrolInputRef,
     setErrorMsg,
     setDriveStoryModal,
+    recordHistory,
   });
 
   const [devices, setDevices] = useState([]);
