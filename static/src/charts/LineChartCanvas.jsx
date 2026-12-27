@@ -194,6 +194,8 @@ export function LineChartCanvas({
             position: "left",
             min: grp?.yMin,
             max: grp?.yMax,
+            suggestedMin: grp ? (!hasTurbo && grp.ySuggestedMinNA != null ? grp.ySuggestedMinNA : grp.ySuggestedMin) : undefined,
+            suggestedMax: grp ? (!hasTurbo && grp.ySuggestedMaxNA != null ? grp.ySuggestedMaxNA : grp.ySuggestedMax) : undefined,
             title: grp?.yLabel ? { display: true, text: grp.yLabel, color: c.tick, font: { size: 11 } } : { display: false },
             ticks: { color: c.tick, maxTicksLimit: 5, font: { size: 11 } },
             grid: { color: c.grid },
@@ -204,6 +206,8 @@ export function LineChartCanvas({
             display: false,
             min: grp?.y1Min,
             max: grp?.y1Max,
+            suggestedMin: grp?.y1SuggestedMin,
+            suggestedMax: grp?.y1SuggestedMax,
             title: grp?.y1Label ? { display: true, text: grp.y1Label, color: c.tick, font: { size: 11 } } : { display: false },
             ticks: { color: c.tick, maxTicksLimit: 5, font: { size: 11 } },
             grid: { drawOnChartArea: false },
@@ -246,7 +250,17 @@ export function LineChartCanvas({
       const grp = CHART_GROUPS[chartGroup] || CHART_GROUPS.drive;
       const activeSeries = filterActiveSeries(grp.series, history, hasTurbo);
       const hasY1 = activeSeries.some((s) => s.yAxisID === "y1");
-      chartRef.current.options.scales.y1.display = hasY1;
+      const ySc = chartRef.current.options.scales.y;
+      const y1Sc = chartRef.current.options.scales.y1;
+      ySc.min = grp.yMin;
+      ySc.max = grp.yMax;
+      ySc.suggestedMin = !hasTurbo && grp.ySuggestedMinNA != null ? grp.ySuggestedMinNA : grp.ySuggestedMin;
+      ySc.suggestedMax = !hasTurbo && grp.ySuggestedMaxNA != null ? grp.ySuggestedMaxNA : grp.ySuggestedMax;
+      y1Sc.min = grp.y1Min;
+      y1Sc.max = grp.y1Max;
+      y1Sc.suggestedMin = grp.y1SuggestedMin;
+      y1Sc.suggestedMax = grp.y1SuggestedMax;
+      y1Sc.display = hasY1;
       chartRef.current.data.labels = labels;
       chartRef.current.data.datasets = activeSeries.map((s) => {
         const data = takeIndices(history[s.key] || [], sampleIdx);

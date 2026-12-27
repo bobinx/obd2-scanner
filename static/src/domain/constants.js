@@ -165,7 +165,11 @@ export const CHART_GROUPS = {
   fuel_trims: {
     label: "Fuel Trims & Rail",
     subtitle: "Healthy trims: STFT and LTFT stay within ±10% (ideal ±5%); GDI rail ~7,500–9,500 kPa at idle, rising under load.",
+    ySuggestedMin: -15,
+    ySuggestedMax: 15,
     yLabel: "%",
+    y1SuggestedMin: 0,
+    y1SuggestedMax: 20000,
     y1Label: "kPa",
     series: [
       { key: "stft", label: "STFT (%)", color: "#38bdf8", yAxisID: "y" },
@@ -176,7 +180,11 @@ export const CHART_GROUPS = {
   drive: {
     label: "Drive",
     subtitle: "Healthy drive: warm idle ~750–950 rpm; timing ~5–15° at idle, advancing with RPM and retarding under boost.",
+    ySuggestedMin: 0,
+    ySuggestedMax: 6500,
     yLabel: "RPM",
+    y1SuggestedMin: -10,
+    y1SuggestedMax: 120,
     y1Label: "km/h / °",
     series: [
       { key: "rpm", label: "RPM", color: "#38bdf8", yAxisID: "y" },
@@ -187,7 +195,13 @@ export const CHART_GROUPS = {
   air: {
     label: "Turbo & Air",
     subtitle: "Healthy air: turbo idles in vacuum (-6 to -9 psi) and builds boost on throttle (NA MAP ~25–35 kPa at idle); load tracks pedal.",
+    ySuggestedMin: -12,
+    ySuggestedMax: 22,
+    ySuggestedMinNA: 15,
+    ySuggestedMaxNA: 110,
     yLabel: "PSI / kPa",
+    y1SuggestedMin: 0,
+    y1SuggestedMax: 100,
     y1Label: "%",
     series: [
       { key: "boost_psi", label: "Boost (PSI)", color: "#fb7185", yAxisID: "y", onlyTurbo: true },
@@ -201,7 +215,11 @@ export const CHART_GROUPS = {
   temps: {
     label: "Temperatures",
     subtitle: "Healthy temps: coolant settles at 85–98 °C (>103 °C is hot); intake stays near ambient; catalyst reaches ≥350 °C at light-off.",
+    ySuggestedMin: 20,
+    ySuggestedMax: 110,
     yLabel: "°C",
+    y1SuggestedMin: 200,
+    y1SuggestedMax: 900,
     y1Label: "Cat °C",
     series: [
       { key: "coolant_temp", label: "Coolant (°C)", color: "#f59e0b", yAxisID: "y" },
@@ -214,7 +232,11 @@ export const CHART_GROUPS = {
   economy: {
     label: "Fuel Economy",
     subtitle: "Healthy fuel: efficiency peaks on steady cruise and drops to 0 km/L stopped; warm idle burn ~0.5–1.1 L/h.",
+    ySuggestedMin: 0,
+    ySuggestedMax: 30,
     yLabel: "km/L",
+    y1SuggestedMin: 0,
+    y1SuggestedMax: 100,
     y1Label: "km/h / L/h",
     series: [
       { key: "inst_kml", label: "Efficiency (km/L)", color: "#22c55e", yAxisID: "y" },
@@ -225,6 +247,8 @@ export const CHART_GROUPS = {
   voltage: {
     label: "Voltage",
     subtitle: "Healthy 12V: running ~13.5–14.8 V (smart alternators may dip to ~12.8 V at cruise); resting ~12.4 V.",
+    ySuggestedMin: 11,
+    ySuggestedMax: 15.5,
     yLabel: "V",
     series: [
       { key: "battery_v", label: "Battery (V)", color: "#a855f7", yAxisID: "y" },
